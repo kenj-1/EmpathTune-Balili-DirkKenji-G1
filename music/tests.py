@@ -1,6 +1,12 @@
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.contrib.auth.models import AnonymousUser
+from django.contrib.messages import get_messages
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.template.loader import render_to_string
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from django.views.defaults import permission_denied, server_error
 
 from .forms import SongFeelingForm, TrackForm
 from .models import MoodTag, SongFeeling, Track
@@ -9,105 +15,215 @@ User = get_user_model()
 
 
 class MoodCatalogAndFeelingTests(TestCase):
-    def setUp(self):
-        self.curator = User.objects.create_user(
+    """Comprehensive PD3 regression, validation, RBAC, IDOR, and error-handling test suite."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
             username="curator_user",
             email="curator@example.com",
             password="StrongPassword123!",
             role="curator",
         )
-        self.listener_a = User.objects.create_user(
+        cls.listener_a = User.objects.create_user(
             username="listener_a",
             email="listener_a@example.com",
             password="StrongPassword123!",
             role="listener",
         )
-        self.listener_b = User.objects.create_user(
+        cls.listener_b = User.objects.create_user(
             username="listener_b",
             email="listener_b@example.com",
             password="StrongPassword123!",
             role="listener",
         )
-        self.track = Track.objects.create(
+        cls.track = Track.objects.create(
             title="Clair de Lune",
             artist="Claude Debussy",
             album="Suite bergamasque",
             genre="Classical",
-            created_by=self.curator,
+            preview_url="https://example.com/clair-de-lune",
+            created_by=cls.curator,
         )
 
     def test_core_moods_seeded(self):
+        """Seed migration 0002 populates EmpathTune's 6 canonical mood tags."""
         expected_slugs = {"love", "sad", "calm", "focus", "happy", "energy"}
         seeded_slugs = set(MoodTag.objects.values_list("slug", flat=True))
         self.assertTrue(expected_slugs.issubset(seeded_slugs))
         self.assertEqual(MoodTag.objects.count(), 6)
 
-    def test_track_form_strips_and_rejects_whitespace(self):
-        form = TrackForm(data={"title": "   ", "artist": "   "})
-        self.assertFalse(form.is_valid())
-        self.assertIn("title", form.errors)
-        self.assertIn("artist", form.errors)
-
-    def test_listener_blocked_from_curator_crud(self):
-        self.client.login(username="listener_a", password="StrongPassword123!")
-        response = self.client.get(reverse("music:curator_track_list"))
-        self.assertRedirects(response, reverse("dashboard:listener"))
-
-    def test_curator_blocked_from_listener_feelings(self):
-        self.client.login(username="curator_user", password="StrongPassword123!")
-        response = self.client.get(reverse("music:track_discover"))
-        self.assertRedirects(response, reverse("dashboard:curator"))
-
-    def test_curator_full_track_crud(self):
+    def test_curator_valid_track_creation(self):
+        """1. Valid Curator track creation persists created_by and MoodTag M2M relations atomically."""
         self.client.login(username="curator_user", password="StrongPassword123!")
         calm_mood = MoodTag.objects.get(slug="calm")
+        focus_mood = MoodTag.objects.get(slug="focus")
 
-        # Create
-        create_resp = self.client.post(
+        response = self.client.post(
             reverse("music:curator_track_create"),
             {
-                "title": "Weightless",
-                "artist": "Marconi Union",
+                "title": "  Weightless  ",
+                "artist": "  Marconi Union  ",
                 "album": "Weightless (Ambient Transmissions)",
                 "genre": "Ambient",
                 "preview_url": "https://example.com/weightless",
-                "moods": [calm_mood.pk],
+                "moods": [calm_mood.pk, focus_mood.pk],
             },
+            follow=True,
         )
-        self.assertRedirects(create_resp, reverse("music:curator_track_list"))
+
+        self.assertRedirects(response, reverse("music:curator_track_list"))
         track = Track.objects.get(title="Weightless")
+        self.assertEqual(track.artist, "Marconi Union")
         self.assertEqual(track.created_by, self.curator)
-        self.assertIn(calm_mood, track.moods.all())
+        self.assertEqual(track.safe_preview_url, "https://example.com/weightless")
+        self.assertCountEqual(list(track.moods.all()), [calm_mood, focus_mood])
+        messages_list = [str(m) for m in get_messages(response.wsgi_request)]
+        self.assertTrue(any("added to the catalog" in msg for msg in messages_list))
+
+    def test_curator_valid_track_update_and_post_delete(self):
+        """2. Valid Curator track update and POST-only deletion persist changes with PRG redirects."""
+        self.client.force_login(self.curator)
+        calm_mood = MoodTag.objects.get(slug="calm")
+        happy_mood = MoodTag.objects.get(slug="happy")
+        track = Track.objects.create(
+            title="Gymnopedie No. 1",
+            artist="Erik Satie",
+            album="Trois Gymnopedies",
+            genre="Classical",
+            created_by=self.curator,
+        )
+        track.moods.set([calm_mood])
 
         # Update
         update_resp = self.client.post(
             reverse("music:curator_track_update", args=[track.pk]),
             {
-                "title": "Weightless (Extended)",
-                "artist": "Marconi Union",
-                "album": "Ambient Works",
-                "genre": "Ambient",
-                "preview_url": "https://example.com/weightless",
-                "moods": [calm_mood.pk],
+                "title": "Gymnopedie No. 1 (Remastered)",
+                "artist": "Erik Satie",
+                "album": "Piano Works",
+                "genre": "Classical",
+                "preview_url": "https://example.com/gymnopedie",
+                "moods": [happy_mood.pk],
             },
+            follow=True,
         )
         self.assertRedirects(update_resp, reverse("music:curator_track_list"))
         track.refresh_from_db()
-        self.assertEqual(track.title, "Weightless (Extended)")
+        self.assertEqual(track.title, "Gymnopedie No. 1 (Remastered)")
+        self.assertEqual(track.album, "Piano Works")
+        self.assertEqual(list(track.moods.all()), [happy_mood])
+        update_msgs = [str(m) for m in get_messages(update_resp.wsgi_request)]
+        self.assertTrue(any("updated successfully" in msg for msg in update_msgs))
 
-        # Delete
+        # Delete via POST
         delete_resp = self.client.post(
-            reverse("music:curator_track_delete", args=[track.pk])
+            reverse("music:curator_track_delete", args=[track.pk]),
+            follow=True,
         )
         self.assertRedirects(delete_resp, reverse("music:curator_track_list"))
         self.assertFalse(Track.objects.filter(pk=track.pk).exists())
+        delete_msgs = [str(m) for m in get_messages(delete_resp.wsgi_request)]
+        self.assertTrue(any("deleted from the catalog" in msg for msg in delete_msgs))
 
-    def test_song_feeling_form_rejects_empty_and_more_than_three_moods(self):
-        # Empty mood tags and blank/whitespace note must be rejected
+    def test_curator_invalid_track_input_rejected(self):
+        """3. Whitespace-only title/artist and non-http(s) preview_url schemes are rejected server-side."""
+        # Form-level validation
+        blank_form = TrackForm(
+            data={"title": "   ", "artist": "   ", "preview_url": "ftp://files.example.com/a.mp3"}
+        )
+        self.assertFalse(blank_form.is_valid())
+        self.assertIn("title", blank_form.errors)
+        self.assertIn("artist", blank_form.errors)
+        self.assertIn("preview_url", blank_form.errors)
+
+        js_scheme_form = TrackForm(
+            data={
+                "title": "Safe Song",
+                "artist": "Safe Artist",
+                "preview_url": "javascript:alert(1)",
+            }
+        )
+        self.assertFalse(js_scheme_form.is_valid())
+        self.assertIn("preview_url", js_scheme_form.errors)
+
+        # Defense-in-depth safe_preview_url blocks non-http(s) values
+        unsafe_track = Track(
+            title="Unsafe", artist="Test", preview_url="javascript:alert(1)", created_by=self.curator
+        )
+        self.assertEqual(unsafe_track.safe_preview_url, "")
+
+        # View-level POST rejection does not persist invalid track
+        self.client.force_login(self.curator)
+        initial_count = Track.objects.count()
+        response = self.client.post(
+            reverse("music:curator_track_create"),
+            {
+                "title": "   ",
+                "artist": "   ",
+                "preview_url": "ftp://invalid.example.com/track",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Track.objects.count(), initial_count)
+        self.assertIn("form", response.context)
+        self.assertTrue(response.context["form"].errors)
+
+    def test_listener_valid_song_feeling_creation_and_update(self):
+        """4. Valid Listener SongFeeling creation and update persist 1-3 moods, note, and favorite flag."""
+        self.client.login(username="listener_a", password="StrongPassword123!")
+        calm_mood = MoodTag.objects.get(slug="calm")
+        focus_mood = MoodTag.objects.get(slug="focus")
+        upsert_url = reverse("music:song_feeling_upsert", args=[self.track.pk])
+
+        # Create
+        create_resp = self.client.post(
+            upsert_url,
+            {
+                "moods": [calm_mood.pk],
+                "note": "  Helps me unwind after class.  ",
+                "is_favorite": True,
+            },
+            follow=True,
+        )
+        self.assertRedirects(create_resp, reverse("music:my_feelings_list"))
+        feeling = SongFeeling.objects.get(listener=self.listener_a, track=self.track)
+        self.assertEqual(feeling.note, "Helps me unwind after class.")
+        self.assertTrue(feeling.is_favorite)
+        self.assertEqual(list(feeling.moods.all()), [calm_mood])
+        create_msgs = [str(m) for m in get_messages(create_resp.wsgi_request)]
+        self.assertTrue(any("saved" in msg for msg in create_msgs))
+
+        # Update (upsert enforces single canonical row per listener+track)
+        update_resp = self.client.post(
+            upsert_url,
+            {
+                "moods": [calm_mood.pk, focus_mood.pk],
+                "note": "Updated reflection note.",
+                "is_favorite": False,
+            },
+            follow=True,
+        )
+        self.assertRedirects(update_resp, reverse("music:my_feelings_list"))
+        self.assertEqual(
+            SongFeeling.objects.filter(listener=self.listener_a, track=self.track).count(),
+            1,
+        )
+        feeling.refresh_from_db()
+        self.assertEqual(feeling.note, "Updated reflection note.")
+        self.assertFalse(feeling.is_favorite)
+        self.assertCountEqual(list(feeling.moods.all()), [calm_mood, focus_mood])
+        update_msgs = [str(m) for m in get_messages(update_resp.wsgi_request)]
+        self.assertTrue(any("updated" in msg for msg in update_msgs))
+
+    def test_listener_invalid_song_feeling_input_rejected(self):
+        """5. SongFeelingForm rejects empty input, >3 moods, >240-char note, and duplicate (listener, track)."""
+        # 0 moods and whitespace note rejected
         empty_form = SongFeelingForm(data={"moods": [], "note": "   ", "is_favorite": False})
         self.assertFalse(empty_form.is_valid())
+        self.assertTrue(empty_form.non_field_errors())
 
-        # More than 3 mood tags must be rejected
+        # >3 moods rejected
         four_moods = list(MoodTag.objects.values_list("pk", flat=True)[:4])
         too_many_form = SongFeelingForm(
             data={"moods": four_moods, "note": "Too many moods", "is_favorite": False}
@@ -115,58 +231,264 @@ class MoodCatalogAndFeelingTests(TestCase):
         self.assertFalse(too_many_form.is_valid())
         self.assertIn("moods", too_many_form.errors)
 
-        # Valid 1-3 moods or non-empty note succeeds
-        valid_form = SongFeelingForm(
-            data={"moods": four_moods[:2], "note": "Peaceful evening study song", "is_favorite": True}
+        # >240-char note rejected
+        overlong_note_form = SongFeelingForm(
+            data={"moods": four_moods[:1], "note": "x" * 241, "is_favorite": False}
         )
-        self.assertTrue(valid_form.is_valid())
+        self.assertFalse(overlong_note_form.is_valid())
+        self.assertIn("note", overlong_note_form.errors)
 
-    def test_listener_owner_only_isolation_and_upsert(self):
-        calm_mood = MoodTag.objects.get(slug="calm")
-        focus_mood = MoodTag.objects.get(slug="focus")
+        # Duplicate (listener, track) creation caught cleanly instead of IntegrityError
+        SongFeeling.objects.create(
+            listener=self.listener_a, track=self.track, note="Original feeling"
+        )
+        duplicate_form = SongFeelingForm(
+            data={"moods": four_moods[:1], "note": "Duplicate feeling", "is_favorite": False},
+            listener=self.listener_a,
+            track=self.track,
+        )
+        self.assertFalse(duplicate_form.is_valid())
+        self.assertTrue(duplicate_form.non_field_errors())
 
-        # Listener A creates a personal meaning
-        self.client.login(username="listener_a", password="StrongPassword123!")
-        upsert_url = reverse("music:song_feeling_upsert", args=[self.track.pk])
+        # View-level POST with invalid input returns 200 with form errors and creates nothing
+        self.client.force_login(self.listener_b)
         resp = self.client.post(
-            upsert_url,
-            {
-                "moods": [calm_mood.pk],
-                "note": "Helps me unwind after class.",
-                "is_favorite": True,
-            },
+            reverse("music:song_feeling_upsert", args=[self.track.pk]),
+            {"moods": [], "note": "   ", "is_favorite": False},
         )
-        self.assertRedirects(resp, reverse("music:my_feelings_list"))
-        feeling_a = SongFeeling.objects.get(listener=self.listener_a, track=self.track)
-        self.assertTrue(feeling_a.is_favorite)
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(
+            SongFeeling.objects.filter(listener=self.listener_b, track=self.track).exists()
+        )
 
-        # Listener A updates the same track meaning (upsert enforces single row per listener+track)
-        resp_update = self.client.post(
-            upsert_url,
-            {
-                "moods": [calm_mood.pk, focus_mood.pk],
-                "note": "Updated reflection note.",
-                "is_favorite": False,
-            },
+    def test_login_required_redirects_anonymous_users(self):
+        """6. Anonymous requests to Curator, Listener, and Dashboard routes redirect to /accounts/login/."""
+        feeling = SongFeeling.objects.create(
+            listener=self.listener_a, track=self.track, note="Private reflection"
         )
-        self.assertRedirects(resp_update, reverse("music:my_feelings_list"))
-        self.assertEqual(
-            SongFeeling.objects.filter(listener=self.listener_a, track=self.track).count(),
-            1,
-        )
-        feeling_a.refresh_from_db()
-        self.assertEqual(feeling_a.note, "Updated reflection note.")
-        self.assertFalse(feeling_a.is_favorite)
+        login_url = reverse("login")
+        protected_urls = [
+            reverse("dashboard:router"),
+            reverse("dashboard:listener"),
+            reverse("dashboard:curator"),
+            reverse("dashboard:profile"),
+            reverse("music:curator_track_list"),
+            reverse("music:curator_track_create"),
+            reverse("music:curator_track_update", args=[self.track.pk]),
+            reverse("music:curator_track_delete", args=[self.track.pk]),
+            reverse("music:track_discover"),
+            reverse("music:song_feeling_upsert", args=[self.track.pk]),
+            reverse("music:my_feelings_list"),
+            reverse("music:song_feeling_delete", args=[feeling.pk]),
+        ]
 
-        # Listener B cannot see Listener A's feeling in MySongFeelingsListView or delete it
-        self.client.logout()
-        self.client.login(username="listener_b", password="StrongPassword123!")
+        for url in protected_urls:
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 302, f"Expected redirect for anonymous GET {url}")
+            self.assertTrue(
+                response["Location"].startswith(login_url),
+                f"Expected redirect to {login_url}, got {response['Location']} for {url}",
+            )
+
+    def test_role_based_access_control_blocks_cross_role_access(self):
+        """7. Listeners are blocked from Curator routes and Curators are blocked from Listener routes."""
+        feeling = SongFeeling.objects.create(
+            listener=self.listener_a, track=self.track, note="Private listener entry"
+        )
+
+        # Listener blocked from Curator routes
+        self.client.force_login(self.listener_a)
+        curator_only_urls = [
+            reverse("dashboard:curator"),
+            reverse("music:curator_track_list"),
+            reverse("music:curator_track_create"),
+            reverse("music:curator_track_update", args=[self.track.pk]),
+            reverse("music:curator_track_delete", args=[self.track.pk]),
+        ]
+        for url in curator_only_urls:
+            resp = self.client.get(url)
+            self.assertRedirects(resp, reverse("dashboard:listener"))
+
+        # Curator blocked from Listener routes
+        self.client.force_login(self.curator)
+        listener_only_urls = [
+            reverse("dashboard:listener"),
+            reverse("music:track_discover"),
+            reverse("music:song_feeling_upsert", args=[self.track.pk]),
+            reverse("music:my_feelings_list"),
+            reverse("music:song_feeling_delete", args=[feeling.pk]),
+        ]
+        for url in listener_only_urls:
+            resp = self.client.get(url)
+            self.assertRedirects(resp, reverse("dashboard:curator"))
+
+    def test_listener_idor_blocked_for_other_users_song_feeling(self):
+        """8. Listener A attempting GET/POST on Listener B's SongFeeling delete URL receives 404."""
+        feeling_b = SongFeeling.objects.create(
+            listener=self.listener_b,
+            track=self.track,
+            note="Listener B strictly private reflection",
+            is_favorite=True,
+        )
+
+        self.client.force_login(self.listener_a)
+
+        # Listener A cannot view Listener B's feeling in My Meanings
         list_resp = self.client.get(reverse("music:my_feelings_list"))
-        self.assertNotContains(list_resp, "Updated reflection note.")
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertNotContains(list_resp, "Listener B strictly private reflection")
 
-        delete_url = reverse("music:song_feeling_delete", args=[feeling_a.pk])
+        # Listener A attempting GET or POST on Listener B's delete URL gets 404
+        delete_url = reverse("music:song_feeling_delete", args=[feeling_b.pk])
         tamper_get = self.client.get(delete_url)
         self.assertEqual(tamper_get.status_code, 404)
+
         tamper_post = self.client.post(delete_url)
         self.assertEqual(tamper_post.status_code, 404)
-        self.assertTrue(SongFeeling.objects.filter(pk=feeling_a.pk).exists())
+
+        # Listener B's record remains completely intact
+        feeling_b.refresh_from_db()
+        self.assertEqual(feeling_b.note, "Listener B strictly private reflection")
+        self.assertTrue(feeling_b.is_favorite)
+
+    def test_post_only_delete_and_confirmation_flow(self):
+        """9. GET on delete URLs renders confirmation without deleting; POST deletes and redirects."""
+        # Track delete confirmation flow (Curator)
+        disposable_track = Track.objects.create(
+            title="Disposable Track",
+            artist="Test Artist",
+            created_by=self.curator,
+        )
+        self.client.force_login(self.curator)
+        track_delete_url = reverse("music:curator_track_delete", args=[disposable_track.pk])
+
+        get_track_resp = self.client.get(track_delete_url)
+        self.assertEqual(get_track_resp.status_code, 200)
+        self.assertTemplateUsed(get_track_resp, "music/curator_track_confirm_delete.html")
+        self.assertTrue(Track.objects.filter(pk=disposable_track.pk).exists())
+
+        post_track_resp = self.client.post(track_delete_url)
+        self.assertRedirects(post_track_resp, reverse("music:curator_track_list"))
+        self.assertFalse(Track.objects.filter(pk=disposable_track.pk).exists())
+
+        # SongFeeling delete confirmation flow (Listener)
+        disposable_feeling = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track,
+            note="Temporary reflection to remove",
+        )
+        self.client.force_login(self.listener_a)
+        feeling_delete_url = reverse("music:song_feeling_delete", args=[disposable_feeling.pk])
+
+        get_feeling_resp = self.client.get(feeling_delete_url)
+        self.assertEqual(get_feeling_resp.status_code, 200)
+        self.assertTemplateUsed(get_feeling_resp, "music/song_feeling_confirm_delete.html")
+        self.assertTrue(SongFeeling.objects.filter(pk=disposable_feeling.pk).exists())
+
+        post_feeling_resp = self.client.post(feeling_delete_url)
+        self.assertRedirects(post_feeling_resp, reverse("music:my_feelings_list"))
+        self.assertFalse(SongFeeling.objects.filter(pk=disposable_feeling.pk).exists())
+
+    def test_invalid_url_ids_return_404_without_crashing(self):
+        """10. Non-existent Track or SongFeeling IDs return 404 cleanly instead of 500."""
+        missing_id = 999999
+
+        # Curator invalid Track IDs
+        self.client.force_login(self.curator)
+        self.assertEqual(
+            self.client.get(reverse("music:curator_track_update", args=[missing_id])).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse("music:curator_track_delete", args=[missing_id])).status_code,
+            404,
+        )
+
+        # Listener invalid Track & SongFeeling IDs
+        self.client.force_login(self.listener_a)
+        self.assertEqual(
+            self.client.get(reverse("music:song_feeling_upsert", args=[missing_id])).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("music:song_feeling_upsert", args=[missing_id]),
+                {"note": "Nonexistent track"},
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse("music:song_feeling_delete", args=[missing_id])).status_code,
+            404,
+        )
+
+    @override_settings(DEBUG=False)
+    def test_custom_error_pages_and_csrf_protection(self):
+        """Custom Midnight Indigo 404/403/500 pages render cleanly and CSRF blocks unverified POSTs."""
+        # 404 page
+        resp_404 = self.client.get("/this-route-does-not-exist-empathtune/")
+        self.assertEqual(resp_404.status_code, 404)
+        self.assertContains(resp_404, "Error 404", status_code=404)
+        self.assertContains(resp_404, "Page or Record Not Found", status_code=404)
+
+        # 403 page via Django permission_denied handler
+        request = RequestFactory().get("/forbidden/")
+        request.user = AnonymousUser()
+        resp_403 = permission_denied(request, exception=Exception("Access denied"))
+        self.assertEqual(resp_403.status_code, 403)
+        self.assertIn(b"Error 403", resp_403.content)
+
+        # Standalone 500 page renders safely with empty context (no context processors)
+        html_500 = render_to_string("500.html", {})
+        self.assertIn("Error 500", html_500)
+        self.assertIn('href="/"', html_500)
+        resp_500 = server_error(request)
+        self.assertEqual(resp_500.status_code, 500)
+
+        # CSRF enforcement rejects POST without CSRF token
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_resp = csrf_client.post(reverse("signup"), {"username": "csrf_test"})
+        self.assertEqual(csrf_resp.status_code, 403)
+
+    def test_account_model_constraints_and_profile_self_isolation(self):
+        """User model enforces unique case-insensitive email, valid roles, and self-only profile edits."""
+        # Invalid role rejected by model validation and DB CheckConstraint
+        bad_role_user = User(username="invalid_role_user", email="badrole@example.com", role="admin")
+        bad_role_user.set_password("StrongPassword123!")
+        with self.assertRaises(ValidationError):
+            bad_role_user.full_clean()
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                User.objects.create_user(
+                    username="bad_role_db",
+                    email="badrole_db@example.com",
+                    password="StrongPassword123!",
+                    role="superadmin",
+                )
+
+        # Case-insensitive duplicate email rejected at DB constraint level
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                User.objects.create_user(
+                    username="dup_email_user",
+                    email="LISTENER_A@example.com",
+                    password="StrongPassword123!",
+                    role="listener",
+                )
+
+        # ProfileUpdateView rejects another user's email and only edits request.user
+        self.client.force_login(self.listener_a)
+        dup_email_resp = self.client.post(
+            reverse("dashboard:profile"),
+            {
+                "first_name": "Listener",
+                "last_name": "A",
+                "email": "listener_b@example.com",
+                "contact_number": "",
+                "bio": "Trying duplicate email",
+            },
+        )
+        self.assertEqual(dup_email_resp.status_code, 200)
+        self.listener_a.refresh_from_db()
+        self.assertEqual(self.listener_a.email, "listener_a@example.com")
