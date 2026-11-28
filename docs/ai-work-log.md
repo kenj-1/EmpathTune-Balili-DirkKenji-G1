@@ -169,3 +169,53 @@
 - `manage.py migrate` (verified under `EMPATH_DB_MODE=local`, with temporary `db.sqlite3` removed afterward): All migrations including `accounts.0002` and `music.0004` applied cleanly.
 - `manage.py check`: 0 issues under both `EMPATH_DB_MODE=postgres` and `EMPATH_DB_MODE=local`.
 - `manage.py test`: 7/7 existing tests passing, plus verified model validators, DB constraints, `safe_preview_url`, and `404` responses on invalid IDs.
+
+---
+
+## Entry 7 — Increment 3 (PD3), Branch 2: Validation, Access Control, CSRF/XSS Hygiene, & Custom Error Pages
+
+- **Date:** 2026-11-28
+- **Branch:** `hardening/validation-and-access-control` (branched from `develop` at `5cd7f2e`)
+- **Status Transition:** `Planned` -> `In progress` -> `Complete`
+- **Scope:** Harden server-side validation and business rules (`music/forms.py`, `accounts/forms.py`, `music/views.py`), enforce view-level authentication/role/IDOR checks (`music/views.py`, `dashboard/views.py`, `accounts/views.py`), verify CSRF/POST-only mutations/ORM/XSS hygiene, configure `.env`-driven `DEBUG`/`ALLOWED_HOSTS`/`SECRET_KEY` (`config/settings.py`), and add Midnight Indigo custom `403`, `404`, and `500` error pages without adding any new features.
+
+### Deliverables Implemented
+1. **Server-Side Validation & Business Rules (`music/forms.py`, `accounts/forms.py`, `music/views.py`, `accounts/views.py`, `dashboard/views.py`):**
+   - Hardened `TrackForm.clean()` to strip whitespace on all text fields, reject blank/whitespace-only `title` and `artist` without relying on HTML `required`, and enforce `http`/`https` schemes on `preview_url`.
+   - Hardened `SongFeelingForm.clean()` (with optional `listener`/`track` context) to enforce stripped `note` <= 240 characters, require at least 1 `MoodTag` or a non-empty stripped `note`, cap `MoodTag` selections at 3, and reject duplicate `(listener, track)` creation cleanly with a `ValidationError` instead of an `IntegrityError`.
+   - Added atomic `IntegrityError` handling in `SongFeelingUpsertView.post()`, `accounts.views.register_view()`, and `dashboard.views.ProfileUpdateView.form_valid()`, plus `messages.error` feedback on `ProfileUpdateView.form_invalid()` and `form.non_field_errors` alert rendering in `templates/dashboard/profile.html` and `templates/registration/signup.html`.
+   - Hardened `UserRegistrationForm` (explicit `clean_username`, `clean_email`, `clean_role` against `User.VALID_ROLES`, `clean_contact_number`, and Bootstrap styling on `password1`/`password2`) and `UserProfileForm` (required unique email excluding self, stripped profile fields, 300-char `bio` limit).
+   - Verified Post/Redirect/Get (PRG) and clear `django.contrib.messages` feedback on every Create, Update, and Delete flow.
+2. **View-Level Role & IDOR Access Control (`music/views.py`, `dashboard/views.py`, `accounts/views.py`):**
+   - Verified authentication guards (`@login_required` / `LoginRequiredMixin`) on every dashboard, profile, and music view.
+   - Verified server-side role enforcement (`CuratorRequiredMixin` on all `/music/curator/...` views; `ListenerRequiredMixin` on `/music/discover/`, `/music/track/<track_id>/feeling/`, `/music/my-feelings/`, `/music/feeling/<pk>/delete/`; role checks in `listener_dashboard` and `curator_dashboard`).
+   - Verified strict IDOR defense: `SongFeelingUpsertView`, `MySongFeelingsListView`, and `SongFeelingDeleteView` scope all reads/mutations to `listener=request.user` (`404` on cross-user ID tampering), and `ProfileUpdateView.get_object()` strictly returns `request.user`.
+3. **CSRF, POST-Only Mutations, ORM & Template XSS Hygiene:**
+   - Audited all templates: all 8 `<form method="post">` forms include `{% csrf_token %}`; all 3 filter/search forms use `method="get"`.
+   - Restricted `TrackDeleteView` and `SongFeelingDeleteView` to `http_method_names = ["get", "post", "head", "options"]`, confirming `GET` renders confirmation without mutation and deletion occurs strictly on `POST`.
+   - Audited all `.py` and `.html` files: 100% Django ORM usage (zero raw SQL) and zero `|safe`, `mark_safe`, `format_html`, or `{% autoescape off %}` usages on user-entered fields.
+4. **Custom Error Pages & `.env` `DEBUG`/`ALLOWED_HOSTS` Control (`config/settings.py`, `.env.example`, `templates/`):**
+   - Updated `config/settings.py` so `DEBUG` is strictly parsed from `DJANGO_DEBUG` in `.env`, `SECRET_KEY` is read from `EMPATH_SECRET_KEY`, `ALLOWED_HOSTS` cleanly combines `127.0.0.1`, `localhost`, and optional comma-separated `DJANGO_ALLOWED_HOSTS`, and removed the duplicate `AUTH_USER_MODEL` declaration.
+   - Documented optional `DJANGO_ALLOWED_HOSTS` in `.env.example`.
+   - Added Midnight Indigo error templates: `templates/404.html`, `templates/403.html`, and standalone context-free safe HTML `templates/500.html` with clear error guidance and a dashboard/home return button.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `.env.example`
+- `accounts/forms.py`
+- `accounts/views.py`
+- `config/settings.py`
+- `dashboard/views.py`
+- `music/forms.py`
+- `music/views.py`
+- `templates/403.html`
+- `templates/404.html`
+- `templates/500.html`
+- `templates/dashboard/profile.html`
+- `templates/registration/signup.html`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification
+- `manage.py check`: 0 issues under both `EMPATH_DB_MODE=postgres` and `EMPATH_DB_MODE=local`.
+- `manage.py test` (`EMPATH_DB_MODE=local`): 7/7 tests passing with zero leftover `db.sqlite3`.
+- Verified `DJANGO_DEBUG=0` + `DJANGO_ALLOWED_HOSTS` parsing, custom `403`/`404`/`500` rendering (including zero-context `500.html`), CSRF `403` enforcement, server-side form validation & duplicate `(listener, track)` rejection, `GET`-only confirmation on delete views, anonymous auth redirects, and cross-user IDOR `404` isolation.
