@@ -1,5 +1,6 @@
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
@@ -78,13 +79,16 @@ class TrackCreateView(CuratorRequiredMixin, CreateView):
     success_url = reverse_lazy("music:curator_track_list")
 
     def form_valid(self, form):
-        form.instance.created_by = self.request.user
-        response = super().form_valid(form)
+        with transaction.atomic():
+            self.object = form.save(commit=False)
+            self.object.created_by = self.request.user
+            self.object.save()
+            form.save_m2m()
         messages.success(
             self.request,
             f'Track "{self.object.title}" by {self.object.artist} has been added to the catalog.',
         )
-        return response
+        return redirect(self.get_success_url())
 
     def form_invalid(self, form):
         messages.error(self.request, "Please correct the errors highlighted below.")
@@ -97,13 +101,23 @@ class TrackUpdateView(CuratorRequiredMixin, UpdateView):
     template_name = "music/curator_track_form.html"
     success_url = reverse_lazy("music:curator_track_list")
 
+    def get_queryset(self):
+        return Track.objects.select_related("created_by").prefetch_related("moods")
+
+    def get_object(self, queryset=None):
+        qs = queryset if queryset is not None else self.get_queryset()
+        return get_object_or_404(qs, pk=self.kwargs.get(self.pk_url_kwarg))
+
     def form_valid(self, form):
-        response = super().form_valid(form)
+        with transaction.atomic():
+            self.object = form.save(commit=False)
+            self.object.save()
+            form.save_m2m()
         messages.success(
             self.request,
             f'Track "{self.object.title}" has been updated successfully.',
         )
-        return response
+        return redirect(self.get_success_url())
 
     def form_invalid(self, form):
         messages.error(self.request, "Please correct the errors highlighted below.")
@@ -116,10 +130,18 @@ class TrackDeleteView(CuratorRequiredMixin, DeleteView):
     context_object_name = "track"
     success_url = reverse_lazy("music:curator_track_list")
 
+    def get_queryset(self):
+        return Track.objects.select_related("created_by").prefetch_related("moods")
+
+    def get_object(self, queryset=None):
+        qs = queryset if queryset is not None else self.get_queryset()
+        return get_object_or_404(qs, pk=self.kwargs.get(self.pk_url_kwarg))
+
     def form_valid(self, form):
         track_title = self.object.title
         track_artist = self.object.artist
-        response = super().form_valid(form)
+        with transaction.atomic():
+            response = super().form_valid(form)
         messages.success(
             self.request,
             f'Track "{track_title}" by {track_artist} has been deleted from the catalog.',
@@ -153,7 +175,8 @@ class TrackDiscoverView(ListenerRequiredMixin, ListView):
         context = super().get_context_data(**kwargs)
         user_feelings = (
             SongFeeling.objects.filter(listener=self.request.user)
-            .prefetch_related("moods")
+            .select_related("track", "listener")
+            .prefetch_related("moods", "track__moods")
         )
         feelings_by_track = {f.track_id: f for f in user_feelings}
 
@@ -172,11 +195,19 @@ class SongFeelingUpsertView(ListenerRequiredMixin, View):
     template_name = "music/song_feeling_form.html"
 
     def get_track(self, track_id):
-        return get_object_or_404(Track.objects.prefetch_related("moods"), pk=track_id)
+        return get_object_or_404(
+            Track.objects.select_related("created_by").prefetch_related("moods"),
+            pk=track_id,
+        )
 
     def get(self, request, track_id):
         track = self.get_track(track_id)
-        feeling = SongFeeling.objects.filter(listener=request.user, track=track).first()
+        feeling = (
+            SongFeeling.objects.filter(listener=request.user, track=track)
+            .select_related("track", "listener")
+            .prefetch_related("moods")
+            .first()
+        )
         form = SongFeelingForm(instance=feeling)
         return render(
             request,
@@ -191,25 +222,40 @@ class SongFeelingUpsertView(ListenerRequiredMixin, View):
 
     def post(self, request, track_id):
         track = self.get_track(track_id)
-        existing_feeling = SongFeeling.objects.filter(
-            listener=request.user, track=track
-        ).first()
+        existing_feeling = (
+            SongFeeling.objects.filter(listener=request.user, track=track)
+            .select_related("track", "listener")
+            .prefetch_related("moods")
+            .first()
+        )
         form = SongFeelingForm(request.POST, instance=existing_feeling)
 
         if form.is_valid():
-            feeling, created = SongFeeling.objects.get_or_create(
-                listener=request.user,
-                track=track,
-                defaults={
-                    "note": form.cleaned_data["note"],
-                    "is_favorite": form.cleaned_data["is_favorite"],
-                },
-            )
-            if not created:
-                feeling.note = form.cleaned_data["note"]
-                feeling.is_favorite = form.cleaned_data["is_favorite"]
-                feeling.save()
-            feeling.moods.set(form.cleaned_data["moods"])
+            with transaction.atomic():
+                if existing_feeling is None:
+                    current = SongFeeling.objects.filter(
+                        listener=request.user, track=track
+                    ).first()
+                    if current is None:
+                        feeling = form.save(commit=False)
+                        feeling.listener = request.user
+                        feeling.track = track
+                        feeling.save()
+                        form.save_m2m()
+                        created = True
+                    else:
+                        current.note = form.cleaned_data["note"]
+                        current.is_favorite = form.cleaned_data["is_favorite"]
+                        current.save()
+                        current.moods.set(form.cleaned_data["moods"])
+                        created = False
+                else:
+                    feeling = form.save(commit=False)
+                    feeling.listener = request.user
+                    feeling.track = track
+                    feeling.save()
+                    form.save_m2m()
+                    created = False
 
             action_word = "saved" if created else "updated"
             messages.success(
@@ -239,7 +285,7 @@ class MySongFeelingsListView(ListenerRequiredMixin, ListView):
     def get_queryset(self):
         queryset = (
             SongFeeling.objects.filter(listener=self.request.user)
-            .select_related("track")
+            .select_related("track", "listener")
             .prefetch_related("moods", "track__moods")
         )
         mood = self.request.GET.get("mood", "").strip()
@@ -279,11 +325,20 @@ class SongFeelingDeleteView(ListenerRequiredMixin, DeleteView):
 
     def get_queryset(self):
         # Strict owner-only filter: prevents deleting or inspecting another listener's SongFeeling
-        return SongFeeling.objects.filter(listener=self.request.user).select_related("track")
+        return (
+            SongFeeling.objects.filter(listener=self.request.user)
+            .select_related("track", "listener")
+            .prefetch_related("moods", "track__moods")
+        )
+
+    def get_object(self, queryset=None):
+        qs = queryset if queryset is not None else self.get_queryset()
+        return get_object_or_404(qs, pk=self.kwargs.get(self.pk_url_kwarg))
 
     def form_valid(self, form):
         track_title = self.object.track.title
-        response = super().form_valid(form)
+        with transaction.atomic():
+            response = super().form_valid(form)
         messages.success(
             self.request,
             f'Your personal meaning for "{track_title}" was removed.',

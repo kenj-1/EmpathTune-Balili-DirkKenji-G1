@@ -120,3 +120,52 @@
 - **Summary & Verification:**
   - Implemented `EMPATH_DB_MODE` in `config/settings.py` defaulting strictly to Supabase PostgreSQL (`postgres` / `postgresql` / `supabase` / unset) with `sslmode="require"`, while supporting `local` / `sqlite` for offline workstation testing and raising `ImproperlyConfigured` on invalid values.
   - Verified `manage.py check` (0 issues) and `manage.py test` (7/7 tests passing) in a temporary shell session without modifying `.env` or leaving any `db.sqlite3` file.
+
+---
+
+## Entry 6 — Increment 3 (PD3), Branch 1: PD2 Audit Fixes, Model Constraints, Atomic Saves, & Query Optimization
+
+- **Date:** 2026-11-28
+- **Branch:** `fix/pd2-outstanding-issues` (branched from `develop` at `878b2bc`)
+- **Status Transition:** `Planned` -> `In progress` -> `Complete`
+- **Scope:** Resolve PD2 audit items (`ISS-01`, `ISS-02`), update `AGENTS.md` with PD3 hardening rules, harden model constraints/validators/`on_delete` in `accounts` and `music`, enforce `transaction.atomic()` and `get_object_or_404` in views, and add `select_related`/`prefetch_related` query optimizations without adding any new features.
+
+### Deliverables Implemented
+1. **`AGENTS.md` & PD2 Audit Resolutions (`ISS-01`, `ISS-02`):**
+   - Updated `AGENTS.md` with PD3 hardening rules (`fix/`, `hardening/`, `test/` branches from `develop`, `EMPATH_DB_MODE` switch, PD3 hardening standards, and strict zero-new-features guardrail).
+   - **Resolved `ISS-01`:** Hardened `Track.preview_url` validation to strictly allow `http`/`https` schemes (`URLValidator(schemes=["http", "https"])` at model + form layers) and added `Track.safe_preview_url` defense-in-depth rendering across all preview links (`templates/music/curator_track_list.html`, `track_discover.html`, `my_feelings_list.html`, `song_feeling_form.html`) with `target="_blank" rel="noopener noreferrer"`. **Note:** Full-length audio streaming is intentionally deferred because PD3 strictly prohibits adding new features.
+   - **Resolved `ISS-02`:** Updated `.env.example` with clear documentation for `EMPATH_DB_MODE` (`postgres` default via Supabase PostgreSQL Session Pooler vs `local` offline SQLite fallback) and `DJANGO_DEBUG`.
+2. **Model Constraints, Validators, & `on_delete` Audit (`accounts/models.py`, `music/models.py`):**
+   - Audited all `ForeignKey` relations (`Track.created_by`, `SongFeeling.listener`, `SongFeeling.track`) confirming explicit, intentional `on_delete=models.CASCADE` policies and descriptive `related_name` values (`curated_tracks`, `song_feelings`, `feelings`).
+   - Hardened `accounts.User` with unique `email` (`unique=True` + case-insensitive `UniqueConstraint(Lower("email"), name="accounts_user_unique_lower_email")`), `CheckConstraint` restricting `role` to `["listener", "curator"]`, `MaxLengthValidator(300)` on `bio`, and `clean()` normalization/validation.
+   - Hardened `music.Track` (`MinLengthValidator(1)` on `title` and `artist`, `URLValidator(schemes=["http", "https"])` on `preview_url`, non-empty `title`/`artist` `CheckConstraint`, whitespace-stripping `clean()`, and `safe_preview_url`) and `music.SongFeeling` (`MaxLengthValidator(240)` on `note` and `clean()`).
+   - Generated schema migrations:
+     - `accounts/migrations/0002_alter_user_bio_alter_user_email_and_more.py`
+     - `music/migrations/0004_alter_songfeeling_note_alter_track_artist_and_more.py`
+3. **Atomic Writes, Safe 404 Lookups, & Query Optimization (`music/views.py`, `dashboard/views.py`):**
+   - Wrapped parent + `ManyToManyField` (`save_m2m()`) writes in `TrackCreateView`, `TrackUpdateView`, and `SongFeelingUpsertView` (and deletes in `TrackDeleteView`, `SongFeelingDeleteView`) inside `with transaction.atomic():`.
+   - Enforced `get_object_or_404` on single-record lookups in `TrackUpdateView`, `TrackDeleteView`, `SongFeelingUpsertView`, and `SongFeelingDeleteView` so invalid or unauthorized IDs cleanly return `404`.
+   - Applied `.select_related("created_by").prefetch_related("moods")` on `TrackListView`, `TrackDiscoverView`, `TrackUpdateView`, `TrackDeleteView`, and `SongFeelingUpsertView.get_track`, and `.select_related("track", "listener").prefetch_related("moods", "track__moods")` on `MySongFeelingsListView`, `SongFeelingDeleteView`, `TrackDiscoverView` user feelings, and `dashboard.views.listener_dashboard`.
+
+### Changed & Created Files
+- `AGENTS.md`
+- `.env.example`
+- `accounts/models.py`
+- `accounts/migrations/0002_alter_user_bio_alter_user_email_and_more.py`
+- `music/models.py`
+- `music/migrations/0004_alter_songfeeling_note_alter_track_artist_and_more.py`
+- `music/views.py`
+- `dashboard/views.py`
+- `templates/music/curator_track_list.html`
+- `templates/music/curator_track_form.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/song_feeling_form.html`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification
+- `manage.py makemigrations --check --dry-run`: No pending unmigrated model changes.
+- `manage.py migrate` (verified under `EMPATH_DB_MODE=local`, with temporary `db.sqlite3` removed afterward): All migrations including `accounts.0002` and `music.0004` applied cleanly.
+- `manage.py check`: 0 issues under both `EMPATH_DB_MODE=postgres` and `EMPATH_DB_MODE=local`.
+- `manage.py test`: 7/7 existing tests passing, plus verified model validators, DB constraints, `safe_preview_url`, and `404` responses on invalid IDs.

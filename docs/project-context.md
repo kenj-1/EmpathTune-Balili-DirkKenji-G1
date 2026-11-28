@@ -100,3 +100,24 @@ Implemented on `feature/personal-song-meanings` (branched from `develop` after P
   - `MySongFeelingsListView` (`/music/my-feelings/`): Lists only `SongFeeling.objects.filter(listener=request.user)` with optional mood, search, and favorites filters.
   - `SongFeelingDeleteView` (`/music/feeling/<int:pk>/delete/`): Confirmation and deletion strictly scoped via `get_queryset()` to `listener=request.user` so URL tampering returns `404` and never affects another user's records.
   - Live Listener Dashboard (`/dashboard/listener/`): Displays live Supabase counts (saved meanings count, favorites count, available catalog tracks), mood discovery links, and recent `SongFeeling` entries.
+
+---
+
+## 4. Increment 3 (PD3) — Hardening of Core Features (Zero New Features)
+
+Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without introducing new features, roles, or unrequested pages.
+
+### Branch 1: `fix/pd2-outstanding-issues` (Branched from `develop` — Complete)
+
+- **PD2 Audit Resolutions (`ISS-01`, `ISS-02`):**
+  - `ISS-01`: Hardened `Track.preview_url` with model-level `URLValidator(schemes=["http", "https"])` and `Track.safe_preview_url` defense-in-depth rendering; all external preview links across Curator and Listener templates render with `target="_blank" rel="noopener noreferrer"`. Full-length audio streaming remains intentionally deferred because PD3 prohibits adding new features.
+  - `ISS-02`: Updated `.env.example` to clearly document `EMPATH_DB_MODE` (`postgres` default via Supabase Session Pooler vs `local` offline SQLite fallback) and `DJANGO_DEBUG`.
+  - Updated `AGENTS.md` to codify PD3 Gitflow branches (`fix/`, `hardening/`, `test/` from `develop`), `EMPATH_DB_MODE`, and the zero-new-features guardrail.
+- **Model Constraints, Validators, & `on_delete` Audit (`accounts/models.py`, `music/models.py`):**
+  - Audited all `ForeignKey` fields (`Track.created_by`, `SongFeeling.listener`, `SongFeeling.track`) for intentional `on_delete=models.CASCADE` behavior and clear `related_name` attributes (`curated_tracks`, `song_feelings`, `feelings`).
+  - `accounts.User` (`accounts/migrations/0002_alter_user_bio_alter_user_email_and_more.py`): Enforced unique `email` (`unique=True` + case-insensitive `UniqueConstraint(Lower("email"))`), `CheckConstraint` restricting `role` to `("listener", "curator")`, `MaxLengthValidator(300)` on `bio`, and `clean()` normalization/validation.
+  - `music.Track` & `music.SongFeeling` (`music/migrations/0004_alter_songfeeling_note_alter_track_artist_and_more.py`): Added `MinLengthValidator(1)` on `Track.title` and `Track.artist`, `URLValidator(schemes=["http", "https"])` on `Track.preview_url`, `CheckConstraint` prohibiting empty `title`/`artist`, and `MaxLengthValidator(240)` on `SongFeeling.note`.
+- **Transactional Integrity, Safe Lookups, & Query Optimization (`music/views.py`, `dashboard/views.py`):**
+  - Wrapped multi-step writes (parent record + `ManyToManyField` `moods` via `save_m2m()`) in `TrackCreateView`, `TrackUpdateView`, and `SongFeelingUpsertView` (plus cascade deletes in `TrackDeleteView` and `SongFeelingDeleteView`) inside `with transaction.atomic():`.
+  - Enforced `get_object_or_404` across all single-record lookups (`TrackUpdateView`, `TrackDeleteView`, `SongFeelingUpsertView`, `SongFeelingDeleteView`) so invalid or unauthorized IDs return `404` instead of `500`.
+  - Standardized eager loading: `.select_related("created_by").prefetch_related("moods")` on `TrackListView`, `TrackDiscoverView`, and Curator views; `.select_related("track", "listener").prefetch_related("moods", "track__moods")` on `MySongFeelingsListView`, `SongFeelingDeleteView`, `TrackDiscoverView` user feelings, and `listener_dashboard`.

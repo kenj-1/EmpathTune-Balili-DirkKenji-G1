@@ -28,8 +28,8 @@
                         <div class="fw-bold fs-5 text-light">{{ track.title }}</div>
                         <div class="text-muted">{{ track.artist }}{% if track.album %} — {{ track.album }}{% endif %}</div>
                     </div>
-                    {% if track.preview_url %}
-                        <a href="{{ track.preview_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-info btn-sm">
+                    {% if track.safe_preview_url %}
+                        <a href="{{ track.safe_preview_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-info btn-sm">
                             ▶ Listen Preview
                         </a>
                     {% endif %}

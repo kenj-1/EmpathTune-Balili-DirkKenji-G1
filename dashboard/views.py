@@ -27,8 +27,8 @@ def listener_dashboard(request):
 
     user_feelings_qs = (
         SongFeeling.objects.filter(listener=request.user)
-        .select_related("track")
-        .prefetch_related("moods")
+        .select_related("track", "listener")
+        .prefetch_related("moods", "track__moods")
     )
     saved_meanings_count = user_feelings_qs.count()
     favorites_count = user_feelings_qs.filter(is_favorite=True).count()
