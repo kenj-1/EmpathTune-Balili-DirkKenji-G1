@@ -133,3 +133,11 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
 - **Environment Config & Custom Error Pages (`config/settings.py`, `templates/403.html`, `templates/404.html`, `templates/500.html`):**
   - Strictly drove `DEBUG` from `DJANGO_DEBUG`, read `SECRET_KEY` from `EMPATH_SECRET_KEY`, and configured `ALLOWED_HOSTS` with `127.0.0.1`, `localhost`, and optional `DJANGO_ALLOWED_HOSTS`.
   - Added Midnight Indigo `templates/404.html`, `templates/403.html`, and standalone zero-context-safe `templates/500.html` error pages with clear guidance and return buttons to the dashboard/home.
+
+### Branch 3: `test/core-feature-tests` (Branched from `develop` — Complete)
+
+- **Comprehensive Automated Test Suite (`music/tests.py`):**
+  - Expanded to **13 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid track/URL validation, Listener `SongFeeling` create/update, invalid `SongFeeling` & duplicate prevention, `@login_required` redirects, Curator/Listener RBAC, cross-user IDOR `404` protection, POST-only confirmation deletes, invalid URL ID `404` handling, CSRF + custom `403`/`404`/`500` error templates, and `accounts.User` constraints/profile isolation (`13/13` passing).
+- **Documentation & PD3 Hardening Evidence (`README.md`, `docs/PD3_HARDENING_NOTES.md`):**
+  - Updated `README.md` with automated testing instructions (`python manage.py test`) and PD3 hardening/Gitflow documentation.
+  - Created `docs/PD3_HARDENING_NOTES.md` compiling verified PD2 issue resolutions/deferrals, hardening checklist with exact file paths/methods, verbatim test output, branch/PR table, and grading test accounts (`adminme`, `testme`).
