@@ -121,3 +121,15 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - Wrapped multi-step writes (parent record + `ManyToManyField` `moods` via `save_m2m()`) in `TrackCreateView`, `TrackUpdateView`, and `SongFeelingUpsertView` (plus cascade deletes in `TrackDeleteView` and `SongFeelingDeleteView`) inside `with transaction.atomic():`.
   - Enforced `get_object_or_404` across all single-record lookups (`TrackUpdateView`, `TrackDeleteView`, `SongFeelingUpsertView`, `SongFeelingDeleteView`) so invalid or unauthorized IDs return `404` instead of `500`.
   - Standardized eager loading: `.select_related("created_by").prefetch_related("moods")` on `TrackListView`, `TrackDiscoverView`, and Curator views; `.select_related("track", "listener").prefetch_related("moods", "track__moods")` on `MySongFeelingsListView`, `SongFeelingDeleteView`, `TrackDiscoverView` user feelings, and `listener_dashboard`.
+
+### Branch 2: `hardening/validation-and-access-control` (Branched from `develop` — Complete)
+
+- **Server-Side Validation & Business Rules (`music/forms.py`, `accounts/forms.py`, `music/views.py`, `accounts/views.py`, `dashboard/views.py`):**
+  - Hardened `TrackForm.clean()`, `SongFeelingForm.clean()`, `UserRegistrationForm`, and `UserProfileForm` with strict server-side whitespace stripping, required-field enforcement, `http`/`https` `preview_url` validation, 240-char note / 3-mood-tag caps, and duplicate `(listener, track)` validation + atomic `IntegrityError` handling.
+  - Verified Post/Redirect/Get (PRG) redirects and clear `django.contrib.messages` alerts across all Create, Update, and Delete flows.
+- **View-Level Role, IDOR, CSRF, ORM & XSS Hygiene:**
+  - Confirmed `@login_required` / `LoginRequiredMixin`, `CuratorRequiredMixin`, `ListenerRequiredMixin`, and strict `listener=request.user` / self-only profile scoping across all views.
+  - Restricted delete views to `GET` confirmation + `POST` deletion only; audited 100% `{% csrf_token %}` coverage on POST forms, 100% Django ORM usage (zero raw SQL), and zero `|safe` filters on user-entered fields.
+- **Environment Config & Custom Error Pages (`config/settings.py`, `templates/403.html`, `templates/404.html`, `templates/500.html`):**
+  - Strictly drove `DEBUG` from `DJANGO_DEBUG`, read `SECRET_KEY` from `EMPATH_SECRET_KEY`, and configured `ALLOWED_HOSTS` with `127.0.0.1`, `localhost`, and optional `DJANGO_ALLOWED_HOSTS`.
+  - Added Midnight Indigo `templates/404.html`, `templates/403.html`, and standalone zero-context-safe `templates/500.html` error pages with clear guidance and return buttons to the dashboard/home.
