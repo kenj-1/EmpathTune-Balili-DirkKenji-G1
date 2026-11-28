@@ -6,9 +6,15 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-SECRET_KEY = os.environ.get("EMPATH_SECRET_KEY", "django-insecure-dev-key-change-in-prod")
-DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
-ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+SECRET_KEY = os.environ.get("EMPATH_SECRET_KEY") or "django-insecure-dev-key-change-in-prod"
+DEBUG = os.environ.get("DJANGO_DEBUG", "0").strip().lower() in ("1", "true", "yes", "on")
+
+_extra_allowed_hosts = [
+    host.strip()
+    for host in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",")
+    if host.strip()
+]
+ALLOWED_HOSTS = list(dict.fromkeys(["127.0.0.1", "localhost", *_extra_allowed_hosts]))
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -106,4 +112,3 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "dashboard:router"
 LOGOUT_REDIRECT_URL = "login"
-AUTH_USER_MODEL = "accounts.User"

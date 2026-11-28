@@ -19,6 +19,14 @@
             <form method="post" novalidate>
                 {% csrf_token %}
 
+                {% if form.non_field_errors %}
+                    <div class="alert alert-danger py-2 small" role="alert">
+                        {% for error in form.non_field_errors %}
+                            <div>{{ error }}</div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
                 <div class="mb-3">
                     <label class="form-label fw-semibold text-muted small">Username</label>
                     <input type="text" class="form-control bg-dark text-muted" value="{{ user.username }}" disabled readonly>
