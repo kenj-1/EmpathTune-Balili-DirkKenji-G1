@@ -219,3 +219,46 @@
 - `manage.py check`: 0 issues under both `EMPATH_DB_MODE=postgres` and `EMPATH_DB_MODE=local`.
 - `manage.py test` (`EMPATH_DB_MODE=local`): 7/7 tests passing with zero leftover `db.sqlite3`.
 - Verified `DJANGO_DEBUG=0` + `DJANGO_ALLOWED_HOSTS` parsing, custom `403`/`404`/`500` rendering (including zero-context `500.html`), CSRF `403` enforcement, server-side form validation & duplicate `(listener, track)` rejection, `GET`-only confirmation on delete views, anonymous auth redirects, and cross-user IDOR `404` isolation.
+
+---
+
+## Entry 8 — Increment 3 (PD3), Branch 3: Automated Core Feature Test Suite, README & PD3 Hardening Evidence
+
+- **Date:** 2026-11-28
+- **Branch:** `test/core-feature-tests` (branched from `develop` at `108f011`)
+- **Status Transition:** `Planned` -> `In progress` -> `Complete`
+- **Scope:** Expand `music/tests.py` to 13 comprehensive Django `TestCase` test methods covering Curator/Listener CRUD, validation, authentication, RBAC, IDOR, POST-only deletes, invalid-ID 404s, CSRF/custom error pages, and account constraints; update `README.md`; and compile verified PD3 report evidence in `docs/PD3_HARDENING_NOTES.md` without adding any new features.
+
+### Deliverables Implemented
+1. **Comprehensive Automated Test Suite (`music/tests.py`):**
+   - Expanded `MoodCatalogAndFeelingTests` to **13 `TestCase` test methods** (using `setUpTestData` for fast isolated test runs):
+     1. `test_core_moods_seeded`
+     2. `test_curator_valid_track_creation`
+     3. `test_curator_valid_track_update_and_post_delete`
+     4. `test_curator_invalid_track_input_rejected`
+     5. `test_listener_valid_song_feeling_creation_and_update`
+     6. `test_listener_invalid_song_feeling_input_rejected`
+     7. `test_login_required_redirects_anonymous_users`
+     8. `test_role_based_access_control_blocks_cross_role_access`
+     9. `test_listener_idor_blocked_for_other_users_song_feeling`
+     10. `test_post_only_delete_and_confirmation_flow`
+     11. `test_invalid_url_ids_return_404_without_crashing`
+     12. `test_custom_error_pages_and_csrf_protection`
+     13. `test_account_model_constraints_and_profile_self_isolation`
+2. **Updated `README.md`:**
+   - Added Increment 3 (PD3) hardening summary (`DJANGO_DEBUG` in `.env`, custom `403.html`/`404.html`/`500.html`, RBAC & IDOR guards, `transaction.atomic()`, `select_related`/`prefetch_related`, CSRF/POST-only/ORM/XSS controls).
+   - Added clear automated test suite execution instructions (`python manage.py test --verbosity=2`, including offline `$env:EMPATH_DB_MODE="local"` usage) and updated the PD1/PD2/PD3 Gitflow branch hierarchy.
+3. **PD3 Hardening Report Evidence (`docs/PD3_HARDENING_NOTES.md`):**
+   - Compiled structured evidence ready for `PD3-Hardening-Report-Template.docx`: PD2 issue resolution/deferral table (`ISS-01`, `ISS-02`), code hardening checklist with exact file paths/methods, 13-test coverage matrix and verbatim `manage.py test` output, Gitflow branches/commits/PRs summary table, and grading test accounts (`adminme`, `testme`).
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/tests.py`
+- `README.md`
+- `docs/PD3_HARDENING_NOTES.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification
+- `manage.py check`: 0 issues under both `EMPATH_DB_MODE=postgres` and `EMPATH_DB_MODE=local`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2`: `Ran 13 tests in 21.249s` — `OK` (13/13 passing).
+- Confirmed `db.sqlite3` does not exist after test run; `.env` untouched; all Git operations left unstaged for manual commit.
