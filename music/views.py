@@ -1,6 +1,6 @@
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
@@ -129,6 +129,7 @@ class TrackDeleteView(CuratorRequiredMixin, DeleteView):
     template_name = "music/curator_track_confirm_delete.html"
     context_object_name = "track"
     success_url = reverse_lazy("music:curator_track_list")
+    http_method_names = ["get", "post", "head", "options"]
 
     def get_queryset(self):
         return Track.objects.select_related("created_by").prefetch_related("moods")
@@ -228,15 +229,17 @@ class SongFeelingUpsertView(ListenerRequiredMixin, View):
             .prefetch_related("moods")
             .first()
         )
-        form = SongFeelingForm(request.POST, instance=existing_feeling)
+        form = SongFeelingForm(
+            request.POST,
+            instance=existing_feeling,
+            listener=request.user,
+            track=track,
+        )
 
         if form.is_valid():
-            with transaction.atomic():
-                if existing_feeling is None:
-                    current = SongFeeling.objects.filter(
-                        listener=request.user, track=track
-                    ).first()
-                    if current is None:
+            try:
+                with transaction.atomic():
+                    if existing_feeling is None:
                         feeling = form.save(commit=False)
                         feeling.listener = request.user
                         feeling.track = track
@@ -244,18 +247,31 @@ class SongFeelingUpsertView(ListenerRequiredMixin, View):
                         form.save_m2m()
                         created = True
                     else:
-                        current.note = form.cleaned_data["note"]
-                        current.is_favorite = form.cleaned_data["is_favorite"]
-                        current.save()
-                        current.moods.set(form.cleaned_data["moods"])
+                        feeling = form.save(commit=False)
+                        feeling.listener = request.user
+                        feeling.track = track
+                        feeling.save()
+                        form.save_m2m()
                         created = False
-                else:
-                    feeling = form.save(commit=False)
-                    feeling.listener = request.user
-                    feeling.track = track
-                    feeling.save()
-                    form.save_m2m()
-                    created = False
+            except IntegrityError:
+                form.add_error(
+                    None,
+                    "You already have a saved personal meaning for this track. Please edit your existing entry instead.",
+                )
+                messages.error(
+                    request,
+                    "A personal meaning for this track already exists for your account. Please update your existing entry.",
+                )
+                return render(
+                    request,
+                    self.template_name,
+                    {
+                        "form": form,
+                        "track": track,
+                        "feeling": existing_feeling,
+                        "is_update": existing_feeling is not None,
+                    },
+                )
 
             action_word = "saved" if created else "updated"
             messages.success(
@@ -322,6 +338,7 @@ class SongFeelingDeleteView(ListenerRequiredMixin, DeleteView):
     template_name = "music/song_feeling_confirm_delete.html"
     context_object_name = "feeling"
     success_url = reverse_lazy("music:my_feelings_list")
+    http_method_names = ["get", "post", "head", "options"]
 
     def get_queryset(self):
         # Strict owner-only filter: prevents deleting or inspecting another listener's SongFeeling
