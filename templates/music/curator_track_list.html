@@ -100,8 +100,8 @@
                                         </div>
                                     </td>
                                     <td class="py-3">
-                                        {% if track.preview_url %}
-                                            <a href="{{ track.preview_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info">
+                                        {% if track.safe_preview_url %}
+                                            <a href="{{ track.safe_preview_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info">
                                                 ▶ Listen
                                             </a>
                                         {% else %}
