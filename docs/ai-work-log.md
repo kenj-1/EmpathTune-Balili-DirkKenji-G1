@@ -120,3 +120,145 @@
 - **Summary & Verification:**
   - Implemented `EMPATH_DB_MODE` in `config/settings.py` defaulting strictly to Supabase PostgreSQL (`postgres` / `postgresql` / `supabase` / unset) with `sslmode="require"`, while supporting `local` / `sqlite` for offline workstation testing and raising `ImproperlyConfigured` on invalid values.
   - Verified `manage.py check` (0 issues) and `manage.py test` (7/7 tests passing) in a temporary shell session without modifying `.env` or leaving any `db.sqlite3` file.
+
+---
+
+## Entry 6 — Increment 3 (PD3), Branch 1: PD2 Audit Fixes, Model Constraints, Atomic Saves, & Query Optimization
+
+- **Date:** 2026-11-28
+- **Branch:** `fix/pd2-outstanding-issues` (branched from `develop` at `878b2bc`)
+- **Status Transition:** `Planned` -> `In progress` -> `Complete`
+- **Scope:** Resolve PD2 audit items (`ISS-01`, `ISS-02`), update `AGENTS.md` with PD3 hardening rules, harden model constraints/validators/`on_delete` in `accounts` and `music`, enforce `transaction.atomic()` and `get_object_or_404` in views, and add `select_related`/`prefetch_related` query optimizations without adding any new features.
+
+### Deliverables Implemented
+1. **`AGENTS.md` & PD2 Audit Resolutions (`ISS-01`, `ISS-02`):**
+   - Updated `AGENTS.md` with PD3 hardening rules (`fix/`, `hardening/`, `test/` branches from `develop`, `EMPATH_DB_MODE` switch, PD3 hardening standards, and strict zero-new-features guardrail).
+   - **Resolved `ISS-01`:** Hardened `Track.preview_url` validation to strictly allow `http`/`https` schemes (`URLValidator(schemes=["http", "https"])` at model + form layers) and added `Track.safe_preview_url` defense-in-depth rendering across all preview links (`templates/music/curator_track_list.html`, `track_discover.html`, `my_feelings_list.html`, `song_feeling_form.html`) with `target="_blank" rel="noopener noreferrer"`. **Note:** Full-length audio streaming is intentionally deferred because PD3 strictly prohibits adding new features.
+   - **Resolved `ISS-02`:** Updated `.env.example` with clear documentation for `EMPATH_DB_MODE` (`postgres` default via Supabase PostgreSQL Session Pooler vs `local` offline SQLite fallback) and `DJANGO_DEBUG`.
+2. **Model Constraints, Validators, & `on_delete` Audit (`accounts/models.py`, `music/models.py`):**
+   - Audited all `ForeignKey` relations (`Track.created_by`, `SongFeeling.listener`, `SongFeeling.track`) confirming explicit, intentional `on_delete=models.CASCADE` policies and descriptive `related_name` values (`curated_tracks`, `song_feelings`, `feelings`).
+   - Hardened `accounts.User` with unique `email` (`unique=True` + case-insensitive `UniqueConstraint(Lower("email"), name="accounts_user_unique_lower_email")`), `CheckConstraint` restricting `role` to `["listener", "curator"]`, `MaxLengthValidator(300)` on `bio`, and `clean()` normalization/validation.
+   - Hardened `music.Track` (`MinLengthValidator(1)` on `title` and `artist`, `URLValidator(schemes=["http", "https"])` on `preview_url`, non-empty `title`/`artist` `CheckConstraint`, whitespace-stripping `clean()`, and `safe_preview_url`) and `music.SongFeeling` (`MaxLengthValidator(240)` on `note` and `clean()`).
+   - Generated schema migrations:
+     - `accounts/migrations/0002_alter_user_bio_alter_user_email_and_more.py`
+     - `music/migrations/0004_alter_songfeeling_note_alter_track_artist_and_more.py`
+3. **Atomic Writes, Safe 404 Lookups, & Query Optimization (`music/views.py`, `dashboard/views.py`):**
+   - Wrapped parent + `ManyToManyField` (`save_m2m()`) writes in `TrackCreateView`, `TrackUpdateView`, and `SongFeelingUpsertView` (and deletes in `TrackDeleteView`, `SongFeelingDeleteView`) inside `with transaction.atomic():`.
+   - Enforced `get_object_or_404` on single-record lookups in `TrackUpdateView`, `TrackDeleteView`, `SongFeelingUpsertView`, and `SongFeelingDeleteView` so invalid or unauthorized IDs cleanly return `404`.
+   - Applied `.select_related("created_by").prefetch_related("moods")` on `TrackListView`, `TrackDiscoverView`, `TrackUpdateView`, `TrackDeleteView`, and `SongFeelingUpsertView.get_track`, and `.select_related("track", "listener").prefetch_related("moods", "track__moods")` on `MySongFeelingsListView`, `SongFeelingDeleteView`, `TrackDiscoverView` user feelings, and `dashboard.views.listener_dashboard`.
+
+### Changed & Created Files
+- `AGENTS.md`
+- `.env.example`
+- `accounts/models.py`
+- `accounts/migrations/0002_alter_user_bio_alter_user_email_and_more.py`
+- `music/models.py`
+- `music/migrations/0004_alter_songfeeling_note_alter_track_artist_and_more.py`
+- `music/views.py`
+- `dashboard/views.py`
+- `templates/music/curator_track_list.html`
+- `templates/music/curator_track_form.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/song_feeling_form.html`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification
+- `manage.py makemigrations --check --dry-run`: No pending unmigrated model changes.
+- `manage.py migrate` (verified under `EMPATH_DB_MODE=local`, with temporary `db.sqlite3` removed afterward): All migrations including `accounts.0002` and `music.0004` applied cleanly.
+- `manage.py check`: 0 issues under both `EMPATH_DB_MODE=postgres` and `EMPATH_DB_MODE=local`.
+- `manage.py test`: 7/7 existing tests passing, plus verified model validators, DB constraints, `safe_preview_url`, and `404` responses on invalid IDs.
+
+---
+
+## Entry 7 — Increment 3 (PD3), Branch 2: Validation, Access Control, CSRF/XSS Hygiene, & Custom Error Pages
+
+- **Date:** 2026-11-28
+- **Branch:** `hardening/validation-and-access-control` (branched from `develop` at `5cd7f2e`)
+- **Status Transition:** `Planned` -> `In progress` -> `Complete`
+- **Scope:** Harden server-side validation and business rules (`music/forms.py`, `accounts/forms.py`, `music/views.py`), enforce view-level authentication/role/IDOR checks (`music/views.py`, `dashboard/views.py`, `accounts/views.py`), verify CSRF/POST-only mutations/ORM/XSS hygiene, configure `.env`-driven `DEBUG`/`ALLOWED_HOSTS`/`SECRET_KEY` (`config/settings.py`), and add Midnight Indigo custom `403`, `404`, and `500` error pages without adding any new features.
+
+### Deliverables Implemented
+1. **Server-Side Validation & Business Rules (`music/forms.py`, `accounts/forms.py`, `music/views.py`, `accounts/views.py`, `dashboard/views.py`):**
+   - Hardened `TrackForm.clean()` to strip whitespace on all text fields, reject blank/whitespace-only `title` and `artist` without relying on HTML `required`, and enforce `http`/`https` schemes on `preview_url`.
+   - Hardened `SongFeelingForm.clean()` (with optional `listener`/`track` context) to enforce stripped `note` <= 240 characters, require at least 1 `MoodTag` or a non-empty stripped `note`, cap `MoodTag` selections at 3, and reject duplicate `(listener, track)` creation cleanly with a `ValidationError` instead of an `IntegrityError`.
+   - Added atomic `IntegrityError` handling in `SongFeelingUpsertView.post()`, `accounts.views.register_view()`, and `dashboard.views.ProfileUpdateView.form_valid()`, plus `messages.error` feedback on `ProfileUpdateView.form_invalid()` and `form.non_field_errors` alert rendering in `templates/dashboard/profile.html` and `templates/registration/signup.html`.
+   - Hardened `UserRegistrationForm` (explicit `clean_username`, `clean_email`, `clean_role` against `User.VALID_ROLES`, `clean_contact_number`, and Bootstrap styling on `password1`/`password2`) and `UserProfileForm` (required unique email excluding self, stripped profile fields, 300-char `bio` limit).
+   - Verified Post/Redirect/Get (PRG) and clear `django.contrib.messages` feedback on every Create, Update, and Delete flow.
+2. **View-Level Role & IDOR Access Control (`music/views.py`, `dashboard/views.py`, `accounts/views.py`):**
+   - Verified authentication guards (`@login_required` / `LoginRequiredMixin`) on every dashboard, profile, and music view.
+   - Verified server-side role enforcement (`CuratorRequiredMixin` on all `/music/curator/...` views; `ListenerRequiredMixin` on `/music/discover/`, `/music/track/<track_id>/feeling/`, `/music/my-feelings/`, `/music/feeling/<pk>/delete/`; role checks in `listener_dashboard` and `curator_dashboard`).
+   - Verified strict IDOR defense: `SongFeelingUpsertView`, `MySongFeelingsListView`, and `SongFeelingDeleteView` scope all reads/mutations to `listener=request.user` (`404` on cross-user ID tampering), and `ProfileUpdateView.get_object()` strictly returns `request.user`.
+3. **CSRF, POST-Only Mutations, ORM & Template XSS Hygiene:**
+   - Audited all templates: all 8 `<form method="post">` forms include `{% csrf_token %}`; all 3 filter/search forms use `method="get"`.
+   - Restricted `TrackDeleteView` and `SongFeelingDeleteView` to `http_method_names = ["get", "post", "head", "options"]`, confirming `GET` renders confirmation without mutation and deletion occurs strictly on `POST`.
+   - Audited all `.py` and `.html` files: 100% Django ORM usage (zero raw SQL) and zero `|safe`, `mark_safe`, `format_html`, or `{% autoescape off %}` usages on user-entered fields.
+4. **Custom Error Pages & `.env` `DEBUG`/`ALLOWED_HOSTS` Control (`config/settings.py`, `.env.example`, `templates/`):**
+   - Updated `config/settings.py` so `DEBUG` is strictly parsed from `DJANGO_DEBUG` in `.env`, `SECRET_KEY` is read from `EMPATH_SECRET_KEY`, `ALLOWED_HOSTS` cleanly combines `127.0.0.1`, `localhost`, and optional comma-separated `DJANGO_ALLOWED_HOSTS`, and removed the duplicate `AUTH_USER_MODEL` declaration.
+   - Documented optional `DJANGO_ALLOWED_HOSTS` in `.env.example`.
+   - Added Midnight Indigo error templates: `templates/404.html`, `templates/403.html`, and standalone context-free safe HTML `templates/500.html` with clear error guidance and a dashboard/home return button.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `.env.example`
+- `accounts/forms.py`
+- `accounts/views.py`
+- `config/settings.py`
+- `dashboard/views.py`
+- `music/forms.py`
+- `music/views.py`
+- `templates/403.html`
+- `templates/404.html`
+- `templates/500.html`
+- `templates/dashboard/profile.html`
+- `templates/registration/signup.html`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification
+- `manage.py check`: 0 issues under both `EMPATH_DB_MODE=postgres` and `EMPATH_DB_MODE=local`.
+- `manage.py test` (`EMPATH_DB_MODE=local`): 7/7 tests passing with zero leftover `db.sqlite3`.
+- Verified `DJANGO_DEBUG=0` + `DJANGO_ALLOWED_HOSTS` parsing, custom `403`/`404`/`500` rendering (including zero-context `500.html`), CSRF `403` enforcement, server-side form validation & duplicate `(listener, track)` rejection, `GET`-only confirmation on delete views, anonymous auth redirects, and cross-user IDOR `404` isolation.
+
+---
+
+## Entry 8 — Increment 3 (PD3), Branch 3: Automated Core Feature Test Suite, README & PD3 Hardening Evidence
+
+- **Date:** 2026-11-28
+- **Branch:** `test/core-feature-tests` (branched from `develop` at `108f011`)
+- **Status Transition:** `Planned` -> `In progress` -> `Complete`
+- **Scope:** Expand `music/tests.py` to 13 comprehensive Django `TestCase` test methods covering Curator/Listener CRUD, validation, authentication, RBAC, IDOR, POST-only deletes, invalid-ID 404s, CSRF/custom error pages, and account constraints; update `README.md`; and compile verified PD3 report evidence in `docs/PD3_HARDENING_NOTES.md` without adding any new features.
+
+### Deliverables Implemented
+1. **Comprehensive Automated Test Suite (`music/tests.py`):**
+   - Expanded `MoodCatalogAndFeelingTests` to **13 `TestCase` test methods** (using `setUpTestData` for fast isolated test runs):
+     1. `test_core_moods_seeded`
+     2. `test_curator_valid_track_creation`
+     3. `test_curator_valid_track_update_and_post_delete`
+     4. `test_curator_invalid_track_input_rejected`
+     5. `test_listener_valid_song_feeling_creation_and_update`
+     6. `test_listener_invalid_song_feeling_input_rejected`
+     7. `test_login_required_redirects_anonymous_users`
+     8. `test_role_based_access_control_blocks_cross_role_access`
+     9. `test_listener_idor_blocked_for_other_users_song_feeling`
+     10. `test_post_only_delete_and_confirmation_flow`
+     11. `test_invalid_url_ids_return_404_without_crashing`
+     12. `test_custom_error_pages_and_csrf_protection`
+     13. `test_account_model_constraints_and_profile_self_isolation`
+2. **Updated `README.md`:**
+   - Added Increment 3 (PD3) hardening summary (`DJANGO_DEBUG` in `.env`, custom `403.html`/`404.html`/`500.html`, RBAC & IDOR guards, `transaction.atomic()`, `select_related`/`prefetch_related`, CSRF/POST-only/ORM/XSS controls).
+   - Added clear automated test suite execution instructions (`python manage.py test --verbosity=2`, including offline `$env:EMPATH_DB_MODE="local"` usage) and updated the PD1/PD2/PD3 Gitflow branch hierarchy.
+3. **PD3 Hardening Report Evidence (`docs/PD3_HARDENING_NOTES.md`):**
+   - Compiled structured evidence ready for `PD3-Hardening-Report-Template.docx`: PD2 issue resolution/deferral table (`ISS-01`, `ISS-02`), code hardening checklist with exact file paths/methods, 13-test coverage matrix and verbatim `manage.py test` output, Gitflow branches/commits/PRs summary table, and grading test accounts (`adminme`, `testme`).
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/tests.py`
+- `README.md`
+- `docs/PD3_HARDENING_NOTES.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification
+- `manage.py check`: 0 issues under both `EMPATH_DB_MODE=postgres` and `EMPATH_DB_MODE=local`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2`: `Ran 13 tests in 21.249s` — `OK` (13/13 passing).
+- Confirmed `db.sqlite3` does not exist after test run; `.env` untouched; all Git operations left unstaged for manual commit.

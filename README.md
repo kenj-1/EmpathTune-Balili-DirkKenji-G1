@@ -44,6 +44,19 @@
   - **Delete (`/music/feeling/<pk>/delete/`):** Strictly scopes `get_queryset()` to `listener=request.user` so URL tampering cannot view or delete another listener's records.
 - **Live Listener Dashboard (`/dashboard/listener/`):** Displays live Supabase counts (saved meanings, favorites, available catalog tracks), mood filter badges, and recent personal song reflections.
 
+### Increment 3 (PD3) — Hardening of Core Features (Zero New Features)
+- **Model Integrity & Database Constraints (`accounts/models.py`, `music/models.py`):**
+  - Enforced unique case-insensitive `User.email` (`unique=True` + `UniqueConstraint(Lower("email"))`), valid `User.role` choices (`listener`, `curator`) via DB `CheckConstraint`, `MinLengthValidator(1)` on `Track.title`/`Track.artist` + non-empty `CheckConstraint`, strict `URLValidator(schemes=["http", "https"])` on `Track.preview_url` + `Track.safe_preview_url` defense-in-depth rendering (`target="_blank" rel="noopener noreferrer"`), and `MaxLengthValidator(240)` on `SongFeeling.note`.
+  - Audited all `ForeignKey` relations (`Track.created_by`, `SongFeeling.listener`, `SongFeeling.track`) for explicit `on_delete=models.CASCADE` and descriptive `related_name` attributes.
+- **Transactional Atomicity, Safe Lookups, & Query Optimization (`music/views.py`, `dashboard/views.py`):**
+  - Wrapped multi-step writes (parent record + `ManyToManyField` `save_m2m()`) and cascade deletes inside `with transaction.atomic():` with clean `IntegrityError` handling.
+  - Enforced `get_object_or_404` on single-record lookups (`TrackUpdateView`, `TrackDeleteView`, `SongFeelingUpsertView`, `SongFeelingDeleteView`) so invalid or unauthorized IDs return `404` instead of `500`.
+  - Prevented N+1 queries using `.select_related("created_by").prefetch_related("moods")` on catalog/discovery queries and `.select_related("track", "listener").prefetch_related("moods", "track__moods")` on personal journal and dashboard queries.
+- **Validation, Role/IDOR Access Control, CSRF & Custom Error Pages:**
+  - Server-side `TrackForm.clean()`, `SongFeelingForm.clean()`, `UserRegistrationForm`, and `UserProfileForm` enforce whitespace stripping, business rules (1–3 mood tags or non-empty stripped note <= 240 chars, duplicate `(listener, track)` prevention), and PRG redirects with `django.contrib.messages` alerts.
+  - Strictly enforced authentication (`@login_required` / `LoginRequiredMixin`), server-side role guards (`CuratorRequiredMixin`, `ListenerRequiredMixin`), strict owner-only scoping (`listener=request.user`, `ProfileUpdateView.get_object() -> request.user`), `{% csrf_token %}` on every POST form, POST-only deletes (`GET` renders confirmation only), 100% Django ORM (zero raw SQL), and zero `|safe` filters on user inputs.
+  - Configured `DJANGO_DEBUG`, `EMPATH_SECRET_KEY`, and optional `DJANGO_ALLOWED_HOSTS` via `.env` (`config/settings.py`), paired with Midnight Indigo custom `templates/404.html`, `templates/403.html`, and standalone context-free `templates/500.html` error pages.
+
 ---
 
 ## 3. Local Setup & Execution (Windows PowerShell)
@@ -62,8 +75,8 @@
 
 2. **Create and activate a Python virtual environment:**
    ```powershell
-   python -m venv venv
-   .\venv\Scripts\Activate.ps1
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
    ```
 
 3. **Install dependencies:**
@@ -76,29 +89,36 @@
    ```powershell
    Copy-Item .env.example .env
    ```
-   Required keys in `.env`:
+   Key settings in `.env`:
    ```env
    EMPATH_SECRET_KEY=your-dev-secret-key
    DJANGO_DEBUG=1
-   # EMPATH_DB_MODE=postgres  # Default: postgres (Supabase). Set to 'local' for offline SQLite testing.
+   # DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost
+   EMPATH_DB_MODE=postgres
    EMPATH_DB_HOST=aws-0-ap-southeast-1.pooler.supabase.com
    EMPATH_DB_PORT=5432
    EMPATH_DB_NAME=postgres
    EMPATH_DB_USER=postgres.your-project-ref
    EMPATH_DB_PASSWORD=your-database-password
    ```
-   > **Database Mode Toggle (`EMPATH_DB_MODE`):** By default (when `EMPATH_DB_MODE` is unset or `postgres`), EmpathTune connects directly to **Supabase PostgreSQL** (`sslmode="require"`). For offline workstation testing when Supabase is unreachable, you can temporarily set `EMPATH_DB_MODE=local` in your shell or `.env` without modifying any models, views, or migrations.
+   > **Database Mode Toggle (`EMPATH_DB_MODE`) & `DJANGO_DEBUG`:** By default (`EMPATH_DB_MODE=postgres` or unset), EmpathTune connects directly to **Supabase PostgreSQL** (`sslmode="require"`). For offline workstation checks or automated test runs when Supabase is unreachable, temporarily set `$env:EMPATH_DB_MODE="local"` in your shell (never commit `db.sqlite3`). Set `DJANGO_DEBUG=0` in `.env` to verify production-like custom `403`/`404`/`500` error pages.
 
-5. **Apply database migrations (creates tables and seeds the 6 core moods in Supabase):**
+5. **Apply database migrations (creates tables, constraints, and seeds the 6 core moods):**
    ```powershell
    python manage.py migrate
    ```
 
-6. **Run system checks and automated tests:**
+6. **Run system checks and the automated test suite:**
    ```powershell
    python manage.py check
-   python manage.py test
+   python manage.py test --verbosity=2
    ```
+   To run the full test suite offline in an isolated in-memory SQLite test database (without touching Supabase or leaving a `db.sqlite3` file):
+   ```powershell
+   $env:EMPATH_DB_MODE="local"
+   python manage.py test --verbosity=2
+   ```
+   The automated suite in `music/tests.py` contains **13 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` create/update, invalid `SongFeeling` input & duplicate prevention, login-required redirects, Curator/Listener RBAC, cross-user IDOR `404` protection, POST-only confirmation deletes, invalid URL ID `404` handling, CSRF + custom `403`/`404`/`500` pages, and `User` model/profile isolation.
 
 7. **Start the Django development server:**
    ```powershell
@@ -110,9 +130,14 @@
 
 ## 4. Gitflow Branching Structure
 
-This repository strictly follows the Gitflow workflow required for PD1 and PD2:
+This repository strictly follows the Gitflow workflow across **PD1**, **PD2**, and **PD3** (all merged branches are preserved for grading inspection):
 
 - `main` — Stable production release branch (no direct commits; updated only via release Pull Requests).
-- `develop` — Integration branch created from `main` where feature branches are merged and verified.
-- `feature/mood-catalog-management` — PD2 Feature Branch 1 (`MoodTag` + `Track` models, 6-mood data migration, Curator CRUD views/forms/templates, live Curator dashboard). Merged into `develop` via **PR #1**.
-- `feature/personal-song-meanings` — PD2 Feature Branch 2 (`SongFeeling` model with unique listener-track constraint, Listener discovery, owner-scoped `SongFeeling` CRUD, live Listener dashboard, unit tests). Merged into `develop` via **PR #2**.
+- `develop` — Integration branch created from `main` where all feature, fix, hardening, and test branches merge via Pull Requests.
+- **PD2 Feature Branches:**
+  - `feature/mood-catalog-management` — Curator `MoodTag` + `Track` CRUD, 6-mood seed migration, and live Curator dashboard (merged into `develop` via **PR #1**).
+  - `feature/personal-song-meanings` — `SongFeeling` model, Listener discovery, owner-scoped CRUD, and live Listener dashboard (merged into `develop` via **PR #2**).
+- **PD3 Hardening Branches:**
+  - `fix/pd2-outstanding-issues` — Resolved PD2 audit items (`ISS-01`, `ISS-02`), updated `AGENTS.md`, hardened model validators/constraints/`on_delete`, enforced `transaction.atomic()`/`get_object_or_404`, and added `select_related`/`prefetch_related` query optimization (merged into `develop` via **PR #3**).
+  - `hardening/validation-and-access-control` — Server-side form/view validation hardening, role & IDOR guards, CSRF/POST-only/ORM/XSS hygiene audit, `.env`-driven `DEBUG`/`ALLOWED_HOSTS`, and custom Midnight Indigo `403`/`404`/`500` pages (merged into `develop` via **PR #4**).
+  - `test/core-feature-tests` — 13 automated Django `TestCase` tests (`music/tests.py`), updated `README.md`, and PD3 hardening report evidence (`docs/PD3_HARDENING_NOTES.md`).

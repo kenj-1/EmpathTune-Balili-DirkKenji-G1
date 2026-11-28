@@ -100,3 +100,44 @@ Implemented on `feature/personal-song-meanings` (branched from `develop` after P
   - `MySongFeelingsListView` (`/music/my-feelings/`): Lists only `SongFeeling.objects.filter(listener=request.user)` with optional mood, search, and favorites filters.
   - `SongFeelingDeleteView` (`/music/feeling/<int:pk>/delete/`): Confirmation and deletion strictly scoped via `get_queryset()` to `listener=request.user` so URL tampering returns `404` and never affects another user's records.
   - Live Listener Dashboard (`/dashboard/listener/`): Displays live Supabase counts (saved meanings count, favorites count, available catalog tracks), mood discovery links, and recent `SongFeeling` entries.
+
+---
+
+## 4. Increment 3 (PD3) — Hardening of Core Features (Zero New Features)
+
+Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without introducing new features, roles, or unrequested pages.
+
+### Branch 1: `fix/pd2-outstanding-issues` (Branched from `develop` — Complete)
+
+- **PD2 Audit Resolutions (`ISS-01`, `ISS-02`):**
+  - `ISS-01`: Hardened `Track.preview_url` with model-level `URLValidator(schemes=["http", "https"])` and `Track.safe_preview_url` defense-in-depth rendering; all external preview links across Curator and Listener templates render with `target="_blank" rel="noopener noreferrer"`. Full-length audio streaming remains intentionally deferred because PD3 prohibits adding new features.
+  - `ISS-02`: Updated `.env.example` to clearly document `EMPATH_DB_MODE` (`postgres` default via Supabase Session Pooler vs `local` offline SQLite fallback) and `DJANGO_DEBUG`.
+  - Updated `AGENTS.md` to codify PD3 Gitflow branches (`fix/`, `hardening/`, `test/` from `develop`), `EMPATH_DB_MODE`, and the zero-new-features guardrail.
+- **Model Constraints, Validators, & `on_delete` Audit (`accounts/models.py`, `music/models.py`):**
+  - Audited all `ForeignKey` fields (`Track.created_by`, `SongFeeling.listener`, `SongFeeling.track`) for intentional `on_delete=models.CASCADE` behavior and clear `related_name` attributes (`curated_tracks`, `song_feelings`, `feelings`).
+  - `accounts.User` (`accounts/migrations/0002_alter_user_bio_alter_user_email_and_more.py`): Enforced unique `email` (`unique=True` + case-insensitive `UniqueConstraint(Lower("email"))`), `CheckConstraint` restricting `role` to `("listener", "curator")`, `MaxLengthValidator(300)` on `bio`, and `clean()` normalization/validation.
+  - `music.Track` & `music.SongFeeling` (`music/migrations/0004_alter_songfeeling_note_alter_track_artist_and_more.py`): Added `MinLengthValidator(1)` on `Track.title` and `Track.artist`, `URLValidator(schemes=["http", "https"])` on `Track.preview_url`, `CheckConstraint` prohibiting empty `title`/`artist`, and `MaxLengthValidator(240)` on `SongFeeling.note`.
+- **Transactional Integrity, Safe Lookups, & Query Optimization (`music/views.py`, `dashboard/views.py`):**
+  - Wrapped multi-step writes (parent record + `ManyToManyField` `moods` via `save_m2m()`) in `TrackCreateView`, `TrackUpdateView`, and `SongFeelingUpsertView` (plus cascade deletes in `TrackDeleteView` and `SongFeelingDeleteView`) inside `with transaction.atomic():`.
+  - Enforced `get_object_or_404` across all single-record lookups (`TrackUpdateView`, `TrackDeleteView`, `SongFeelingUpsertView`, `SongFeelingDeleteView`) so invalid or unauthorized IDs return `404` instead of `500`.
+  - Standardized eager loading: `.select_related("created_by").prefetch_related("moods")` on `TrackListView`, `TrackDiscoverView`, and Curator views; `.select_related("track", "listener").prefetch_related("moods", "track__moods")` on `MySongFeelingsListView`, `SongFeelingDeleteView`, `TrackDiscoverView` user feelings, and `listener_dashboard`.
+
+### Branch 2: `hardening/validation-and-access-control` (Branched from `develop` — Complete)
+
+- **Server-Side Validation & Business Rules (`music/forms.py`, `accounts/forms.py`, `music/views.py`, `accounts/views.py`, `dashboard/views.py`):**
+  - Hardened `TrackForm.clean()`, `SongFeelingForm.clean()`, `UserRegistrationForm`, and `UserProfileForm` with strict server-side whitespace stripping, required-field enforcement, `http`/`https` `preview_url` validation, 240-char note / 3-mood-tag caps, and duplicate `(listener, track)` validation + atomic `IntegrityError` handling.
+  - Verified Post/Redirect/Get (PRG) redirects and clear `django.contrib.messages` alerts across all Create, Update, and Delete flows.
+- **View-Level Role, IDOR, CSRF, ORM & XSS Hygiene:**
+  - Confirmed `@login_required` / `LoginRequiredMixin`, `CuratorRequiredMixin`, `ListenerRequiredMixin`, and strict `listener=request.user` / self-only profile scoping across all views.
+  - Restricted delete views to `GET` confirmation + `POST` deletion only; audited 100% `{% csrf_token %}` coverage on POST forms, 100% Django ORM usage (zero raw SQL), and zero `|safe` filters on user-entered fields.
+- **Environment Config & Custom Error Pages (`config/settings.py`, `templates/403.html`, `templates/404.html`, `templates/500.html`):**
+  - Strictly drove `DEBUG` from `DJANGO_DEBUG`, read `SECRET_KEY` from `EMPATH_SECRET_KEY`, and configured `ALLOWED_HOSTS` with `127.0.0.1`, `localhost`, and optional `DJANGO_ALLOWED_HOSTS`.
+  - Added Midnight Indigo `templates/404.html`, `templates/403.html`, and standalone zero-context-safe `templates/500.html` error pages with clear guidance and return buttons to the dashboard/home.
+
+### Branch 3: `test/core-feature-tests` (Branched from `develop` — Complete)
+
+- **Comprehensive Automated Test Suite (`music/tests.py`):**
+  - Expanded to **13 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid track/URL validation, Listener `SongFeeling` create/update, invalid `SongFeeling` & duplicate prevention, `@login_required` redirects, Curator/Listener RBAC, cross-user IDOR `404` protection, POST-only confirmation deletes, invalid URL ID `404` handling, CSRF + custom `403`/`404`/`500` error templates, and `accounts.User` constraints/profile isolation (`13/13` passing).
+- **Documentation & PD3 Hardening Evidence (`README.md`, `docs/PD3_HARDENING_NOTES.md`):**
+  - Updated `README.md` with automated testing instructions (`python manage.py test`) and PD3 hardening/Gitflow documentation.
+  - Created `docs/PD3_HARDENING_NOTES.md` compiling verified PD2 issue resolutions/deferrals, hardening checklist with exact file paths/methods, verbatim test output, branch/PR table, and grading test accounts (`adminme`, `testme`).

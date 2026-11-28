@@ -3,6 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.messages.views import SuccessMessageMixin
+from django.db import IntegrityError, transaction
 from django.urls import reverse_lazy
 from django.views.generic.edit import UpdateView
 from accounts.forms import UserProfileForm
@@ -27,8 +28,8 @@ def listener_dashboard(request):
 
     user_feelings_qs = (
         SongFeeling.objects.filter(listener=request.user)
-        .select_related("track")
-        .prefetch_related("moods")
+        .select_related("track", "listener")
+        .prefetch_related("moods", "track__moods")
     )
     saved_meanings_count = user_feelings_qs.count()
     favorites_count = user_feelings_qs.filter(is_favorite=True).count()
@@ -90,3 +91,15 @@ class ProfileUpdateView(LoginRequiredMixin, SuccessMessageMixin, UpdateView):
     def get_object(self, queryset=None):
         # Security Guard: strictly returns the logged-in user so URL manipulation cannot touch other records
         return self.request.user
+
+    def form_valid(self, form):
+        try:
+            with transaction.atomic():
+                return super().form_valid(form)
+        except IntegrityError:
+            form.add_error("email", "This email is already in use by another account.")
+            return self.form_invalid(form)
+
+    def form_invalid(self, form):
+        messages.error(self.request, "Please correct the errors highlighted below.")
+        return super().form_invalid(form)
