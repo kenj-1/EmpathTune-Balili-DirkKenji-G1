@@ -85,7 +85,7 @@
    ```
 
 4. **Configure environment variables (`.env`):**
-   Copy `.env.example` to `.env` and fill in your Supabase PostgreSQL credentials:
+   Copy `.env.example` to `.env` and fill in your **Supabase Session Pooler (`5432`)** credentials:
    ```powershell
    Copy-Item .env.example .env
    ```
@@ -101,24 +101,29 @@
    EMPATH_DB_USER=postgres.your-project-ref
    EMPATH_DB_PASSWORD=your-database-password
    ```
-   > **Database Mode Toggle (`EMPATH_DB_MODE`) & `DJANGO_DEBUG`:** By default (`EMPATH_DB_MODE=postgres` or unset), EmpathTune connects directly to **Supabase PostgreSQL** (`sslmode="require"`). For offline workstation checks or automated test runs when Supabase is unreachable, temporarily set `$env:EMPATH_DB_MODE="local"` in your shell (never commit `db.sqlite3`). Set `DJANGO_DEBUG=0` in `.env` to verify production-like custom `403`/`404`/`500` error pages.
+   > **Supabase Session Pooler (`5432`) & `EMPATH_DB_MODE` Switch (`config/database.py`):**
+   > - **`EMPATH_DB_MODE=postgres` (strict default when unset or blank):** Connects to **Supabase PostgreSQL** with `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15`. Always use **Session Pooler on port `5432`** (or Direct Connection on port `5432`); Supabase Transaction Pooler port `6543`, missing `EMPATH_DB_*` variables, and unreplaced placeholders (`your-project-ref`, `YOUR_ACTUAL_PROJECT_REF`, `your-database-password`) fail fast with `ImproperlyConfigured`.
+   > - **`EMPATH_DB_MODE=local` (offline fallback):** Switches to local SQLite solely for offline workstation checks and unit test runs (`$env:EMPATH_DB_MODE="local"`). Always clear `Env:EMPATH_DB_MODE` afterward and never commit or leave `db.sqlite3` in the working tree.
+   > - **`DJANGO_DEBUG`:** Set `DJANGO_DEBUG=0` in `.env` to verify production-like custom `403`/`404`/`500` error pages.
 
-5. **Apply database migrations (creates tables, constraints, and seeds the 6 core moods):**
+5. **Verify database connectivity and apply migrations (creates tables, constraints, and seeds the 6 core moods):**
    ```powershell
+   python manage.py check --database default
+   python manage.py showmigrations
    python manage.py migrate
    ```
 
 6. **Run system checks and the automated test suite:**
    ```powershell
    python manage.py check
-   python manage.py test --verbosity=2
    ```
-   To run the full test suite offline in an isolated in-memory SQLite test database (without touching Supabase or leaving a `db.sqlite3` file):
+   To run the full test suite offline in an isolated in-memory SQLite test database (without touching live Supabase data or leaving a `db.sqlite3` file):
    ```powershell
    $env:EMPATH_DB_MODE="local"
    python manage.py test --verbosity=2
+   Remove-Item Env:EMPATH_DB_MODE -ErrorAction SilentlyContinue
    ```
-   The automated suite in `music/tests.py` contains **13 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` create/update, invalid `SongFeeling` input & duplicate prevention, login-required redirects, Curator/Listener RBAC, cross-user IDOR `404` protection, POST-only confirmation deletes, invalid URL ID `404` handling, CSRF + custom `403`/`404`/`500` pages, and `User` model/profile isolation.
+   The automated suite contains **21 tests** across `music/tests.py` (**13 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` create/update, invalid `SongFeeling` input & duplicate prevention, login-required redirects, Curator/Listener RBAC, cross-user IDOR `404` protection, POST-only confirmation deletes, invalid URL ID `404` handling, CSRF + custom `403`/`404`/`500` pages, and `User` model/profile isolation) and `config/tests.py` (**8 `SimpleTestCase` methods** covering `EMPATH_DB_MODE` default `postgres` vs `local`, port `6543` rejection, and missing/placeholder credential validation).
 
 7. **Start the Django development server:**
    ```powershell
@@ -140,4 +145,5 @@ This repository strictly follows the Gitflow workflow across **PD1**, **PD2**, a
 - **PD3 Hardening Branches:**
   - `fix/pd2-outstanding-issues` — Resolved PD2 audit items (`ISS-01`, `ISS-02`), updated `AGENTS.md`, hardened model validators/constraints/`on_delete`, enforced `transaction.atomic()`/`get_object_or_404`, and added `select_related`/`prefetch_related` query optimization (merged into `develop` via **PR #3**).
   - `hardening/validation-and-access-control` — Server-side form/view validation hardening, role & IDOR guards, CSRF/POST-only/ORM/XSS hygiene audit, `.env`-driven `DEBUG`/`ALLOWED_HOSTS`, and custom Midnight Indigo `403`/`404`/`500` pages (merged into `develop` via **PR #4**).
-  - `test/core-feature-tests` — 13 automated Django `TestCase` tests (`music/tests.py`), updated `README.md`, and PD3 hardening report evidence (`docs/PD3_HARDENING_NOTES.md`).
+  - `test/core-feature-tests` — 13 automated Django `TestCase` tests (`music/tests.py`), updated `README.md`, and PD3 hardening report evidence (`docs/PD3_HARDENING_NOTES.md`) (merged into `develop` via **PR #5**).
+  - `chore/supabase-connection-setup` — Hardened Supabase Session Pooler (`5432`) configuration & fail-fast `EMPATH_DB_*` validation (`config/database.py`, `config/settings.py`), database config unit tests (`config/tests.py`), and verified live Supabase PostgreSQL migrations.

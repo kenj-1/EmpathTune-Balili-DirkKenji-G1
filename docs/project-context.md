@@ -3,7 +3,7 @@
 - **Repository:** `EmpathTune-Balili-DirkKenji-G1`
 - **Student / Developer:** Dirk Kenji Balili (Group 1)
 - **Architecture:** Full-Stack Server-Rendered Django (`Django ORM` + `Django Forms` + `Django Templates`)
-- **Database:** Supabase PostgreSQL (`psycopg`, SSL-enabled connection via environment variables; default `EMPATH_DB_MODE=postgres`, with optional `EMPATH_DB_MODE=local` for offline workstation testing)
+- **Database:** Supabase PostgreSQL (`psycopg`, Session Pooler on port `5432` via `config/database.py` + `config/settings.py` with `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15`; strict default `EMPATH_DB_MODE=postgres`, with optional `EMPATH_DB_MODE=local` SQLite fallback for offline workstation testing)
 - **UI Design System:** Midnight Indigo Dark Theme (Bootstrap 5.3 via `templates/base.html`)
 
 ---
@@ -141,3 +141,13 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
 - **Documentation & PD3 Hardening Evidence (`README.md`, `docs/PD3_HARDENING_NOTES.md`):**
   - Updated `README.md` with automated testing instructions (`python manage.py test`) and PD3 hardening/Gitflow documentation.
   - Created `docs/PD3_HARDENING_NOTES.md` compiling verified PD2 issue resolutions/deferrals, hardening checklist with exact file paths/methods, verbatim test output, branch/PR table, and grading test accounts (`adminme`, `testme`).
+
+### Branch 4: `chore/supabase-connection-setup` (Branched from `develop` — Complete)
+
+- **Database Configuration Module & Fail-Fast Validation (`config/database.py`, `config/settings.py`):**
+  - Extracted `resolve_db_mode()` and `build_databases()` into `config/database.py` and wired `DB_MODE` and `DATABASES` in `config/settings.py`.
+  - Enforced `EMPATH_DB_MODE="postgres"` as the strict default when unset or blank while preserving `EMPATH_DB_MODE="local"` for offline SQLite checks and unit tests.
+  - Added fail-fast `ImproperlyConfigured` checks rejecting Supabase Transaction Pooler port `6543` (directing to Session Pooler `5432` or Direct Connection), invalid port numbers, missing `EMPATH_DB_*` variables, and unreplaced template placeholders (`your-project-ref`, `YOUR_ACTUAL_PROJECT_REF`, `your-database-password`) without echoing secret values.
+  - Enabled `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15` on PostgreSQL connections, verified live against Supabase PostgreSQL (`accounts` + `music` migrations applied and 6 core `MoodTag` rows confirmed).
+- **Database Config Unit Tests (`config/tests.py`):**
+  - Added 8 `SimpleTestCase` tests verifying `postgres` default vs `local` mode, port `6543` rejection, and missing/placeholder credential detection (`21/21` total suite tests passing).
