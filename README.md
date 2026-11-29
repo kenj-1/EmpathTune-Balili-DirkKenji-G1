@@ -123,7 +123,7 @@
    python manage.py test --verbosity=2
    Remove-Item Env:EMPATH_DB_MODE -ErrorAction SilentlyContinue
    ```
-   The automated suite contains **21 tests** across `music/tests.py` (**13 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` create/update, invalid `SongFeeling` input & duplicate prevention, login-required redirects, Curator/Listener RBAC, cross-user IDOR `404` protection, POST-only confirmation deletes, invalid URL ID `404` handling, CSRF + custom `403`/`404`/`500` pages, and `User` model/profile isolation) and `config/tests.py` (**8 `SimpleTestCase` methods** covering `EMPATH_DB_MODE` default `postgres` vs `local`, port `6543` rejection, and missing/placeholder credential validation).
+   The automated suite contains **24 tests** across `music/tests.py` (**13 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` create/update, invalid `SongFeeling` input & duplicate prevention, login-required redirects, Curator/Listener RBAC, cross-user IDOR `404` protection, POST-only confirmation deletes, invalid URL ID `404` handling, CSRF + custom `403`/`404`/`500` pages, and `User` model/profile isolation) and `config/tests.py` (**11 `SimpleTestCase` methods** covering `EMPATH_DB_MODE` default `postgres` vs `local`, port `6543` rejection, missing/placeholder credential validation, `RENDER_EXTERNAL_HOSTNAME` `ALLOWED_HOSTS`/`CSRF_TRUSTED_ORIGINS` population, `WhiteNoiseMiddleware` ordering, `STATIC_ROOT`, guarded `STATICFILES_DIRS`, and `CompressedStaticFilesStorage`).
 
 7. **Start the Django development server:**
    ```powershell
@@ -133,7 +133,47 @@
 
 ---
 
-## 4. Gitflow Branching Structure
+## 4. Deploying to Render
+
+EmpathTune is configured for production deployment as a **Render Web Service** (Python runtime) backed by **Supabase PostgreSQL (Session Pooler on port `5432`)**, **Gunicorn**, and **WhiteNoise** (`CompressedStaticFilesStorage`).
+
+### Build & Start Commands
+
+Configure the following commands in your Render Web Service settings:
+
+- **Build Command:**
+  ```bash
+  pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate
+  ```
+- **Start Command:**
+  ```bash
+  gunicorn config.wsgi:application
+  ```
+
+### Render Production Environment Variables
+
+In **Render Dashboard -> Your Web Service -> Environment**, configure:
+
+| Variable | Production Value / Description |
+| :--- | :--- |
+| `EMPATH_SECRET_KEY` | Strong cryptographically random secret key (never commit or reuse dev key) |
+| `DJANGO_DEBUG` | `0` (disables debug tracebacks and enables `SESSION_COOKIE_SECURE` & `CSRF_COOKIE_SECURE`) |
+| `EMPATH_DB_MODE` | `postgres` (connects to Supabase PostgreSQL with `sslmode="require"` and `CONN_HEALTH_CHECKS=True`) |
+| `EMPATH_DB_HOST` | Supabase Session Pooler host (e.g., `aws-0-ap-southeast-1.pooler.supabase.com`) |
+| `EMPATH_DB_PORT` | `5432` (**Session Pooler**; Transaction Pooler `6543` is rejected at startup) |
+| `EMPATH_DB_NAME` | `postgres` |
+| `EMPATH_DB_USER` | `postgres.<your-supabase-project-ref>` |
+| `EMPATH_DB_PASSWORD` | Your Supabase database password |
+| `DJANGO_ALLOWED_HOSTS` | *(Optional)* Comma-separated custom domains (`RENDER_EXTERNAL_HOSTNAME` is added automatically) |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | *(Optional)* Comma-separated custom `https://` origins (`https://<RENDER_EXTERNAL_HOSTNAME>` is added automatically) |
+
+> **Automatic Render HTTPS & Static Asset Handling (`config/settings.py`):**
+> - Render automatically injects `RENDER_EXTERNAL_HOSTNAME`, which `config/settings.py` appends to `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` (`https://<RENDER_EXTERNAL_HOSTNAME>`) so login, signup, and CRUD `POST` forms work over HTTPS without `403` CSRF errors.
+> - `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")` trusts Render's TLS-terminating reverse proxy, while `WhiteNoiseMiddleware` and `CompressedStaticFilesStorage` serve collected static assets directly from `STATIC_ROOT` (`staticfiles/`).
+
+---
+
+## 5. Gitflow Branching Structure
 
 This repository strictly follows the Gitflow workflow across **PD1**, **PD2**, and **PD3** (all merged branches are preserved for grading inspection):
 
@@ -142,8 +182,9 @@ This repository strictly follows the Gitflow workflow across **PD1**, **PD2**, a
 - **PD2 Feature Branches:**
   - `feature/mood-catalog-management` — Curator `MoodTag` + `Track` CRUD, 6-mood seed migration, and live Curator dashboard (merged into `develop` via **PR #1**).
   - `feature/personal-song-meanings` — `SongFeeling` model, Listener discovery, owner-scoped CRUD, and live Listener dashboard (merged into `develop` via **PR #2**).
-- **PD3 Hardening Branches:**
+- **PD3 Hardening & Deployment Branches:**
   - `fix/pd2-outstanding-issues` — Resolved PD2 audit items (`ISS-01`, `ISS-02`), updated `AGENTS.md`, hardened model validators/constraints/`on_delete`, enforced `transaction.atomic()`/`get_object_or_404`, and added `select_related`/`prefetch_related` query optimization (merged into `develop` via **PR #3**).
   - `hardening/validation-and-access-control` — Server-side form/view validation hardening, role & IDOR guards, CSRF/POST-only/ORM/XSS hygiene audit, `.env`-driven `DEBUG`/`ALLOWED_HOSTS`, and custom Midnight Indigo `403`/`404`/`500` pages (merged into `develop` via **PR #4**).
   - `test/core-feature-tests` — 13 automated Django `TestCase` tests (`music/tests.py`), updated `README.md`, and PD3 hardening report evidence (`docs/PD3_HARDENING_NOTES.md`) (merged into `develop` via **PR #5**).
-  - `chore/supabase-connection-setup` — Hardened Supabase Session Pooler (`5432`) configuration & fail-fast `EMPATH_DB_*` validation (`config/database.py`, `config/settings.py`), database config unit tests (`config/tests.py`), and verified live Supabase PostgreSQL migrations.
+  - `chore/supabase-connection-setup` — Hardened Supabase Session Pooler (`5432`) configuration & fail-fast `EMPATH_DB_*` validation (`config/database.py`, `config/settings.py`), database config unit tests (`config/tests.py`), and verified live Supabase PostgreSQL migrations (merged into `develop` via **PR #7**).
+  - `chore/render-deployment-setup` — Production deployment setup for Render (`gunicorn`, `whitenoise`, `RENDER_EXTERNAL_HOSTNAME` host/CSRF auto-configuration, proxy SSL & secure cookie flags, `STATIC_ROOT` + guarded `STATICFILES_DIRS` + `CompressedStaticFilesStorage`, and Render production config unit tests).
