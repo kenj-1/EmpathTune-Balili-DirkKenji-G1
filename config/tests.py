@@ -1,5 +1,10 @@
+import os
 from pathlib import Path
+import runpy
+import tempfile
+from unittest.mock import patch
 
+from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
 
@@ -7,6 +12,11 @@ from config.database import (
     DEFAULT_CONNECT_TIMEOUT,
     build_databases,
     resolve_db_mode,
+)
+from config.settings import (
+    build_allowed_hosts,
+    build_csrf_trusted_origins,
+    build_staticfiles_dirs,
 )
 
 
@@ -142,3 +152,90 @@ class DatabaseConfigValidationTests(SimpleTestCase):
                 message = str(ctx.exception)
                 self.assertIn(expected_var, message)
                 self.assertNotIn("prefix-your-database-password-suffix", message)
+
+
+class RenderProductionSettingsTests(SimpleTestCase):
+    """Unit tests for Render hosting, HTTPS/CSRF security, WhiteNoise, and static files settings."""
+
+    def test_render_external_hostname_populates_allowed_hosts_and_csrf_trusted_origins(self):
+        """RENDER_EXTERNAL_HOSTNAME automatically populates ALLOWED_HOSTS and CSRF_TRUSTED_ORIGINS."""
+        self.assertEqual(build_allowed_hosts({}), ["127.0.0.1", "localhost"])
+        self.assertEqual(build_csrf_trusted_origins({}), [])
+
+        render_env = {
+            "RENDER_EXTERNAL_HOSTNAME": "empathtune-balili.onrender.com",
+            "DJANGO_ALLOWED_HOSTS": "empathtune.example.com, localhost",
+            "DJANGO_CSRF_TRUSTED_ORIGINS": "https://empathtune.example.com, https://staging.example.com/",
+        }
+        self.assertEqual(
+            build_allowed_hosts(render_env),
+            [
+                "127.0.0.1",
+                "localhost",
+                "empathtune.example.com",
+                "empathtune-balili.onrender.com",
+            ],
+        )
+        self.assertEqual(
+            build_csrf_trusted_origins(render_env),
+            [
+                "https://empathtune-balili.onrender.com",
+                "https://empathtune.example.com",
+                "https://staging.example.com",
+            ],
+        )
+
+        # Verify end-to-end execution of config/settings.py under Render production env vars
+        settings_path = Path(settings.BASE_DIR) / "config" / "settings.py"
+        isolated_env = {
+            "EMPATH_SECRET_KEY": "unit-test-only-secret-key",
+            "DJANGO_DEBUG": "0",
+            "EMPATH_DB_MODE": "local",
+            "RENDER_EXTERNAL_HOSTNAME": "empathtune-live.onrender.com",
+        }
+        with patch("dotenv.load_dotenv"), patch.dict(os.environ, isolated_env, clear=True):
+            loaded_settings = runpy.run_path(str(settings_path))
+
+        self.assertFalse(loaded_settings["DEBUG"])
+        self.assertIn("empathtune-live.onrender.com", loaded_settings["ALLOWED_HOSTS"])
+        self.assertIn(
+            "https://empathtune-live.onrender.com",
+            loaded_settings["CSRF_TRUSTED_ORIGINS"],
+        )
+        self.assertEqual(
+            loaded_settings["SECURE_PROXY_SSL_HEADER"],
+            ("HTTP_X_FORWARDED_PROTO", "https"),
+        )
+        self.assertTrue(loaded_settings["SESSION_COOKIE_SECURE"])
+        self.assertTrue(loaded_settings["CSRF_COOKIE_SECURE"])
+
+    def test_whitenoise_middleware_configured_immediately_after_security_middleware(self):
+        """WhiteNoiseMiddleware is placed right after SecurityMiddleware in MIDDLEWARE."""
+        security_mw = "django.middleware.security.SecurityMiddleware"
+        whitenoise_mw = "whitenoise.middleware.WhiteNoiseMiddleware"
+
+        self.assertIn(security_mw, settings.MIDDLEWARE)
+        self.assertIn(whitenoise_mw, settings.MIDDLEWARE)
+        self.assertEqual(
+            settings.MIDDLEWARE.index(whitenoise_mw),
+            settings.MIDDLEWARE.index(security_mw) + 1,
+        )
+
+    def test_static_root_staticfiles_dirs_guard_and_compressed_storage(self):
+        """STATIC_ROOT, CompressedStaticFilesStorage, and absent-static-dir guard are configured."""
+        self.assertEqual(settings.STATIC_ROOT, Path(settings.BASE_DIR) / "staticfiles")
+        self.assertEqual(
+            settings.STORAGES["staticfiles"]["BACKEND"],
+            "whitenoise.storage.CompressedStaticFilesStorage",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_base = Path(tmp_dir)
+            # Clean build without static/ folder does not fail or include nonexistent path
+            self.assertEqual(build_staticfiles_dirs(tmp_base), [])
+
+            # When static/ exists, it is automatically included
+            static_dir = tmp_base / "static"
+            static_dir.mkdir()
+            self.assertEqual(build_staticfiles_dirs(tmp_base), [static_dir])
+

@@ -303,3 +303,45 @@
 - Secret-free vendor & seed check (`py manage.py shell -c ...`): `{'db_mode': 'postgres', 'vendor': 'postgresql', 'mood_count': 6, 'moods': [('calm', 'Calm'), ('energy', 'Energized'), ('focus', 'Focused'), ('happy', 'Happy'), ('love', 'In love'), ('sad', 'Sad / hurt')]}`.
 - Offline test suite (`.\.venv\Scripts\Activate.ps1; $env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` followed by `Remove-Item Env:EMPATH_DB_MODE`): `Ran 21 tests in 4.951s — OK` (`13` in `music.tests` + `8` in `config.tests`).
 - **Zero `.env` / Secret Exposure:** `.env` was never read, printed, logged, or modified; zero passwords, project refs, or `SECRET_KEY` values appeared in code, terminal output, or logs; `db.sqlite3` does not exist; and no `git add`, `git commit`, or `git push` commands were executed.
+
+---
+
+## Entry 10 — Render Production Deployment Setup (Gunicorn, WhiteNoise, HTTPS/CSRF, & Static Assets)
+
+- **Date:** 2026-11-29
+- **Branch:** `chore/render-deployment-setup` (branched from `develop` at `b66e48a`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Add `gunicorn` and `whitenoise` to `requirements.txt` and install into `.venv`; configure `RENDER_EXTERNAL_HOSTNAME` (`ALLOWED_HOSTS` + `CSRF_TRUSTED_ORIGINS`), proxy SSL/cookie security, `WhiteNoiseMiddleware`, `STATIC_ROOT`, guarded `STATICFILES_DIRS`, and `CompressedStaticFilesStorage` in `config/settings.py` while keeping `EMPATH_DB_MODE` strictly defaulting to `postgres` (`5432`); ignore `staticfiles/` in `.gitignore`; add Render production configuration unit tests in `config/tests.py` and verify `collectstatic` + full test suite; and document Render deployment across `.env.example`, `README.md`, `docs/project-context.md`, and `docs/ai-work-log.md`.
+
+### Deliverables Implemented
+1. **Production Web Server & Static Asset Packages (`requirements.txt`):**
+   - Added `gunicorn>=22.0` and `whitenoise>=6.7` alongside `Django>=5.0,<5.3`, `psycopg[binary]>=3.1`, and `python-dotenv>=1.0`, and installed both into the active `.venv` (`gunicorn 27.0.1`, `whitenoise 6.12.0`).
+2. **Render Hosting, HTTPS/CSRF, & WhiteNoise Configuration (`config/settings.py`):**
+   - Implemented `build_allowed_hosts()` combining `127.0.0.1`, `localhost`, comma-separated `DJANGO_ALLOWED_HOSTS`, and Render's `RENDER_EXTERNAL_HOSTNAME`.
+   - Implemented `build_csrf_trusted_origins()` automatically populating `https://<RENDER_EXTERNAL_HOSTNAME>` plus optional comma-separated `DJANGO_CSRF_TRUSTED_ORIGINS` so login, signup, and CRUD `POST` forms work over HTTPS on Render without `403` CSRF errors.
+   - Configured `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`, `SESSION_COOKIE_SECURE = not DEBUG`, and `CSRF_COOKIE_SECURE = not DEBUG`.
+   - Added `"whitenoise.middleware.WhiteNoiseMiddleware"` immediately after `"django.middleware.security.SecurityMiddleware"`, set `STATIC_ROOT = BASE_DIR / "staticfiles"`, guarded `STATICFILES_DIRS` via `build_staticfiles_dirs(BASE_DIR)` so `collectstatic` never fails or warns if `static/` is absent, and configured `STORAGES["staticfiles"]["BACKEND"] = "whitenoise.storage.CompressedStaticFilesStorage"`.
+   - Preserved `EMPATH_DB_MODE` strictly defaulting to `"postgres"` (Supabase PostgreSQL Session Pooler on port `5432`).
+3. **Repository Hygiene & Render Production Unit Tests (`.gitignore`, `config/tests.py`):**
+   - Added `staticfiles/` to `.gitignore` alongside `.env` and `db.sqlite3`.
+   - Added `RenderProductionSettingsTests` (`3` `SimpleTestCase` methods in `config/tests.py`) verifying `RENDER_EXTERNAL_HOSTNAME` population of `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS`, proxy SSL & cookie flags, `WhiteNoiseMiddleware` placement immediately after `SecurityMiddleware`, `STATIC_ROOT`, guarded `STATICFILES_DIRS`, and `CompressedStaticFilesStorage`.
+4. **Render Deployment Documentation (`.env.example`, `README.md`, `docs/project-context.md`):**
+   - Documented Render production environment variables (`EMPATH_SECRET_KEY`, `DJANGO_DEBUG=0`, `EMPATH_DB_MODE=postgres`, `EMPATH_DB_HOST`, `EMPATH_DB_PORT=5432`, `EMPATH_DB_NAME`, `EMPATH_DB_USER`, `EMPATH_DB_PASSWORD`) and optional `DJANGO_CSRF_TRUSTED_ORIGINS` in `.env.example`.
+   - Added Section `4. Deploying to Render` to `README.md` with the exact Build Command (`pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`), Start Command (`gunicorn config.wsgi:application`), and environment variable reference table, and updated `docs/project-context.md`.
+
+### Changed Files (Unstaged for Manual Commit)
+- `.gitignore`
+- `.env.example`
+- `requirements.txt`
+- `config/settings.py`
+- `config/tests.py`
+- `README.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Secret Hygiene Confirmation
+- `.\.venv\Scripts\Activate.ps1; py manage.py check`: `System check identified no issues (0 silenced).`
+- `.\.venv\Scripts\Activate.ps1; py manage.py collectstatic --noinput` (followed by `Remove-Item -Recurse -Force staticfiles`): `127 static files copied ... 127 post-processed` with zero manifest or missing-directory errors.
+- `.\.venv\Scripts\Activate.ps1; $env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (followed by `Remove-Item Env:EMPATH_DB_MODE` and cleanup verification): `Ran 24 tests in 5.880s — OK` (`13` in `music.tests` + `11` in `config.tests`); also verified `24/24` passing under `DJANGO_DEBUG=0`.
+- **Clean Working Tree & Zero Secret Exposure:** Confirmed `staticfiles/` and `db.sqlite3` do not exist; `.env` was never read, printed, logged, or modified; and no `git add`, `git commit`, or `git push` commands were executed.
+

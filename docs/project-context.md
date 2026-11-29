@@ -2,7 +2,7 @@
 
 - **Repository:** `EmpathTune-Balili-DirkKenji-G1`
 - **Student / Developer:** Dirk Kenji Balili (Group 1)
-- **Architecture:** Full-Stack Server-Rendered Django (`Django ORM` + `Django Forms` + `Django Templates`)
+- **Architecture:** Full-Stack Server-Rendered Django (`Django ORM` + `Django Forms` + `Django Templates`), served in production on **Render** via **Gunicorn** (`gunicorn config.wsgi:application`) and **WhiteNoise** (`CompressedStaticFilesStorage`)
 - **Database:** Supabase PostgreSQL (`psycopg`, Session Pooler on port `5432` via `config/database.py` + `config/settings.py` with `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15`; strict default `EMPATH_DB_MODE=postgres`, with optional `EMPATH_DB_MODE=local` SQLite fallback for offline workstation testing)
 - **UI Design System:** Midnight Indigo Dark Theme (Bootstrap 5.3 via `templates/base.html`)
 
@@ -151,3 +151,18 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - Enabled `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15` on PostgreSQL connections, verified live against Supabase PostgreSQL (`accounts` + `music` migrations applied and 6 core `MoodTag` rows confirmed).
 - **Database Config Unit Tests (`config/tests.py`):**
   - Added 8 `SimpleTestCase` tests verifying `postgres` default vs `local` mode, port `6543` rejection, and missing/placeholder credential detection (`21/21` total suite tests passing).
+
+### Branch 5: `chore/render-deployment-setup` (Branched from `develop` — Complete)
+
+- **Production Packages & Static Asset Serving (`requirements.txt`, `config/settings.py`, `.gitignore`):**
+  - Added `gunicorn>=22.0` and `whitenoise>=6.7` to `requirements.txt` alongside `Django>=5.0,<5.3`, `psycopg[binary]>=3.1`, and `python-dotenv>=1.0`.
+  - Configured `WhiteNoiseMiddleware` immediately after `SecurityMiddleware`, `STATIC_ROOT = BASE_DIR / "staticfiles"`, `build_staticfiles_dirs(BASE_DIR)` (guarding `BASE_DIR / "static"` so `collectstatic` never fails or warns if `static/` is absent in clean Linux builds), and `STORAGES["staticfiles"]["BACKEND"] = "whitenoise.storage.CompressedStaticFilesStorage"`.
+  - Added `staticfiles/` to `.gitignore` alongside `.env` and `db.sqlite3`.
+- **Render Host, HTTPS Proxy, & CSRF Security (`config/settings.py`):**
+  - Added `build_allowed_hosts()` combining `127.0.0.1`, `localhost`, comma-separated `DJANGO_ALLOWED_HOSTS`, and Render's `RENDER_EXTERNAL_HOSTNAME`.
+  - Added `build_csrf_trusted_origins()` automatically registering `https://<RENDER_EXTERNAL_HOSTNAME>` plus optional comma-separated `DJANGO_CSRF_TRUSTED_ORIGINS` so login, signup, and CRUD `POST` forms work over HTTPS without `403` CSRF errors.
+  - Configured `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`, `SESSION_COOKIE_SECURE = not DEBUG`, and `CSRF_COOKIE_SECURE = not DEBUG`, while keeping `EMPATH_DB_MODE` strictly defaulting to `"postgres"` (Supabase PostgreSQL Session Pooler on port `5432`).
+- **Render Production Settings Unit Tests & Deployment Docs (`config/tests.py`, `.env.example`, `README.md`):**
+  - Added `RenderProductionSettingsTests` (`3` `SimpleTestCase` methods; `24/24` total suite tests passing) verifying `RENDER_EXTERNAL_HOSTNAME` `ALLOWED_HOSTS`/`CSRF_TRUSTED_ORIGINS` population, `WhiteNoiseMiddleware` ordering, `STATIC_ROOT`, guarded `STATICFILES_DIRS`, and `CompressedStaticFilesStorage`.
+  - Documented Render production environment variables, Build Command (`pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`), and Start Command (`gunicorn config.wsgi:application`) in `.env.example` and `README.md`.
+
