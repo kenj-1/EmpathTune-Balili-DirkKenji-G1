@@ -345,3 +345,30 @@
 - `.\.venv\Scripts\Activate.ps1; $env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (followed by `Remove-Item Env:EMPATH_DB_MODE` and cleanup verification): `Ran 24 tests in 5.880s — OK` (`13` in `music.tests` + `11` in `config.tests`); also verified `24/24` passing under `DJANGO_DEBUG=0`.
 - **Clean Working Tree & Zero Secret Exposure:** Confirmed `staticfiles/` and `db.sqlite3` do not exist; `.env` was never read, printed, logged, or modified; and no `git add`, `git commit`, or `git push` commands were executed.
 
+
+---
+
+## Entry 11 — Active Branch Policy (`main` Frozen, `develop` Integration) & Manual Git Workflow Update
+
+- **Date:** 2026-11-29
+- **Branch:** `develop` (at `e85609d`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Update `AGENTS.md` and `docs/project-context.md` to record the active workflow rules: `main` is frozen until explicit instructor release approval, `develop` is the active integration and testing branch for all upcoming PRs (preserving all merged branches), preserve the required stack (Python, Django, PostgreSQL, Supabase Session Pooler on port `5432`, and Tailwind CSS in server-rendered Django templates), and leave all Git staging, committing, and pushing to manual developer execution.
+
+### Deliverables Implemented
+1. **`AGENTS.md`:**
+   - Updated Section 2 to codify the required stack (**Python**, **Django**, **PostgreSQL** via **Supabase Session Pooler on port `5432`**, and **Tailwind CSS** in server-rendered Django templates) and Section 3 to include `staticfiles/` in `.gitignore` tracking rules.
+   - Updated Section 4 to codify that **`main` is frozen** (no direct commits and no PRs opened or merged into `main` until explicit instructor approval), **`develop` is the active integration and testing branch** (all upcoming fixes, test cases, and adjustments branch from `develop` and merge back via PR while preserving all merged branches), and **coding agents must NOT run `git add`, `git commit`, or `git push`** (all Git operations left to manual developer execution).
+2. **`docs/project-context.md`:**
+   - Updated top-level architecture/stack and active Gitflow policy summary bullets.
+   - Added Section `5. Active Workflow, Branch Freeze & Manual Commit Policy` recording the frozen `main` rule, active `develop` integration/testing branch policy, required stack, and manual Git commit rule.
+
+### Changed Files (Unstaged for Manual Commit)
+- `AGENTS.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Secret Hygiene Confirmation
+- Confirmed `docs/ai-work-log.md` remained strictly append-only (Entries 1–10 untouched).
+- Confirmed `.env` was never read, printed, logged, or modified, and no `git add`, `git commit`, or `git push` commands were executed.
+

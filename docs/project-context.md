@@ -2,9 +2,9 @@
 
 - **Repository:** `EmpathTune-Balili-DirkKenji-G1`
 - **Student / Developer:** Dirk Kenji Balili (Group 1)
-- **Architecture:** Full-Stack Server-Rendered Django (`Django ORM` + `Django Forms` + `Django Templates`), served in production on **Render** via **Gunicorn** (`gunicorn config.wsgi:application`) and **WhiteNoise** (`CompressedStaticFilesStorage`)
-- **Database:** Supabase PostgreSQL (`psycopg`, Session Pooler on port `5432` via `config/database.py` + `config/settings.py` with `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15`; strict default `EMPATH_DB_MODE=postgres`, with optional `EMPATH_DB_MODE=local` SQLite fallback for offline workstation testing)
-- **UI Design System:** Midnight Indigo Dark Theme (Bootstrap 5.3 via `templates/base.html`)
+- **Architecture & Required Stack:** **Python** + Full-Stack Server-Rendered **Django** (`Django ORM` + `Django Forms` + `Django Templates`) with **Tailwind CSS** in server-rendered templates, served in production on **Render** via **Gunicorn** (`gunicorn config.wsgi:application`) and **WhiteNoise** (`CompressedStaticFilesStorage`)
+- **Database:** **PostgreSQL** on **Supabase** (`psycopg`, Session Pooler on port `5432` via `config/database.py` + `config/settings.py` with `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15`; strict default `EMPATH_DB_MODE=postgres`, with optional `EMPATH_DB_MODE=local` SQLite fallback for offline workstation testing)
+- **Active Gitflow Policy:** `main` is **frozen** until explicit instructor release approval; `develop` is the active integration and testing branch (all upcoming fixes, test cases, and adjustments branch from `develop` and merge back into `develop` via PR, preserving all merged branches; all Git commits/pushes are performed manually by the developer)
 
 ---
 
@@ -165,4 +165,14 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
 - **Render Production Settings Unit Tests & Deployment Docs (`config/tests.py`, `.env.example`, `README.md`):**
   - Added `RenderProductionSettingsTests` (`3` `SimpleTestCase` methods; `24/24` total suite tests passing) verifying `RENDER_EXTERNAL_HOSTNAME` `ALLOWED_HOSTS`/`CSRF_TRUSTED_ORIGINS` population, `WhiteNoiseMiddleware` ordering, `STATIC_ROOT`, guarded `STATICFILES_DIRS`, and `CompressedStaticFilesStorage`.
   - Documented Render production environment variables, Build Command (`pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`), and Start Command (`gunicorn config.wsgi:application`) in `.env.example` and `README.md`.
+
+---
+
+## 5. Active Workflow, Branch Freeze & Manual Commit Policy
+
+- **`main` Is Frozen:** Do **not** commit directly to `main` and do **not** open or merge any Pull Request into `main` until the instructor explicitly approves release.
+- **`develop` Is the Active Integration & Testing Branch:** All upcoming fixes, test cases, hardening updates, and adjustments must branch from `develop` and merge back into `develop` via Pull Requests, preserving all merged branches locally and on GitHub for grading inspection.
+- **Required Technology Stack:** Maintain **Python**, **Django**, **PostgreSQL** via **Supabase Session Pooler on port `5432`**, and **Tailwind CSS** in server-rendered Django templates (never replace server-rendered templates with a separate SPA).
+- **Manual Git Operations Only:** Coding agents must **not** run `git add`, `git commit`, or `git push`. All Git staging, committing, and pushing are performed manually by the developer so commit authorship stays clean.
+
 
