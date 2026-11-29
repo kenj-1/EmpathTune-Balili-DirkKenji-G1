@@ -262,3 +262,44 @@
 - `manage.py check`: 0 issues under both `EMPATH_DB_MODE=postgres` and `EMPATH_DB_MODE=local`.
 - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2`: `Ran 13 tests in 21.249s` — `OK` (13/13 passing).
 - Confirmed `db.sqlite3` does not exist after test run; `.env` untouched; all Git operations left unstaged for manual commit.
+
+---
+
+## Entry 9 — Supabase PostgreSQL Connection Hardening & Live Migration Verification
+
+- **Date:** 2026-11-29
+- **Branch:** `chore/supabase-connection-setup` (branched from `develop` at `534dabe`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Audit and harden Supabase PostgreSQL connection settings (`EMPATH_DB_MODE` default to `postgres`, Session Pooler `5432` enforcement / port `6543` rejection, missing/placeholder `EMPATH_DB_*` fail-fast validation, `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout`), verify live Supabase PostgreSQL connectivity and migrations (including the 6 seeded core `MoodTag` rows) without exposing secrets, add unit tests for database configuration validation, and update `.env.example`, `README.md`, `docs/project-context.md`, and `docs/ai-work-log.md`.
+
+### Deliverables Implemented
+1. **Hardened Database Configuration (`config/database.py`, `config/settings.py`, `.gitignore`):**
+   - Created `config/database.py` (`resolve_db_mode`, `build_databases`) and wired `DB_MODE` and `DATABASES` in `config/settings.py`.
+   - Enforced `EMPATH_DB_MODE` strictly defaulting to `"postgres"` when unset or blank while keeping `"local"` SQLite fallback working cleanly without requiring live Supabase credentials.
+   - Added fail-fast `ImproperlyConfigured` validation rejecting Supabase Transaction Pooler port `6543` (directing to Session Pooler `5432` or Direct Connection), invalid port numbers, missing required `EMPATH_DB_*` variables (`EMPATH_DB_HOST`, `EMPATH_DB_NAME`, `EMPATH_DB_USER`, `EMPATH_DB_PASSWORD`), and template placeholders (`your-project-ref`, `YOUR_ACTUAL_PROJECT_REF`, `your-database-password`) without echoing secret values.
+   - Configured `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15` for PostgreSQL, and ensured `.gitignore` excludes `.env`, `.venv/`, `*.sqlite3`, and `db.sqlite3`.
+2. **Live Supabase PostgreSQL Verification & Migrations (Secret-Free):**
+   - Verified `py manage.py check --database default` succeeded (`0 issues`) against live Supabase PostgreSQL.
+   - Applied pending `accounts.0002` and `music.0001`..`0004` migrations cleanly to live Supabase PostgreSQL via `py manage.py migrate` and confirmed all migrations are `[X]` via `py manage.py showmigrations`.
+   - Confirmed via a secret-free Django ORM check that `settings.DB_MODE == "postgres"`, `connection.vendor == "postgresql"`, and all 6 canonical `MoodTag` rows (`calm`, `energy`, `focus`, `happy`, `love`, `sad`) exist in Supabase PostgreSQL.
+3. **Database Configuration Unit Tests (`config/tests.py`):**
+   - Added 8 `SimpleTestCase` unit tests covering `EMPATH_DB_MODE` default (`postgres`) vs `local`, port `5432` default, port `6543` transaction pooler rejection, invalid port rejection, missing `EMPATH_DB_*` variable detection, and placeholder credential detection without requiring live network credentials.
+4. **Documentation Updates (`.env.example`, `README.md`, `docs/project-context.md`):**
+   - Documented Supabase Session Pooler (`5432`) setup, port `6543` exclusion, fail-fast validation, and `EMPATH_DB_MODE` usage across `.env.example`, `README.md`, and `docs/project-context.md`.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `.gitignore`
+- `.env.example`
+- `config/database.py` (new)
+- `config/settings.py`
+- `config/tests.py` (new)
+- `README.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Secret Hygiene Confirmation
+- `.\.venv\Scripts\Activate.ps1; py manage.py check --database default`: `System check identified no issues (0 silenced).`
+- `.\.venv\Scripts\Activate.ps1; py manage.py migrate` & `py manage.py showmigrations`: Applied `accounts.0002`, `music.0001`, `music.0002`, `music.0003`, and `music.0004` cleanly on Supabase PostgreSQL; all migrations `[X]`.
+- Secret-free vendor & seed check (`py manage.py shell -c ...`): `{'db_mode': 'postgres', 'vendor': 'postgresql', 'mood_count': 6, 'moods': [('calm', 'Calm'), ('energy', 'Energized'), ('focus', 'Focused'), ('happy', 'Happy'), ('love', 'In love'), ('sad', 'Sad / hurt')]}`.
+- Offline test suite (`.\.venv\Scripts\Activate.ps1; $env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` followed by `Remove-Item Env:EMPATH_DB_MODE`): `Ran 21 tests in 4.951s — OK` (`13` in `music.tests` + `8` in `config.tests`).
+- **Zero `.env` / Secret Exposure:** `.env` was never read, printed, logged, or modified; zero passwords, project refs, or `SECRET_KEY` values appeared in code, terminal output, or logs; `db.sqlite3` does not exist; and no `git add`, `git commit`, or `git push` commands were executed.
