@@ -461,3 +461,57 @@
   - `git add static/css/player.css static/js/player.js templates/base.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/song_feeling_form.html templates/music/curator_track_list.html templates/dashboard/listener_dashboard.html music/tests.py docs/project-context.md docs/ai-work-log.md`
   - `git commit -m "feat: add persistent Midnight Indigo audio player and live music search UI"`
 
+
+---
+
+## Entry 14 — Phase 2: User-Managed Playback Queue & Listening Behavior Tracker (WBS 1.2.2 & 1.3.1)
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/playback-queue-and-tracking` (branched from `develop` at `bbddfa1`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Add `ListeningEvent` model (`play_start`, `meaningful_listen`, `completion`, `early_skip`, `replay`) with index + `CheckConstraint` and generate migration `music/migrations/0006_listeningevent.py`; add authenticated atomic `POST /music/api/listening-events/` endpoint (`music/views.py`, `music/urls.py`); upgrade `static/js/player.js`, `static/css/player.css`, and `templates/base.html` with a user-managed `sessionStorage` **Up Next** queue (`enqueueTrack`, `removeFromQueue`, `moveQueueItem`, `clearQueue`, `playNext`, `playPrevious`, slide-up panel, autoplay toggle) and actual-listening-time behavior tracker; add `+ Queue` / `Play Next` controls across templates; surface recent listening activity on `listener_dashboard`; and add automated tests in `music/tests.py` and `dashboard/tests.py`.
+
+### Deliverables Implemented
+1. **`ListeningEvent` Model & Migration (`music/models.py`, `music/admin.py`, `music/migrations/0006_listeningevent.py`):**
+   - Added `ListeningEvent` (`listener` FK, `track` FK, `event_type` with `EventType.choices` supporting `play_start`, `meaningful_listen`, `completion`, `early_skip`, and `replay`, `listened_seconds` `PositiveIntegerField(default=0)`, `created_at` `db_index=True`).
+   - Enforced `ordering = ["-created_at", "-id"]`, composite index `music_listen_user_created_idx` (`["listener", "-created_at"]`), and database `CheckConstraint` `music_listeningevent_valid_event_type`, and registered `ListeningEventAdmin`.
+2. **Authenticated Listening Event Endpoint (`music/views.py`, `music/urls.py`):**
+   - Added `@login_required` `@require_POST` `POST /music/api/listening-events/` wrapped in `transaction.atomic()` using `get_object_or_404(Track, pk=track_id)`, validating `event_type` against `ListeningEvent.VALID_EVENT_TYPES`, clamping `listened_seconds` to `0..3600`, and returning `201 Created` JSON (`id`, `event_type`, `listened_seconds`, `track_id`).
+3. **User-Managed `Up Next` Queue & Actual-Listening Clock (`static/js/player.js`, `static/css/player.css`, `templates/base.html`):**
+   - Upgraded the 3-zone Midnight Indigo player bar with **Previous (`⏮`)**, **Next (`⏭`)**, **Up Next (`☰` + count badge)**, numeric volume `%`, and a dismissible slide-up **Up Next** queue panel (`role="region" aria-label="Up Next queue"`) featuring an **Autoplay queued tracks** toggle (`checked` by default), reorder (`↑`/`↓`), remove (`×`), and clear actions.
+   - Exposed `enqueueTrack(trackData, { next = false })`, `removeFromQueue`, `moveQueueItem`, `clearQueue`, `playNext`, and `playPrevious` backed by `sessionStorage` (capped at `50` items, deduplicated by track `id`/`previewUrl`, never auto-seeded from search results).
+   - Implemented `actualListenedSeconds` accumulation strictly while `!audio.paused && !audio.ended && !audio.seeking` (ignoring seek jumps) and once-per-playback-session reporting of `play_start`, `meaningful_listen` (`>= 10s`), `completion` (`ended` or `>= duration * 0.85`), `early_skip` (`< 8s` before completion on Next), and `replay` (silently skipping unimported search tracks without a database `id`).
+4. **Template Queue Actions, Listener Dashboard Activity, & Automated Tests (`templates/music/*.html`, `dashboard/views.py`, `templates/dashboard/listener_dashboard.html`, `music/tests.py`, `dashboard/tests.py`):**
+   - Added `data-track-id` and `Play Next` / `+ Queue` controls across `track_discover.html` (including Live Search import-and-queue via `POST /music/api/tracks/import/`), `my_feelings_list.html`, `song_feeling_form.html`, `curator_track_list.html`, and `listener_dashboard.html`.
+   - Surfaced `Meaningful Listens` count and `select_related("track")` **Recent Listening Activity** on `listener_dashboard.html`.
+   - Added 3 test methods in `music/tests.py` (`ListeningEventAndQueueTests`) and 1 test method in `dashboard/tests.py` (`ListenerDashboardListeningActivityTests`).
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/models.py`
+- `music/admin.py`
+- `music/migrations/0006_listeningevent.py` (new)
+- `music/views.py`
+- `music/urls.py`
+- `dashboard/views.py`
+- `static/css/player.css`
+- `static/js/player.js`
+- `templates/base.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/song_feeling_form.html`
+- `templates/music/curator_track_list.html`
+- `templates/dashboard/listener_dashboard.html`
+- `music/tests.py`
+- `dashboard/tests.py`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `129 static files copied ... 129 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 32 tests in 9.536s — OK`** (`20` in `music.tests` + `1` in `dashboard.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/models.py music/admin.py music/migrations/0006_listeningevent.py music/views.py music/urls.py dashboard/views.py static/css/player.css static/js/player.js templates/base.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/song_feeling_form.html templates/music/curator_track_list.html templates/dashboard/listener_dashboard.html music/tests.py dashboard/tests.py docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add user-managed playback queue, ListeningEvent tracking, and dashboard listening activity"`
+

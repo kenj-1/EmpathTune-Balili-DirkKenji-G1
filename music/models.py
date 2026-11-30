@@ -179,3 +179,75 @@ class SongFeeling(models.Model):
 
     def __str__(self):
         return f"{self.listener.username} on {self.track.title}"
+
+
+class ListeningEvent(models.Model):
+    class EventType(models.TextChoices):
+        PLAY_START = "play_start", "Play Started"
+        MEANINGFUL_LISTEN = "meaningful_listen", "Meaningful Listen"
+        COMPLETION = "completion", "Completed Preview"
+        EARLY_SKIP = "early_skip", "Skipped Early"
+        REPLAY = "replay", "Replayed"
+
+    VALID_EVENT_TYPES = (
+        EventType.PLAY_START,
+        EventType.MEANINGFUL_LISTEN,
+        EventType.COMPLETION,
+        EventType.EARLY_SKIP,
+        EventType.REPLAY,
+    )
+
+    # Deleting a listener cascades removal of their listening behavior history.
+    listener = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="listening_events",
+    )
+    # Deleting a catalog track cascades removal of listening events tied to it.
+    track = models.ForeignKey(
+        Track,
+        on_delete=models.CASCADE,
+        related_name="listening_events",
+    )
+    event_type = models.CharField(
+        max_length=24,
+        choices=EventType.choices,
+    )
+    listened_seconds = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["listener", "-created_at"],
+                name="music_listen_user_created_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    event_type__in=[
+                        "play_start",
+                        "meaningful_listen",
+                        "completion",
+                        "early_skip",
+                        "replay",
+                    ]
+                ),
+                name="music_listeningevent_valid_event_type",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        normalized = (self.event_type or "").strip()
+        self.event_type = normalized
+        if normalized not in self.VALID_EVENT_TYPES:
+            raise ValidationError(
+                {"event_type": f"Unsupported listening event type: {normalized!r}."}
+            )
+
+    def __str__(self):
+        return f"{self.listener.username} — {self.event_type} — {self.track.title}"
+

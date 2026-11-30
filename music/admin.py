@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import MoodTag, SongFeeling, Track
+from .models import ListeningEvent, MoodTag, SongFeeling, Track
 
 
 @admin.register(MoodTag)
@@ -23,3 +23,11 @@ class SongFeelingAdmin(admin.ModelAdmin):
     list_filter = ("is_favorite", "moods", "updated_at")
     search_fields = ("listener__username", "track__title", "track__artist", "note")
     filter_horizontal = ("moods",)
+
+
+@admin.register(ListeningEvent)
+class ListeningEventAdmin(admin.ModelAdmin):
+    list_display = ("listener", "track", "event_type", "listened_seconds", "created_at")
+    list_filter = ("event_type", "created_at")
+    search_fields = ("listener__username", "track__title", "track__artist")
+

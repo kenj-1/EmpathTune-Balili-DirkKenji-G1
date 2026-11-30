@@ -14,7 +14,7 @@ from django.urls import reverse
 from django.views.defaults import permission_denied, server_error
 
 from .forms import SongFeelingForm, TrackForm
-from .models import MoodTag, SongFeeling, Track
+from .models import ListeningEvent, MoodTag, SongFeeling, Track
 from .services.itunes import ITUNES_ATTRIBUTION
 
 User = get_user_model()
@@ -824,5 +824,184 @@ class LiveMusicSearchAndImportTests(TestCase):
         self.assertIn("data-play-track", curator_html)
         self.assertIn("Preview unavailable", curator_html)
         self.assertNotIn(f'href="{preview_track.preview_url}"', curator_html)
+
+
+class ListeningEventAndQueueTests(TestCase):
+    """Phase 2 tests for ListeningEvent model constraints, event API, and Up Next queue controls."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="queue_curator",
+            email="queue_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener_a = User.objects.create_user(
+            username="queue_listener_a",
+            email="queue_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="queue_listener_b",
+            email="queue_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.track = Track.objects.create(
+            title="Pasilyo",
+            artist="SunKissed Lola",
+            album="Pasilyo Single",
+            genre="OPM",
+            preview_url="https://audio-ssl.itunes.apple.com/itunes-assets/pasilyo.m4a",
+            store_url="https://music.apple.com/ph/album/pasilyo/1650001?i=1650002",
+            source_provider="itunes",
+            external_id="1650002",
+            created_by=cls.curator,
+        )
+
+    def test_listening_event_model_creation_and_invalid_event_type_rejected(self):
+        """ListeningEvent accepts the 5 canonical choices and rejects invalid event_type values."""
+        for choice_value in ListeningEvent.VALID_EVENT_TYPES:
+            ev = ListeningEvent(
+                listener=self.listener_a,
+                track=self.track,
+                event_type=choice_value,
+                listened_seconds=12,
+            )
+            ev.full_clean()
+            ev.save()
+
+        self.assertEqual(ListeningEvent.objects.filter(listener=self.listener_a).count(), 5)
+
+        invalid_ev = ListeningEvent(
+            listener=self.listener_a,
+            track=self.track,
+            event_type="autonomous_queue_fill",
+            listened_seconds=5,
+        )
+        with self.assertRaises(ValidationError):
+            invalid_ev.full_clean()
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ListeningEvent.objects.create(
+                    listener=self.listener_a,
+                    track=self.track,
+                    event_type="invalid_choice",
+                    listened_seconds=5,
+                )
+
+    def test_listening_event_api_auth_validation_clamping_and_isolation(self):
+        """POST /music/api/listening-events/ enforces login, validates input, clamps seconds, and isolates users."""
+        events_url = reverse("music:api_listening_events")
+
+        # Anonymous POST redirects to login
+        anon_resp = self.client.post(
+            events_url,
+            data=json.dumps({"track_id": self.track.pk, "event_type": "play_start"}),
+            content_type="application/json",
+        )
+        self.assertEqual(anon_resp.status_code, 302)
+
+        self.client.force_login(self.listener_a)
+
+        # Non-POST method rejected cleanly with 405
+        get_resp = self.client.get(events_url)
+        self.assertEqual(get_resp.status_code, 405)
+
+        # Valid POST persists event for request.user and returns 201 JSON
+        valid_resp = self.client.post(
+            events_url,
+            data=json.dumps(
+                {
+                    "track_id": self.track.pk,
+                    "event_type": "meaningful_listen",
+                    "listened_seconds": 18,
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(valid_resp.status_code, 201)
+        body = valid_resp.json()
+        self.assertEqual(body["event_type"], "meaningful_listen")
+        self.assertEqual(body["listened_seconds"], 18)
+        self.assertEqual(body["track_id"], self.track.pk)
+        self.assertTrue(
+            ListeningEvent.objects.filter(
+                pk=body["id"],
+                listener=self.listener_a,
+                track=self.track,
+                event_type="meaningful_listen",
+            ).exists()
+        )
+        self.assertEqual(ListeningEvent.objects.filter(listener=self.listener_b).count(), 0)
+
+        # Clamps out-of-bounds listened_seconds into 0..3600
+        clamped_resp = self.client.post(
+            events_url,
+            data=json.dumps(
+                {
+                    "track_id": self.track.pk,
+                    "event_type": "completion",
+                    "listened_seconds": 99999,
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(clamped_resp.status_code, 201)
+        self.assertEqual(clamped_resp.json()["listened_seconds"], 3600)
+
+        # Invalid payloads return 400 without unhandled 500s
+        for invalid_payload in (
+            {"track_id": "abc", "event_type": "play_start"},
+            {"track_id": self.track.pk, "event_type": "not_a_valid_event"},
+            {"track_id": self.track.pk, "event_type": "play_start", "listened_seconds": "nan_val"},
+        ):
+            with self.subTest(payload=invalid_payload):
+                bad_resp = self.client.post(
+                    events_url,
+                    data=json.dumps(invalid_payload),
+                    content_type="application/json",
+                )
+                self.assertEqual(bad_resp.status_code, 400)
+
+        # Malformed JSON returns 400
+        malformed_resp = self.client.post(
+            events_url,
+            data="{broken-json",
+            content_type="application/json",
+        )
+        self.assertEqual(malformed_resp.status_code, 400)
+
+        # Nonexistent numeric track_id returns 404 via get_object_or_404
+        missing_track_resp = self.client.post(
+            events_url,
+            data=json.dumps({"track_id": 999999, "event_type": "play_start"}),
+            content_type="application/json",
+        )
+        self.assertEqual(missing_track_resp.status_code, 404)
+
+    def test_discover_renders_up_next_queue_panel_and_queue_action_buttons(self):
+        """GET /music/discover/ renders Up Next queue controls, Play Next, + Queue, and data-track-id."""
+        self.client.force_login(self.listener_a)
+        resp = self.client.get(reverse("music:track_discover"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+
+        self.assertIn('id="empath-queue-panel"', html)
+        self.assertIn('aria-label="Up Next queue"', html)
+        self.assertIn('id="empath-autoplay-toggle"', html)
+        self.assertIn('id="empath-prev-btn"', html)
+        self.assertIn('id="empath-next-btn"', html)
+        self.assertIn('id="empath-queue-toggle-btn"', html)
+        self.assertIn("Up Next", html)
+        self.assertIn(f'data-events-url="{reverse("music:api_listening_events")}"', html)
+        self.assertIn("data-queue-track", html)
+        self.assertIn("Play Next", html)
+        self.assertIn("+ Queue", html)
+        self.assertIn(f'data-track-id="{self.track.pk}"', html)
+
 
 

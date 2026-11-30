@@ -41,12 +41,13 @@
                             {% endif %}
                         </div>
                     </div>
-                    <div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
                         {% if track.safe_preview_url %}
                             <button
                                 type="button"
                                 class="btn btn-sm empath-play-trigger"
                                 data-play-track
+                                data-track-id="{{ track.id }}"
                                 data-title="{{ track.title }}"
                                 data-artist="{{ track.artist }}"
                                 data-album="{{ track.album }}"
@@ -56,6 +57,21 @@
                                 data-store-url="{{ track.safe_store_url }}"
                             >
                                 ▶ Play Preview
+                            </button>
+                            <button
+                                type="button"
+                                class="btn btn-sm empath-queue-trigger"
+                                data-queue-track
+                                data-track-id="{{ track.id }}"
+                                data-title="{{ track.title }}"
+                                data-artist="{{ track.artist }}"
+                                data-album="{{ track.album }}"
+                                data-artwork="{{ track.safe_artwork_url }}"
+                                data-preview-url="{{ track.safe_preview_url }}"
+                                data-provider="{{ track.source_provider }}"
+                                data-store-url="{{ track.safe_store_url }}"
+                            >
+                                + Queue
                             </button>
                         {% else %}
                             <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
