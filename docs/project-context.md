@@ -175,4 +175,22 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
 - **Required Technology Stack:** Maintain **Python**, **Django**, **PostgreSQL** via **Supabase Session Pooler on port `5432`**, and **Tailwind CSS** in server-rendered Django templates (never replace server-rendered templates with a separate SPA).
 - **Manual Git Operations Only:** Coding agents must **not** run `git add`, `git commit`, or `git push`. All Git staging, committing, and pushing are performed manually by the developer so commit authorship stays clean.
 
+---
+
+## 6. Feature Branch: `feature/audio-player-and-search` (Branched from `develop`)
+
+### Phase 1A: Track Metadata Upgrade & Live Music Search Service (Complete)
+
+- **Extended `Track` Metadata (`music/models.py`, migration `0005_track_artwork_url_track_duration_seconds_and_more.py`):**
+  - Added backward-compatible fields: `artwork_url` (`URLField` with `http`/`https` validator), `duration_seconds` (`PositiveIntegerField(default=30)`), `source_provider` (`CharField(max_length=30, default="curator")`), `external_id` (`CharField(max_length=120, blank=True, default="")`), and `store_url` (`URLField` with `http`/`https` validator).
+  - Added conditional `UniqueConstraint` (`music_track_unique_provider_external_id`) on `("source_provider", "external_id")` when `external_id != ""` so external tracks deduplicate cleanly without affecting Curator tracks.
+  - Added `safe_artwork_url`, `safe_store_url`, and `provider_attribution` properties enforcing defense-in-depth URL validation and Apple Music / iTunes attribution rules.
+- **Apple iTunes Search Service (`music/services/itunes.py`):**
+  - Stdlib-only (`urllib.request`, `urllib.parse`, `json`), timeout-protected `search_itunes_tracks(query, limit=12, country="PH")` returning normalized 30-second promotional preview payloads (`external_id`, `title`, `artist`, `album`, `genre`, `artwork_url`, `preview_url`, `duration_seconds`, `store_url`, `source_provider="itunes"`, `attribution="Preview provided by Apple Music / iTunes"`), with zero demo-audio substitution, mandatory `store_url` check before exposing `preview_url`, and graceful structured error/empty envelopes.
+- **Authenticated Search & Atomic Track Import Endpoints (`music/views.py`, `music/urls.py`, `music/tests.py`):**
+  - `GET /music/api/search/?q=<term>` (`@login_required`): Returns normalized JSON (`results`, `count`, `provider`, `status`, `message`) annotated with local `catalog_track_id` and `feeling_url` when already imported.
+  - `POST /music/api/tracks/import/` (`@login_required`, `import_external_track` inside `transaction.atomic()`): Validates URL schemes and Apple store attribution, gets-or-creates a canonical `Track` without duplicates, and returns `feeling_url` so Listeners can attach `SongFeeling` entries to searched tracks seamlessly.
+  - Added 3 mocked `LiveMusicSearchAndImportTests` test methods in `music/tests.py` (`27/27` total suite tests passing with zero live HTTP calls).
+
+
 

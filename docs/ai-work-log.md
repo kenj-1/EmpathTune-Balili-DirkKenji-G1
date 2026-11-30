@@ -372,3 +372,47 @@
 - Confirmed `docs/ai-work-log.md` remained strictly append-only (Entries 1–10 untouched).
 - Confirmed `.env` was never read, printed, logged, or modified, and no `git add`, `git commit`, or `git push` commands were executed.
 
+
+---
+
+## Entry 12 — Phase 1A: Track Metadata Upgrade & Live Music Search Service
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/audio-player-and-search` (branched from `develop` at `ea3440f`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Extend `music.models.Track` with backward-compatible optional metadata fields (`artwork_url`, `duration_seconds`, `source_provider`, `external_id`, `store_url`) and generate migration `music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py`; implement timeout-protected stdlib iTunes Search API service (`music/services/itunes.py`) with normalized 30-second preview & store attribution metadata; add authenticated `/music/api/search/` GET JSON endpoint and atomic `/music/api/tracks/import/` POST endpoint (`music/views.py`, `music/urls.py`); and add mocked unit tests in `music/tests.py`.
+
+### Deliverables Implemented
+1. **Backward-Compatible `Track` Metadata & Migration (`music/models.py`, `music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py`):**
+   - Added `artwork_url` (`URLField` with `http`/`https` validator), `duration_seconds` (`PositiveIntegerField(default=30)`), `source_provider` (`CharField(max_length=30, default="curator")`), `external_id` (`CharField(max_length=120, blank=True, default="")`), and `store_url` (`URLField` with `http`/`https` validator).
+   - Added conditional `UniqueConstraint` (`music_track_unique_provider_external_id`) on `("source_provider", "external_id")` when `external_id != ""` so external tracks never duplicate while Curator tracks with empty `external_id` remain unrestricted.
+   - Added `safe_artwork_url`, `safe_store_url`, and `provider_attribution` helpers enforcing strict `http`/`https` schemes and Apple Music / iTunes attribution copy.
+2. **Stdlib Apple iTunes Search Service (`music/services/__init__.py`, `music/services/itunes.py`):**
+   - Implemented timeout-protected `search_itunes_tracks(query, limit=12, country="PH")` using `urllib.request`, `urllib.parse`, and `json` with zero external package dependencies.
+   - Normalized track items to `external_id`, `title`, `artist`, `album`, `genre`, `artwork_url`, `preview_url`, `duration_seconds` (30s promotional preview cap), `store_url`, `source_provider="itunes"`, and `attribution="Preview provided by Apple Music / iTunes"`.
+   - Enforced provider capability guardrails: never substitutes demo audio when `previewUrl` is absent, requires a valid `store_url` before exposing `preview_url`, skips HTTP calls on empty queries, and returns graceful structured error envelopes on network timeouts or invalid upstream responses.
+3. **Authenticated Search & Atomic Track Import Endpoints (`music/views.py`, `music/urls.py`):**
+   - Added `@login_required` GET `/music/api/search/?q=<term>` returning normalized JSON (`results`, `count`, `provider`, `status`, `message`) enriched with `catalog_track_id` and `feeling_url` when already in the local catalog.
+   - Added `import_external_track()` and `@login_required` POST `/music/api/tracks/import/` wrapped in `transaction.atomic()` (`select_for_update` + savepoint `IntegrityError` fallback) to validate URLs/attribution and get-or-create a single canonical `Track` so Listeners can attach `SongFeeling` entries to searched tracks seamlessly.
+4. **Mocked Unit Tests (`music/tests.py`) & Context Update (`docs/project-context.md`):**
+   - Added `LiveMusicSearchAndImportTests` (`3` mocked `TestCase` methods; zero live external HTTP calls) covering login enforcement, normalized iTunes JSON & attribution rules, empty query & upstream timeout/error handling, and duplicate-free external track import + `SongFeeling` attachment.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/models.py`
+- `music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py` (new)
+- `music/services/__init__.py` (new)
+- `music/services/itunes.py` (new)
+- `music/views.py`
+- `music/urls.py`
+- `music/tests.py`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 27 tests in 11.071s — OK`** (`16` in `music.tests` + `11` in `config.tests`; `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/models.py music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py music/services/__init__.py music/services/itunes.py music/views.py music/urls.py music/tests.py docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add Track external metadata fields, iTunes search service, and search/import API endpoints"`
+
