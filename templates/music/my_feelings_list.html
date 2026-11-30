@@ -70,20 +70,33 @@
     <!-- Personal Meanings List -->
     {% if feelings %}
         {% for feeling in feelings %}
-            <div class="col-md-6">
-                <div class="card p-4 h-100 d-flex flex-column justify-content-between">
-                    <div>
-                        <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
-                            <div>
-                                <h5 class="mb-1 text-light">
-                                    {{ feeling.track.title }}
+            <div class="col-md-6 d-flex">
+                <div class="card p-4 h-100 w-100 min-w-0 overflow-hidden d-flex flex-column justify-content-between">
+                    <div class="min-w-0">
+                        <div class="d-flex justify-content-between align-items-start gap-2 mb-2 min-w-0">
+                            <div class="min-w-0 flex-grow-1">
+                                <div class="d-flex align-items-center gap-2 min-w-0 mb-1">
+                                    <h5 class="mb-0 text-light empath-truncate-1" title="{{ feeling.track.title }}">
+                                        {{ feeling.track.title }}
+                                    </h5>
                                     {% if feeling.is_favorite %}
-                                        <span class="badge bg-warning text-dark ms-1">★ Favorite</span>
+                                        <span class="badge bg-warning text-dark flex-shrink-0">★ Favorite</span>
                                     {% endif %}
-                                </h5>
-                                <div class="text-muted">{{ feeling.track.artist }}{% if feeling.track.album %} · <span class="small">{{ feeling.track.album }}</span>{% endif %}</div>
+                                </div>
+                                <div class="text-muted empath-truncate-1" title="{{ feeling.track.artist }}{% if feeling.track.album %} · {{ feeling.track.album }}{% endif %}">
+                                    {{ feeling.track.artist }}{% if feeling.track.album %} · <span class="small">{{ feeling.track.album }}</span>{% endif %}
+                                </div>
+                                {% if feeling.track.provider_attribution %}
+                                    <div class="empath-result-card__attribution">
+                                        <span class="empath-result-card__attribution-copy">{{ feeling.track.provider_attribution }}</span>
+                                        {% if feeling.track.safe_store_url %}
+                                            <span aria-hidden="true">·</span>
+                                            <a href="{{ feeling.track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Apple Music ↗</a>
+                                        {% endif %}
+                                    </div>
+                                {% endif %}
                             </div>
-                            <span class="text-muted small">{{ feeling.updated_at|date:"M d, Y" }}</span>
+                            <span class="text-muted small flex-shrink-0">{{ feeling.updated_at|date:"M d, Y" }}</span>
                         </div>
 
                         <div class="mb-3">
@@ -106,13 +119,14 @@
                         {% endif %}
                     </div>
 
-                    <div class="d-flex justify-content-between align-items-center pt-3 border-top border-secondary">
+                    <div class="d-flex justify-content-between align-items-center gap-2 mt-auto pt-3 border-top border-secondary">
                         <div class="d-flex flex-wrap align-items-center gap-2">
                             {% if feeling.track.safe_preview_url %}
                                 <button
                                     type="button"
                                     class="btn btn-sm empath-play-trigger"
                                     data-play-track
+                                    data-track-id="{{ feeling.track.id }}"
                                     data-title="{{ feeling.track.title }}"
                                     data-artist="{{ feeling.track.artist }}"
                                     data-album="{{ feeling.track.album }}"
@@ -123,11 +137,26 @@
                                 >
                                     ▶ Play Preview
                                 </button>
+                                <button
+                                    type="button"
+                                    class="btn btn-sm empath-queue-trigger"
+                                    data-queue-track
+                                    data-track-id="{{ feeling.track.id }}"
+                                    data-title="{{ feeling.track.title }}"
+                                    data-artist="{{ feeling.track.artist }}"
+                                    data-album="{{ feeling.track.album }}"
+                                    data-artwork="{{ feeling.track.safe_artwork_url }}"
+                                    data-preview-url="{{ feeling.track.safe_preview_url }}"
+                                    data-provider="{{ feeling.track.source_provider }}"
+                                    data-store-url="{{ feeling.track.safe_store_url }}"
+                                >
+                                    + Queue
+                                </button>
                             {% else %}
                                 <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
                             {% endif %}
-                            {% if feeling.track.safe_store_url %}
-                                <a href="{{ feeling.track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="small text-decoration-none" style="color: #a5b4fc;">
+                            {% if feeling.track.safe_store_url and not feeling.track.provider_attribution %}
+                                <a href="{{ feeling.track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link small">
                                     Apple Music ↗
                                 </a>
                             {% endif %}

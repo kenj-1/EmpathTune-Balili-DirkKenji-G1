@@ -8,6 +8,7 @@ from .views import (
     TrackDiscoverView,
     TrackListView,
     TrackUpdateView,
+    listening_event_api_view,
     music_search_api_view,
     track_import_api_view,
 )
@@ -25,7 +26,8 @@ urlpatterns = [
     path("track/<int:track_id>/feeling/", SongFeelingUpsertView.as_view(), name="song_feeling_upsert"),
     path("my-feelings/", MySongFeelingsListView.as_view(), name="my_feelings_list"),
     path("feeling/<int:pk>/delete/", SongFeelingDeleteView.as_view(), name="song_feeling_delete"),
-    # Authenticated Live Music Search & External Track Import API Routes
+    # Authenticated Live Music Search, External Track Import, & Listening Events API Routes
     path("api/search/", music_search_api_view, name="api_search"),
     path("api/tracks/import/", track_import_api_view, name="api_track_import"),
+    path("api/listening-events/", listening_event_api_view, name="api_listening_events"),
 ]

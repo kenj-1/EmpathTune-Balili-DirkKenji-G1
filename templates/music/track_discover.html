@@ -11,7 +11,7 @@
                     <span class="badge bg-primary mb-2">Listener Discovery Sanctuary</span>
                     <h2 class="h3 mb-1">Explore the Mood Catalog &amp; Live Search</h2>
                     <p class="text-muted mb-0">
-                        Browse {{ total_catalog_count }} curated track{{ total_catalog_count|pluralize }} or search 30-second song previews to log your personal song meanings
+                        Browse {{ total_catalog_count }} curated track{{ total_catalog_count|pluralize }} or search 30-second song previews, line up your Up Next queue, and log personal song meanings
                     </p>
                 </div>
                 <div class="d-flex flex-wrap gap-2">
@@ -38,7 +38,7 @@
                 <div>
                     <h3 id="live-music-search-heading" class="h5 mb-1 text-light">Live Music Search</h3>
                     <p class="text-muted small mb-0">
-                        Search songs across Apple Music / iTunes, listen to 30-second previews in the bottom player bar, and attach your personal feeling to any track.
+                        Search songs across Apple Music / iTunes, preview 30-second samples, explicitly add favorites to your Up Next queue, or attach your personal feeling.
                     </p>
                 </div>
                 <span class="badge bg-dark border border-secondary text-muted">30s Promotional Previews</span>
@@ -74,7 +74,7 @@
 
             <!-- Accessible Live Search Status Banner -->
             <div id="live-search-status" class="empath-search-status" role="status" aria-live="polite">
-                Enter an artist or song title above—or pick a quick-search chip—to preview tracks and log personal meanings.
+                Enter an artist or song title above—or pick a quick-search chip—to preview tracks, queue songs, and log personal meanings.
             </div>
 
             <!-- Live Search Result Cards Grid -->
@@ -136,11 +136,11 @@
     <!-- Curated Catalog Track Cards Grid -->
     {% if tracks %}
         {% for track in tracks %}
-            <div class="col-md-6">
-                <div class="card p-4 h-100 d-flex flex-column justify-content-between">
-                    <div>
-                        <div class="d-flex justify-content-between align-items-start gap-3 mb-2">
-                            <div class="d-flex align-items-start gap-3 min-w-0">
+            <div class="col-md-6 d-flex">
+                <div class="card p-4 h-100 w-100 min-w-0 overflow-hidden d-flex flex-column justify-content-between">
+                    <div class="min-w-0">
+                        <div class="d-flex justify-content-between align-items-start gap-3 mb-2 min-w-0">
+                            <div class="d-flex align-items-start gap-3 min-w-0 flex-grow-1">
                                 {% if track.safe_artwork_url %}
                                     <img
                                         src="{{ track.safe_artwork_url }}"
@@ -151,14 +151,17 @@
                                         style="object-fit: cover;"
                                     >
                                 {% endif %}
-                                <div>
-                                    <h5 class="mb-1 text-light">{{ track.title }}</h5>
-                                    <div class="text-muted">{{ track.artist }}{% if track.album %} · <span class="small">{{ track.album }}</span>{% endif %}</div>
+                                <div class="min-w-0 flex-grow-1">
+                                    <h5 class="mb-1 text-light empath-truncate-1" title="{{ track.title }}">{{ track.title }}</h5>
+                                    <div class="text-muted empath-truncate-1" title="{{ track.artist }}{% if track.album %} · {{ track.album }}{% endif %}">
+                                        {{ track.artist }}{% if track.album %} · <span class="small">{{ track.album }}</span>{% endif %}
+                                    </div>
                                     {% if track.provider_attribution %}
-                                        <div class="empath-result-card__attribution mt-1">
-                                            {{ track.provider_attribution }}
+                                        <div class="empath-result-card__attribution">
+                                            <span class="empath-result-card__attribution-copy">{{ track.provider_attribution }}</span>
                                             {% if track.safe_store_url %}
-                                                · <a href="{{ track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="text-decoration-none" style="color: #a5b4fc;">Apple Music ↗</a>
+                                                <span aria-hidden="true">·</span>
+                                                <a href="{{ track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Apple Music ↗</a>
                                             {% endif %}
                                         </div>
                                     {% endif %}
@@ -206,13 +209,14 @@
                         {% endif %}
                     </div>
 
-                    <div class="d-flex justify-content-between align-items-center pt-3 border-top border-secondary">
-                        <div>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-auto pt-3 border-top border-secondary">
+                        <div class="d-flex flex-wrap align-items-center gap-1">
                             {% if track.safe_preview_url %}
                                 <button
                                     type="button"
                                     class="btn btn-sm empath-play-trigger"
                                     data-play-track
+                                    data-track-id="{{ track.id }}"
                                     data-title="{{ track.title }}"
                                     data-artist="{{ track.artist }}"
                                     data-album="{{ track.album }}"
@@ -222,6 +226,37 @@
                                     data-store-url="{{ track.safe_store_url }}"
                                 >
                                     ▶ Play Preview
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn btn-sm empath-queue-trigger"
+                                    data-queue-track
+                                    data-queue-next="1"
+                                    data-track-id="{{ track.id }}"
+                                    data-title="{{ track.title }}"
+                                    data-artist="{{ track.artist }}"
+                                    data-album="{{ track.album }}"
+                                    data-artwork="{{ track.safe_artwork_url }}"
+                                    data-preview-url="{{ track.safe_preview_url }}"
+                                    data-provider="{{ track.source_provider }}"
+                                    data-store-url="{{ track.safe_store_url }}"
+                                >
+                                    Play Next
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn btn-sm empath-queue-trigger"
+                                    data-queue-track
+                                    data-track-id="{{ track.id }}"
+                                    data-title="{{ track.title }}"
+                                    data-artist="{{ track.artist }}"
+                                    data-album="{{ track.album }}"
+                                    data-artwork="{{ track.safe_artwork_url }}"
+                                    data-preview-url="{{ track.safe_preview_url }}"
+                                    data-provider="{{ track.source_provider }}"
+                                    data-store-url="{{ track.safe_store_url }}"
+                                >
+                                    + Queue
                                 </button>
                             {% else %}
                                 <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
@@ -317,15 +352,8 @@
         return feelingTemplate.replace("/0/", "/" + encodeURIComponent(String(trackId)) + "/");
     }
 
-    function handleImportAndRedirect(item, buttonEl) {
-        if (!importUrl || buttonEl.disabled) {
-            return;
-        }
-        var originalText = buttonEl.textContent;
-        buttonEl.disabled = true;
-        buttonEl.textContent = "Opening...";
-
-        fetch(importUrl, {
+    function importTrackMetadata(item) {
+        return fetch(importUrl, {
             method: "POST",
             credentials: "same-origin",
             headers: {
@@ -345,12 +373,22 @@
                 store_url: item.store_url || "",
                 source_provider: item.source_provider || "itunes",
             }),
-        })
-            .then(function (resp) {
-                return resp.json().then(function (data) {
-                    return { ok: resp.ok, data: data };
-                });
-            })
+        }).then(function (resp) {
+            return resp.json().then(function (data) {
+                return { ok: resp.ok, data: data };
+            });
+        });
+    }
+
+    function handleImportAndRedirect(item, buttonEl) {
+        if (!importUrl || buttonEl.disabled) {
+            return;
+        }
+        var originalText = buttonEl.textContent;
+        buttonEl.disabled = true;
+        buttonEl.textContent = "Opening...";
+
+        importTrackMetadata(item)
             .then(function (result) {
                 if (!result.ok || !result.data || result.data.status !== "ok") {
                     var msg = (result.data && result.data.message) || "Could not prepare this track for journaling.";
@@ -374,15 +412,50 @@
             });
     }
 
+    function handleImportAndQueue(item, buttonEl, playNextFlag) {
+        if (!importUrl || buttonEl.disabled) {
+            return;
+        }
+        var originalText = buttonEl.textContent;
+        buttonEl.disabled = true;
+        buttonEl.textContent = "Queueing...";
+
+        importTrackMetadata(item)
+            .then(function (result) {
+                if (!result.ok || !result.data || result.data.status !== "ok" || !result.data.track) {
+                    var msg = (result.data && result.data.message) || "Could not import track into Up Next.";
+                    setBanner(msg, "error");
+                    buttonEl.disabled = false;
+                    buttonEl.textContent = originalText;
+                    return;
+                }
+                var imported = result.data.track;
+                item.catalog_track_id = imported.id;
+                if (window.EmpathPlayer && typeof window.EmpathPlayer.enqueueTrack === "function") {
+                    window.EmpathPlayer.enqueueTrack(imported, { next: Boolean(playNextFlag) });
+                }
+                buttonEl.textContent = "✓ Queued";
+                window.setTimeout(function () {
+                    buttonEl.disabled = false;
+                    buttonEl.textContent = originalText;
+                }, 1200);
+            })
+            .catch(function () {
+                setBanner("Network error while queueing track. Please try again.", "error");
+                buttonEl.disabled = false;
+                buttonEl.textContent = originalText;
+            });
+    }
+
     function createResultCard(item) {
         var col = document.createElement("div");
-        col.className = "col-md-6 col-lg-4";
+        col.className = "col-md-6 col-lg-4 d-flex";
 
         var card = document.createElement("article");
         card.className = "empath-result-card";
 
         var topRow = document.createElement("div");
-        topRow.className = "d-flex align-items-start gap-3";
+        topRow.className = "empath-result-card__top";
 
         var artWrap = document.createElement("div");
         artWrap.className = "empath-result-card__art";
@@ -401,39 +474,51 @@
         }
 
         var info = document.createElement("div");
-        info.className = "min-w-0 flex-grow-1";
+        info.className = "empath-result-card__info";
 
+        var titleText = item.title || "Untitled Track";
         var titleEl = document.createElement("div");
-        titleEl.className = "fw-semibold text-light text-truncate";
-        titleEl.textContent = item.title || "Untitled Track";
+        titleEl.className = "empath-result-card__title";
+        titleEl.title = titleText;
+        titleEl.textContent = titleText;
 
+        var artistText = item.artist || "Unknown Artist";
         var artistEl = document.createElement("div");
-        artistEl.className = "small text-muted text-truncate";
-        artistEl.textContent = item.artist || "Unknown Artist";
+        artistEl.className = "empath-result-card__artist";
+        artistEl.title = artistText;
+        artistEl.textContent = artistText;
 
         info.appendChild(titleEl);
         info.appendChild(artistEl);
 
         if (item.album) {
             var albumEl = document.createElement("div");
-            albumEl.className = "small text-muted text-truncate";
+            albumEl.className = "empath-result-card__album";
+            albumEl.title = item.album;
             albumEl.textContent = item.album;
             info.appendChild(albumEl);
         }
 
         var attributionDiv = document.createElement("div");
-        attributionDiv.className = "empath-result-card__attribution mt-1";
-        attributionDiv.textContent = item.attribution || "Preview provided by Apple Music / iTunes";
+        attributionDiv.className = "empath-result-card__attribution";
+
+        var attributionCopy = document.createElement("span");
+        attributionCopy.className = "empath-result-card__attribution-copy";
+        attributionCopy.textContent = item.attribution || "Preview provided by Apple Music / iTunes";
+        attributionDiv.appendChild(attributionCopy);
 
         var safeStore = sanitizeHttpUrl(item.store_url);
         if (safeStore) {
-            attributionDiv.appendChild(document.createTextNode(" · "));
+            var sepSpan = document.createElement("span");
+            sepSpan.setAttribute("aria-hidden", "true");
+            sepSpan.textContent = "·";
+            attributionDiv.appendChild(sepSpan);
+
             var storeAnchor = document.createElement("a");
             storeAnchor.href = safeStore;
             storeAnchor.target = "_blank";
             storeAnchor.rel = "noopener noreferrer";
-            storeAnchor.className = "text-decoration-none";
-            storeAnchor.style.color = "#a5b4fc";
+            storeAnchor.className = "empath-result-card__store-link";
             storeAnchor.textContent = "Apple Music ↗";
             attributionDiv.appendChild(storeAnchor);
         }
@@ -443,7 +528,10 @@
         topRow.appendChild(info);
 
         var actionsRow = document.createElement("div");
-        actionsRow.className = "d-flex flex-wrap justify-content-between align-items-center gap-2 pt-2 border-top border-secondary";
+        actionsRow.className = "empath-result-card__actions";
+
+        var leftControls = document.createElement("div");
+        leftControls.className = "d-flex flex-wrap align-items-center gap-1";
 
         var safePreview = sanitizeHttpUrl(item.preview_url);
         if (safePreview && (item.source_provider !== "itunes" || safeStore)) {
@@ -451,6 +539,7 @@
             playBtn.type = "button";
             playBtn.className = "btn btn-sm empath-play-trigger";
             playBtn.setAttribute("data-play-track", "");
+            playBtn.setAttribute("data-track-id", item.catalog_track_id ? String(item.catalog_track_id) : "");
             playBtn.setAttribute("data-title", item.title || "");
             playBtn.setAttribute("data-artist", item.artist || "");
             playBtn.setAttribute("data-album", item.album || "");
@@ -458,12 +547,13 @@
             playBtn.setAttribute("data-preview-url", safePreview);
             playBtn.setAttribute("data-provider", item.source_provider || "itunes");
             playBtn.setAttribute("data-store-url", safeStore);
-            playBtn.textContent = "▶ Play Preview";
+            playBtn.textContent = "▶ Play";
             playBtn.addEventListener("click", function (ev) {
                 ev.preventDefault();
                 ev.stopPropagation();
                 if (window.EmpathPlayer && typeof window.EmpathPlayer.playTrack === "function") {
                     window.EmpathPlayer.playTrack({
+                        id: item.catalog_track_id || null,
                         title: item.title || "",
                         artist: item.artist || "",
                         album: item.album || "",
@@ -474,13 +564,22 @@
                     });
                 }
             });
-            actionsRow.appendChild(playBtn);
+            leftControls.appendChild(playBtn);
+
+            var queueBtn = document.createElement("button");
+            queueBtn.type = "button";
+            queueBtn.className = "btn btn-sm empath-queue-trigger";
+            queueBtn.textContent = "+ Queue";
+            queueBtn.addEventListener("click", function () {
+                handleImportAndQueue(item, queueBtn, false);
+            });
+            leftControls.appendChild(queueBtn);
         } else {
             var unavailBadge = document.createElement("span");
             unavailBadge.className = "empath-preview-unavailable";
             unavailBadge.setAttribute("aria-disabled", "true");
             unavailBadge.textContent = "Preview unavailable";
-            actionsRow.appendChild(unavailBadge);
+            leftControls.appendChild(unavailBadge);
         }
 
         var addFeelingBtn = document.createElement("button");
@@ -490,6 +589,8 @@
         addFeelingBtn.addEventListener("click", function () {
             handleImportAndRedirect(item, addFeelingBtn);
         });
+
+        actionsRow.appendChild(leftControls);
         actionsRow.appendChild(addFeelingBtn);
 
         card.appendChild(topRow);

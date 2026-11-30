@@ -64,26 +64,63 @@
     </main>
 
     {% if user.is_authenticated %}
-    <section id="empath-player-bar" class="empath-player" role="region" aria-label="Music preview player">
+    <section
+        id="empath-queue-panel"
+        class="empath-queue-panel"
+        role="region"
+        aria-label="Up Next queue"
+        hidden
+    >
+        <div class="empath-queue-panel__header">
+            <div class="empath-queue-panel__title-row">
+                <strong class="small text-light">Up Next Queue</strong>
+                <div class="d-flex align-items-center gap-2">
+                    <button id="empath-queue-clear-btn" type="button" class="empath-queue-mini-btn">Clear</button>
+                    <button id="empath-queue-close-btn" type="button" class="empath-queue-mini-btn" aria-label="Close Up Next queue">×</button>
+                </div>
+            </div>
+            <div class="empath-queue-panel__controls-row">
+                <label class="form-check d-inline-flex align-items-center gap-2 mb-0" style="cursor: pointer;">
+                    <input id="empath-autoplay-toggle" type="checkbox" class="form-check-input mt-0" checked>
+                    <span class="form-check-label">Autoplay queued tracks</span>
+                </label>
+                <span id="empath-queue-summary" class="small">0 queued</span>
+            </div>
+        </div>
+        <div id="empath-queue-list" class="empath-queue-panel__list"></div>
+    </section>
+
+    <section
+        id="empath-player-bar"
+        class="empath-player"
+        role="region"
+        aria-label="Music preview player"
+        data-events-url="{% url 'music:api_listening_events' %}"
+        data-csrf-token="{{ csrf_token }}"
+    >
         <audio id="empath-audio" preload="none"></audio>
         <div class="empath-player__inner">
+            <!-- Left Zone: Track Identity -->
             <div class="empath-player__meta">
                 <div id="empath-artwork-wrap" class="empath-player__artwork-wrap" aria-hidden="true">♪</div>
                 <div class="empath-player__text">
                     <div id="empath-track-title" class="empath-player__title">Select a track to preview</div>
                     <div id="empath-track-artist" class="empath-player__artist">30-second in-app preview player</div>
                     <div id="empath-attribution-row" class="empath-player__attribution-row" hidden>
-                        <span id="empath-attribution-text"></span>
+                        <span id="empath-attribution-text" class="empath-player__attribution-copy"></span>
                         <a id="empath-store-link" class="empath-player__store-link" target="_blank" rel="noopener noreferrer" hidden>Open in Apple Music ↗</a>
                     </div>
                 </div>
             </div>
 
+            <!-- Center Zone: Transport & Seek -->
             <div class="empath-player__controls-col">
                 <div class="empath-player__transport">
+                    <button id="empath-prev-btn" type="button" class="empath-btn-icon" aria-label="Previous track" disabled>⏮</button>
                     <button id="empath-play-btn" type="button" class="empath-btn-play" aria-label="Play preview" disabled>▶</button>
+                    <button id="empath-next-btn" type="button" class="empath-btn-icon" aria-label="Next queued track" disabled>⏭</button>
                     <button id="empath-replay-btn" type="button" class="empath-btn-icon" aria-label="Replay preview from 0:00" disabled>↺ Replay</button>
-                    <span id="empath-player-status" class="empath-player__status" role="status" aria-live="polite">Idle</span>
+                    <span id="empath-player-status" class="empath-player__status" role="status" aria-live="polite">Ready</span>
                 </div>
                 <div class="empath-player__timeline">
                     <span id="empath-current-time" class="empath-player__time">0:00</span>
@@ -92,9 +129,21 @@
                 </div>
             </div>
 
+            <!-- Right Zone: Up Next Queue & Volume -->
             <div class="empath-player__volume">
+                <button
+                    id="empath-queue-toggle-btn"
+                    type="button"
+                    class="empath-btn-icon"
+                    aria-expanded="false"
+                    aria-controls="empath-queue-panel"
+                >
+                    <span>☰ Up Next</span>
+                    <span id="empath-queue-count" class="empath-queue-badge">0</span>
+                </button>
                 <button id="empath-mute-btn" type="button" class="empath-btn-icon" aria-label="Mute audio" aria-pressed="false">🔊</button>
                 <input id="empath-volume" type="range" class="empath-range" min="0" max="1" step="0.05" value="1" aria-label="Audio volume">
+                <span id="empath-volume-value" class="empath-player__volume-value">100%</span>
             </div>
         </div>
     </section>

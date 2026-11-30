@@ -15,7 +15,7 @@ from django.views.decorators.http import require_GET, require_POST
 from django.views.generic import CreateView, DeleteView, ListView, UpdateView
 
 from .forms import SongFeelingForm, TrackForm
-from .models import MoodTag, SongFeeling, Track
+from .models import ListeningEvent, MoodTag, SongFeeling, Track
 from .services.itunes import search_itunes_tracks
 
 
@@ -593,4 +593,104 @@ def track_import_api_view(request):
         },
         status=201 if created else 200,
     )
+
+
+@login_required
+@require_POST
+def listening_event_api_view(request):
+    """
+    Authenticated POST endpoint (`/music/api/listening-events/`) recording a ListeningEvent
+    atomically for `request.user`.
+    """
+    content_type = (request.content_type or "").lower()
+    if "application/json" in content_type:
+        try:
+            raw_data = json.loads((request.body or b"{}").decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Malformed JSON request body.",
+                    "errors": {"__all__": ["Malformed JSON request body."]},
+                },
+                status=400,
+            )
+    else:
+        raw_data = request.POST.dict()
+
+    if not isinstance(raw_data, dict):
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Listening event payload must be a JSON object.",
+                "errors": {"__all__": ["Listening event payload must be a JSON object."]},
+            },
+            status=400,
+        )
+
+    errors: dict[str, str] = {}
+
+    raw_track_id = raw_data.get("track_id")
+    parsed_track_id = None
+    if isinstance(raw_track_id, bool) or raw_track_id in (None, ""):
+        errors["track_id"] = "A valid numeric track_id is required."
+    else:
+        try:
+            parsed_track_id = int(raw_track_id)
+            if parsed_track_id <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            errors["track_id"] = "track_id must be a positive integer."
+
+    event_type = str(raw_data.get("event_type") or "").strip()
+    if event_type not in ListeningEvent.VALID_EVENT_TYPES:
+        errors["event_type"] = (
+            "event_type must be one of: " + ", ".join(ListeningEvent.VALID_EVENT_TYPES) + "."
+        )
+
+    raw_seconds = raw_data.get("listened_seconds", 0)
+    clamped_seconds = 0
+    if raw_seconds not in (None, ""):
+        if isinstance(raw_seconds, bool):
+            errors["listened_seconds"] = "listened_seconds must be an integer."
+        else:
+            try:
+                parsed_seconds = int(float(raw_seconds))
+                clamped_seconds = max(0, min(3600, parsed_seconds))
+            except (TypeError, ValueError):
+                errors["listened_seconds"] = "listened_seconds must be a numeric value."
+
+    if errors:
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Invalid listening event payload.",
+                "errors": errors,
+            },
+            status=400,
+        )
+
+    track = get_object_or_404(Track, pk=parsed_track_id)
+
+    with transaction.atomic():
+        event = ListeningEvent(
+            listener=request.user,
+            track=track,
+            event_type=event_type,
+            listened_seconds=clamped_seconds,
+        )
+        event.full_clean()
+        event.save()
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "id": event.pk,
+            "event_type": event.event_type,
+            "listened_seconds": event.listened_seconds,
+            "track_id": track.pk,
+        },
+        status=201,
+    )
+
 
