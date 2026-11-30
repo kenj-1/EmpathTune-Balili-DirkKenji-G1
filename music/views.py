@@ -17,6 +17,8 @@ from django.views.generic import CreateView, DeleteView, ListView, UpdateView
 from .forms import SongFeelingForm, TrackForm
 from .models import ListeningEvent, MoodTag, SongFeeling, Track
 from .services.itunes import search_itunes_tracks
+from .services.mood_nlp import CANONICAL_MOOD_LABELS, interpret_listening_intent
+from .services.recommender import recommend_tracks_for_user
 
 
 class CuratorRequiredMixin(LoginRequiredMixin):
@@ -691,6 +693,312 @@ def listening_event_api_view(request):
             "track_id": track.pk,
         },
         status=201,
+    )
+
+
+VALID_SESSION_FEEDBACK_RATINGS = ("yes", "somewhat", "no")
+
+
+@login_required
+@require_GET
+def track_checkin_status_api_view(request, track_id: int):
+    """
+    Authenticated GET endpoint (`/music/api/tracks/<track_id>/check-in-status/`)
+    reporting whether `request.user` already has a saved `SongFeeling` for `track`.
+    """
+    track = get_object_or_404(Track, pk=track_id)
+    has_feeling = SongFeeling.objects.filter(listener=request.user, track=track).exists()
+    return JsonResponse(
+        {
+            "has_feeling": has_feeling,
+            "track_id": track.pk,
+        },
+        status=200,
+    )
+
+
+@login_required
+@require_POST
+def track_quick_feeling_api_view(request, track_id: int):
+    """
+    Authenticated POST endpoint (`/music/api/tracks/<track_id>/quick-feeling/`)
+    creating or updating `request.user`'s `SongFeeling` from the gentle check-in card.
+    """
+    track = get_object_or_404(Track, pk=track_id)
+    content_type = (request.content_type or "").lower()
+
+    errors: dict[str, str] = {}
+    raw_moods_list: list[str] = []
+    raw_note: object = ""
+
+    if "application/json" in content_type:
+        try:
+            raw_data = json.loads((request.body or b"{}").decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Malformed JSON request body.",
+                    "errors": {"__all__": ["Malformed JSON request body."]},
+                },
+                status=400,
+            )
+        if not isinstance(raw_data, dict):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Quick check-in payload must be a JSON object.",
+                    "errors": {"__all__": ["Quick check-in payload must be a JSON object."]},
+                },
+                status=400,
+            )
+        raw_moods = raw_data.get("mood_slugs", [])
+        if raw_moods in (None, ""):
+            raw_moods_list = []
+        elif isinstance(raw_moods, str):
+            raw_moods_list = [part.strip().lower() for part in raw_moods.split(",") if part.strip()]
+        elif isinstance(raw_moods, list):
+            for item in raw_moods:
+                if not isinstance(item, str):
+                    errors["mood_slugs"] = "Each mood slug must be a string."
+                    break
+                cleaned_slug = item.strip().lower()
+                if cleaned_slug:
+                    raw_moods_list.append(cleaned_slug)
+        else:
+            errors["mood_slugs"] = "mood_slugs must be a list of 1 to 3 mood slugs."
+
+        raw_note = raw_data.get("note", "")
+    else:
+        for entry in request.POST.getlist("mood_slugs"):
+            for part in str(entry).split(","):
+                cleaned_slug = part.strip().lower()
+                if cleaned_slug:
+                    raw_moods_list.append(cleaned_slug)
+        raw_note = request.POST.get("note", "")
+
+    deduped_slugs: list[str] = []
+    for slug in raw_moods_list:
+        if slug not in deduped_slugs:
+            deduped_slugs.append(slug)
+
+    if raw_note is None:
+        cleaned_note = ""
+    elif isinstance(raw_note, bool) or not isinstance(raw_note, str):
+        errors["note"] = "Personal note must be text."
+        cleaned_note = ""
+    else:
+        cleaned_note = raw_note.strip()
+        if len(cleaned_note) > 240:
+            errors["note"] = "Personal note must be 240 characters or fewer."
+
+    if "mood_slugs" not in errors:
+        if len(deduped_slugs) > 3:
+            errors["mood_slugs"] = "Select at most 3 mood tags."
+        elif deduped_slugs:
+            mood_objs_by_slug = {
+                m.slug: m for m in MoodTag.objects.filter(slug__in=deduped_slugs)
+            }
+            unknown_slugs = [slug for slug in deduped_slugs if slug not in mood_objs_by_slug]
+            if unknown_slugs:
+                errors["mood_slugs"] = f"Unknown mood slug(s): {', '.join(unknown_slugs)}."
+        else:
+            mood_objs_by_slug = {}
+    else:
+        mood_objs_by_slug = {}
+
+    if not errors and not deduped_slugs and not cleaned_note:
+        errors["__all__"] = "Select at least one mood or write a short note before saving."
+
+    if errors:
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Please select 1–3 valid moods or write a note (up to 240 characters).",
+                "errors": errors,
+            },
+            status=400,
+        )
+
+    selected_mood_objs = [mood_objs_by_slug[slug] for slug in deduped_slugs]
+
+    with transaction.atomic():
+        feeling = (
+            SongFeeling.objects.select_for_update()
+            .filter(listener=request.user, track=track)
+            .first()
+        )
+        if feeling is None:
+            feeling = SongFeeling(
+                listener=request.user,
+                track=track,
+                note=cleaned_note,
+            )
+            feeling.full_clean()
+            feeling.save()
+            feeling.moods.set(selected_mood_objs)
+            created = True
+        else:
+            if cleaned_note:
+                feeling.note = cleaned_note
+            feeling.full_clean()
+            feeling.save()
+            if selected_mood_objs:
+                feeling.moods.set(selected_mood_objs)
+            created = False
+
+        saved_slugs = [m.slug for m in feeling.moods.all()]
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "created": created,
+            "track_id": track.pk,
+            "feeling": {
+                "id": feeling.pk,
+                "track_id": track.pk,
+                "mood_slugs": saved_slugs,
+                "note": feeling.note,
+                "is_favorite": feeling.is_favorite,
+            },
+        },
+        status=201 if created else 200,
+    )
+
+
+@login_required
+@require_POST
+def mood_chat_api_view(request):
+    """
+    Authenticated POST endpoint (`/music/api/mood-chat/`) interpreting English/Taglish
+    mood prompts deterministically and returning personal-meaning-ranked `Track` recommendations.
+    """
+    content_type = (request.content_type or "").lower()
+    if "application/json" in content_type:
+        try:
+            raw_data = json.loads((request.body or b"{}").decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Malformed JSON request body.",
+                    "errors": {"__all__": ["Malformed JSON request body."]},
+                },
+                status=400,
+            )
+        if not isinstance(raw_data, dict):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Mood chat payload must be a JSON object.",
+                    "errors": {"__all__": ["Mood chat payload must be a JSON object."]},
+                },
+                status=400,
+            )
+    else:
+        raw_data = request.POST.dict()
+
+    raw_prompt_val = raw_data.get("prompt", "")
+    if raw_prompt_val is None:
+        raw_prompt = ""
+    elif isinstance(raw_prompt_val, bool) or not isinstance(raw_prompt_val, str):
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Prompt must be text.",
+                "errors": {"prompt": "Prompt must be text."},
+            },
+            status=400,
+        )
+    else:
+        raw_prompt = raw_prompt_val.strip()[:500]
+
+    raw_feedback_val = raw_data.get("session_feedback", "")
+    session_feedback = ""
+    if raw_feedback_val not in (None, ""):
+        if isinstance(raw_feedback_val, bool) or not isinstance(raw_feedback_val, str):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Invalid session_feedback value.",
+                    "errors": {"session_feedback": "session_feedback must be 'yes', 'somewhat', or 'no'."},
+                },
+                status=400,
+            )
+        session_feedback = raw_feedback_val.strip().lower()
+        if session_feedback not in VALID_SESSION_FEEDBACK_RATINGS:
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Invalid session_feedback rating.",
+                    "errors": {
+                        "session_feedback": (
+                            "session_feedback must be one of: "
+                            + ", ".join(VALID_SESSION_FEEDBACK_RATINGS)
+                            + "."
+                        )
+                    },
+                },
+                status=400,
+            )
+
+    if session_feedback and not raw_prompt:
+        return JsonResponse(
+            {
+                "status": "ok",
+                "feedback_recorded": True,
+                "session_feedback": session_feedback,
+                "interpretation": None,
+                "needs_clarification": False,
+                "clarification_question": "",
+                "clarification_choices": [],
+                "recommendations": [],
+            },
+            status=200,
+        )
+
+    intent = interpret_listening_intent(raw_prompt)
+    recommendations = (
+        []
+        if intent["needs_clarification"]
+        else recommend_tracks_for_user(request.user, intent, limit=15)
+    )
+
+    interpretation_payload = {
+        "prompt": intent["prompt"],
+        "current_moods": intent["current_moods"],
+        "current_mood_labels": [
+            CANONICAL_MOOD_LABELS.get(slug, slug.title()) for slug in intent["current_moods"]
+        ],
+        "desired_moods": intent["desired_moods"],
+        "desired_mood_labels": [
+            CANONICAL_MOOD_LABELS.get(slug, slug.title()) for slug in intent["desired_moods"]
+        ],
+        "target_moods": intent["target_moods"],
+        "target_mood_labels": [
+            CANONICAL_MOOD_LABELS.get(slug, slug.title()) for slug in intent["target_moods"]
+        ],
+        "avoided_moods": intent["avoided_moods"],
+        "avoided_mood_labels": [
+            CANONICAL_MOOD_LABELS.get(slug, slug.title()) for slug in intent["avoided_moods"]
+        ],
+        "energy": intent["energy"],
+        "activity": intent["activity"],
+        "confidence": intent["confidence"],
+    }
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "interpretation": interpretation_payload,
+            "needs_clarification": intent["needs_clarification"],
+            "clarification_question": intent["clarification_question"],
+            "clarification_choices": intent["clarification_choices"],
+            "recommendations": recommendations,
+            "feedback_recorded": bool(session_feedback),
+            "session_feedback": session_feedback or None,
+        },
+        status=200,
     )
 
 

@@ -80,14 +80,74 @@
                 </div>
             </div>
             <div class="empath-queue-panel__controls-row">
-                <label class="form-check d-inline-flex align-items-center gap-2 mb-0" style="cursor: pointer;">
-                    <input id="empath-autoplay-toggle" type="checkbox" class="form-check-input mt-0" checked>
-                    <span class="form-check-label">Autoplay queued tracks</span>
-                </label>
+                <div class="d-flex flex-wrap align-items-center gap-3">
+                    <label class="form-check d-inline-flex align-items-center gap-2 mb-0" style="cursor: pointer;">
+                        <input id="empath-autoplay-toggle" type="checkbox" class="form-check-input mt-0" checked>
+                        <span class="form-check-label">Autoplay queued tracks</span>
+                    </label>
+                    <label class="form-check d-inline-flex align-items-center gap-2 mb-0" style="cursor: pointer;">
+                        <input id="empath-checkins-toggle" type="checkbox" class="form-check-input mt-0" checked>
+                        <span class="form-check-label">Gentle check-ins</span>
+                    </label>
+                </div>
                 <span id="empath-queue-summary" class="small">0 queued</span>
             </div>
         </div>
         <div id="empath-queue-list" class="empath-queue-panel__list"></div>
+    </section>
+
+    <section
+        id="gentle-check-in"
+        class="empath-checkin-card"
+        role="region"
+        aria-label="Listening check-in"
+        hidden
+    >
+        <div class="empath-checkin-card__header">
+            <div class="min-w-0">
+                <div class="empath-checkin-card__prompt">How does this song make you feel?</div>
+                <div id="empath-checkin-track" class="empath-checkin-card__track empath-truncate-1"></div>
+            </div>
+            <button
+                id="empath-checkin-dismiss-btn"
+                type="button"
+                class="empath-queue-mini-btn"
+                aria-label="Dismiss listening check-in"
+            >
+                Dismiss
+            </button>
+        </div>
+
+        <div class="empath-checkin-card__moods" role="group" aria-label="Select up to 3 moods">
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="love" aria-pressed="false">♡ In love</button>
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="sad" aria-pressed="false">☂ Sad / hurt</button>
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="calm" aria-pressed="false">◌ Calm</button>
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="focus" aria-pressed="false">◎ Focused</button>
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="happy" aria-pressed="false">☀ Happy</button>
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="energy" aria-pressed="false">⚡ Energized</button>
+        </div>
+
+        <div class="empath-checkin-card__note-wrap">
+            <label for="empath-checkin-note" class="visually-hidden">Personal note (optional)</label>
+            <input
+                id="empath-checkin-note"
+                type="text"
+                class="form-control form-control-sm empath-checkin-card__input"
+                maxlength="240"
+                placeholder="Optional 1-line personal note (e.g., peaceful rainy commute)..."
+                autocomplete="off"
+            >
+        </div>
+
+        <div id="empath-checkin-feedback" class="empath-checkin-card__feedback" role="status" aria-live="polite" hidden></div>
+
+        <div class="empath-checkin-card__actions">
+            <span class="empath-checkin-card__hint">Pick 1–3 moods or add a note</span>
+            <div class="d-flex align-items-center gap-2">
+                <button id="empath-checkin-later-btn" type="button" class="empath-queue-mini-btn">Later</button>
+                <button id="empath-checkin-save-btn" type="button" class="btn btn-primary btn-sm px-3 py-1">Save</button>
+            </div>
+        </div>
     </section>
 
     <section
@@ -96,6 +156,8 @@
         role="region"
         aria-label="Music preview player"
         data-events-url="{% url 'music:api_listening_events' %}"
+        data-checkin-status-template="{% url 'music:api_track_checkin_status' 0 %}"
+        data-quick-feeling-template="{% url 'music:api_track_quick_feeling' 0 %}"
         data-csrf-token="{{ csrf_token }}"
     >
         <audio id="empath-audio" preload="none"></audio>
@@ -152,6 +214,7 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     {% if user.is_authenticated %}
     <script src="{% static 'js/player.js' %}" defer></script>
+    <script src="{% static 'js/mood_chat.js' %}" defer></script>
     {% endif %}
     {% block extra_js %}{% endblock %}
 </body>

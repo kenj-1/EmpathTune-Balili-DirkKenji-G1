@@ -16,6 +16,8 @@ from django.views.defaults import permission_denied, server_error
 from .forms import SongFeelingForm, TrackForm
 from .models import ListeningEvent, MoodTag, SongFeeling, Track
 from .services.itunes import ITUNES_ATTRIBUTION
+from .services.mood_nlp import interpret_listening_intent, score_note_mood_associations
+from .services.recommender import recommend_tracks_for_user
 
 User = get_user_model()
 
@@ -1002,6 +1004,361 @@ class ListeningEventAndQueueTests(TestCase):
         self.assertIn("Play Next", html)
         self.assertIn("+ Queue", html)
         self.assertIn(f'data-track-id="{self.track.pk}"', html)
+
+
+class MoodNLPAndRecommenderPhase3Tests(TestCase):
+    """Phase 3 tests for English/Taglish mood intent NLP, personal-meaning recommender, check-ins, and Mood Chat."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="p3_curator",
+            email="p3_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener_a = User.objects.create_user(
+            username="p3_listener_a",
+            email="p3_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="p3_listener_b",
+            email="p3_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+
+        cls.mood_love = MoodTag.objects.get(slug="love")
+        cls.mood_sad = MoodTag.objects.get(slug="sad")
+        cls.mood_calm = MoodTag.objects.get(slug="calm")
+        cls.mood_focus = MoodTag.objects.get(slug="focus")
+        cls.mood_happy = MoodTag.objects.get(slug="happy")
+        cls.mood_energy = MoodTag.objects.get(slug="energy")
+
+        cls.track_rain = Track.objects.create(
+            title="Rainy Window",
+            artist="Luna Echo",
+            preview_url="https://example.com/audio/rainy-window.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_rain.moods.add(cls.mood_calm)
+
+        cls.track_sunrise = Track.objects.create(
+            title="Sunrise Coffee",
+            artist="Morning Acoustic",
+            preview_url="https://example.com/audio/sunrise-coffee.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_sunrise.moods.add(cls.mood_calm)
+
+        cls.track_heartbreak = Track.objects.create(
+            title="Midnight Tears",
+            artist="Blue Hour",
+            preview_url="",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_heartbreak.moods.add(cls.mood_sad)
+
+        cls.track_study = Track.objects.create(
+            title="Lo-Fi Desk Lamp",
+            artist="Quiet Pages",
+            preview_url="https://example.com/audio/lofi-desk.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_study.moods.add(cls.mood_focus)
+
+    def test_interpret_listening_intent_english_taglish_contrast_and_clarification(self):
+        """Deterministic NLP handles English, Taglish, contrast/negation clauses, and vague-input clarification."""
+        # 1. English contrast + negation: sad current state, avoid sad/depressing, desire comforting/calm
+        contrast = interpret_listening_intent(
+            "I'm sad, but I don't want anything too depressing. I want something comforting"
+        )
+        self.assertFalse(contrast["needs_clarification"])
+        self.assertIn("sad", contrast["current_moods"])
+        self.assertIn("sad", contrast["avoided_moods"])
+        self.assertIn("calm", contrast["desired_moods"])
+        self.assertEqual(contrast["target_moods"], ["calm"])
+        self.assertNotIn("sad", contrast["target_moods"])
+        self.assertGreaterEqual(contrast["confidence"], 0.65)
+
+        # 2. Taglish negation prompt
+        taglish = interpret_listening_intent("pero ayoko ng malungkot")
+        self.assertFalse(taglish["needs_clarification"])
+        self.assertIn("sad", taglish["avoided_moods"])
+        self.assertNotIn("sad", taglish["target_moods"])
+        self.assertTrue(len(taglish["target_moods"]) >= 1)
+
+        # 3. Taglish contrast with explicit desired mood
+        taglish_pivot = interpret_listening_intent("Pagod na ako pero gusto ko maging masaya")
+        self.assertFalse(taglish_pivot["needs_clarification"])
+        self.assertIn("happy", taglish_pivot["desired_moods"])
+        self.assertEqual(taglish_pivot["target_moods"], ["happy"])
+
+        # 4. English study/love/workout prompts
+        study = interpret_listening_intent("Help me focus while studying")
+        self.assertIn("focus", study["target_moods"])
+        self.assertEqual(study["activity"], "studying")
+
+        love = interpret_listening_intent("♡ Falling in love")
+        self.assertIn("love", love["target_moods"])
+
+        # 5. Later positive clause supersedes earlier negation
+        superseded = interpret_listening_intent("Not calm earlier, but help me calm down now")
+        self.assertIn("calm", superseded["target_moods"])
+        self.assertNotIn("calm", superseded["avoided_moods"])
+
+        # 6. Low-confidence empty or vague inputs trigger clarification
+        for vague_prompt in ("", "   ", "play something", "idk", "music"):
+            with self.subTest(prompt=vague_prompt):
+                res = interpret_listening_intent(vague_prompt)
+                self.assertTrue(res["needs_clarification"])
+                self.assertTrue(bool(res["clarification_question"]))
+                self.assertTrue(len(res["clarification_choices"]) >= 2)
+                self.assertLess(res["confidence"], 0.5)
+
+        # 7. Free-text note association extraction ignores negated moods
+        note_scores = score_note_mood_associations("Feels super comforting and peaceful, not sad at all")
+        self.assertIn("calm", note_scores)
+        self.assertNotIn("sad", note_scores)
+
+    def test_recommend_tracks_personal_meaning_priority_and_avoided_mood_exclusion(self):
+        """Two listeners with different SongFeeling associations get personalized rankings; avoided moods are excluded."""
+        # Listener A attaches a personal 'calm' meaning + favorite to Sunrise Coffee
+        feeling_a = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track_sunrise,
+            note="My quiet morning peace ritual",
+            is_favorite=True,
+        )
+        feeling_a.moods.add(self.mood_calm)
+
+        # Listener B attaches a personal 'calm' note & tag to Rainy Window, and tags Sunrise Coffee as 'sad'
+        feeling_b_rain = SongFeeling.objects.create(
+            listener=self.listener_b,
+            track=self.track_rain,
+            note="Soothing comfort when overwhelmed",
+        )
+        feeling_b_rain.moods.add(self.mood_calm)
+
+        feeling_b_sad = SongFeeling.objects.create(
+            listener=self.listener_b,
+            track=self.track_sunrise,
+            note="Reminds me of heartbreak",
+        )
+        feeling_b_sad.moods.add(self.mood_sad)
+
+        intent = interpret_listening_intent(
+            "I'm sad, but I don't want anything too depressing. I want something comforting"
+        )
+        recs_a = recommend_tracks_for_user(self.listener_a, intent, limit=10)
+        recs_b = recommend_tracks_for_user(self.listener_b, intent, limit=10)
+
+        self.assertGreaterEqual(len(recs_a), 2)
+        self.assertGreaterEqual(len(recs_b), 1)
+
+        # Listener A gets Sunrise Coffee #1 with personal meaning explanation; Listener B gets Rainy Window #1
+        self.assertEqual(recs_a[0]["id"], self.track_sunrise.pk)
+        self.assertIn("personal", recs_a[0]["explanation"].lower())
+        self.assertEqual(recs_b[0]["id"], self.track_rain.pk)
+        self.assertIn("personal", recs_b[0]["explanation"].lower())
+
+        # Avoided 'sad' excludes catalog-sad Midnight Tears for both users AND excludes Sunrise Coffee for Listener B
+        ids_a = [item["id"] for item in recs_a]
+        ids_b = [item["id"] for item in recs_b]
+        self.assertNotIn(self.track_heartbreak.pk, ids_a)
+        self.assertNotIn(self.track_heartbreak.pk, ids_b)
+        self.assertNotIn(self.track_sunrise.pk, ids_b)
+
+        # Early skip penalty lowers a track below unskipped peers
+        ListeningEvent.objects.create(
+            listener=self.listener_b,
+            track=self.track_study,
+            event_type=ListeningEvent.EventType.EARLY_SKIP,
+            listened_seconds=2,
+        )
+        extra_focus_track = Track.objects.create(
+            title="Deep Work Synth",
+            artist=" Study Collective",
+            preview_url="https://example.com/audio/deep-work.m4a",
+            source_provider="curator",
+            created_by=self.curator,
+        )
+        extra_focus_track.moods.add(self.mood_focus)
+
+        focus_intent = interpret_listening_intent("Help me focus while studying")
+        focus_recs = recommend_tracks_for_user(self.listener_b, focus_intent, limit=10)
+        self.assertEqual(focus_recs[0]["id"], extra_focus_track.pk)
+
+    def test_checkin_status_and_quick_feeling_endpoints_auth_validation_and_persistence(self):
+        """GET check-in-status and POST quick-feeling enforce auth, 1–3 mood validation, 240-char limit, and user isolation."""
+        status_url = reverse("music:api_track_checkin_status", args=[self.track_rain.pk])
+        quick_url = reverse("music:api_track_quick_feeling", args=[self.track_rain.pk])
+
+        # Anonymous requests redirect to login
+        self.assertEqual(self.client.get(status_url).status_code, 302)
+        self.assertEqual(
+            self.client.post(
+                quick_url,
+                data=json.dumps({"mood_slugs": ["calm"]}),
+                content_type="application/json",
+            ).status_code,
+            302,
+        )
+
+        # Listener B creates a feeling first; Listener A must still see has_feeling=False
+        b_feeling = SongFeeling.objects.create(listener=self.listener_b, track=self.track_rain, note="B's note")
+        b_feeling.moods.add(self.mood_calm)
+
+        self.client.force_login(self.listener_a)
+        initial_status = self.client.get(status_url)
+        self.assertEqual(initial_status.status_code, 200)
+        self.assertEqual(
+            initial_status.json(),
+            {"has_feeling": False, "track_id": self.track_rain.pk},
+        )
+
+        # Validation failures: empty payload, >3 moods, unknown mood slug, >240-char note
+        for bad_payload in (
+            {"mood_slugs": [], "note": "   "},
+            {"mood_slugs": ["calm", "focus", "happy", "energy"]},
+            {"mood_slugs": ["nonexistent_mood"]},
+            {"mood_slugs": ["calm"], "note": "x" * 241},
+        ):
+            with self.subTest(payload=bad_payload):
+                bad_resp = self.client.post(
+                    quick_url,
+                    data=json.dumps(bad_payload),
+                    content_type="application/json",
+                )
+                self.assertEqual(bad_resp.status_code, 400)
+
+        self.assertFalse(SongFeeling.objects.filter(listener=self.listener_a, track=self.track_rain).exists())
+
+        # Valid JSON POST creates SongFeeling (201)
+        create_resp = self.client.post(
+            quick_url,
+            data=json.dumps({"mood_slugs": ["calm", "focus"], "note": "Peaceful evening study song"}),
+            content_type="application/json",
+        )
+        self.assertEqual(create_resp.status_code, 201)
+        created_json = create_resp.json()
+        self.assertTrue(created_json["created"])
+        self.assertCountEqual(created_json["feeling"]["mood_slugs"], ["calm", "focus"])
+        self.assertEqual(created_json["feeling"]["note"], "Peaceful evening study song")
+
+        # Status endpoint now reports has_feeling=True for Listener A
+        after_status = self.client.get(status_url)
+        self.assertEqual(after_status.status_code, 200)
+        self.assertTrue(after_status.json()["has_feeling"])
+
+        # Form-encoded POST updates existing SongFeeling atomically without duplicating (200)
+        update_resp = self.client.post(
+            quick_url,
+            data={"mood_slugs": ["happy"], "note": "Now feels uplifting too"},
+        )
+        self.assertEqual(update_resp.status_code, 200)
+        updated_json = update_resp.json()
+        self.assertFalse(updated_json["created"])
+        self.assertEqual(updated_json["feeling"]["mood_slugs"], ["happy"])
+        self.assertEqual(updated_json["feeling"]["note"], "Now feels uplifting too")
+        self.assertEqual(
+            SongFeeling.objects.filter(listener=self.listener_a, track=self.track_rain).count(),
+            1,
+        )
+
+    def test_mood_chat_api_auth_clarification_recommendations_and_feedback(self):
+        """POST /music/api/mood-chat/ enforces auth, clarifies vague prompts, ranks tracks without fake audio, and records feedback."""
+        chat_url = reverse("music:api_mood_chat")
+
+        # Anonymous POST redirects to login
+        anon_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "I want something comforting"}),
+            content_type="application/json",
+        )
+        self.assertEqual(anon_resp.status_code, 302)
+
+        self.client.force_login(self.listener_a)
+
+        # Low-confidence prompt returns clarification question and empty recommendations
+        vague_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "play something"}),
+            content_type="application/json",
+        )
+        self.assertEqual(vague_resp.status_code, 200)
+        vague_body = vague_resp.json()
+        self.assertTrue(vague_body["needs_clarification"])
+        self.assertTrue(bool(vague_body["clarification_question"]))
+        self.assertEqual(vague_body["recommendations"], [])
+
+        # Track without preview_url keeps preview_url="" (never substitutes demo audio)
+        sad_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "☂ In my feelings"}),
+            content_type="application/json",
+        )
+        self.assertEqual(sad_resp.status_code, 200)
+        sad_body = sad_resp.json()
+        self.assertFalse(sad_body["needs_clarification"])
+        self.assertEqual(len(sad_body["recommendations"]), 1)
+        rec = sad_body["recommendations"][0]
+        for expected_key in (
+            "id",
+            "title",
+            "artist",
+            "artwork_url",
+            "preview_url",
+            "source_provider",
+            "store_url",
+            "explanation",
+        ):
+            self.assertIn(expected_key, rec)
+        self.assertEqual(rec["id"], self.track_heartbreak.pk)
+        self.assertEqual(rec["preview_url"], "")
+
+        # Session feedback recording ("yes" / "somewhat" / "no") and invalid rating rejection
+        fb_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"session_feedback": "yes"}),
+            content_type="application/json",
+        )
+        self.assertEqual(fb_resp.status_code, 200)
+        self.assertTrue(fb_resp.json()["feedback_recorded"])
+        self.assertEqual(fb_resp.json()["session_feedback"], "yes")
+
+        bad_fb_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"session_feedback": "not_a_rating"}),
+            content_type="application/json",
+        )
+        self.assertEqual(bad_fb_resp.status_code, 400)
+
+    def test_discover_renders_gentle_checkin_card_and_mood_chat_ui(self):
+        """GET /music/discover/ renders #gentle-check-in, Gentle check-ins toggle, and Mood Chat card."""
+        self.client.force_login(self.listener_a)
+        resp = self.client.get(reverse("music:track_discover"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+
+        self.assertIn('id="gentle-check-in"', html)
+        self.assertIn('aria-label="Listening check-in"', html)
+        self.assertIn("How does this song make you feel?", html)
+        self.assertIn("Gentle check-ins", html)
+        self.assertIn("How are you feeling?", html)
+        self.assertIn("☂ In my feelings", html)
+        self.assertIn("♡ Falling in love", html)
+        self.assertIn("◎ Need to focus", html)
+        self.assertIn("☀ Lift me up", html)
+        self.assertIn("Load All into Queue", html)
+        self.assertIn("Did this queue match what you wanted?", html)
+
 
 
 

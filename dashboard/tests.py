@@ -84,3 +84,23 @@ class ListenerDashboardListeningActivityTests(TestCase):
         self.assertIn("+ Queue", html)
         self.assertIn("Up Next", html)
         self.assertNotIn("Private Listener B Track", html)
+
+    def test_listener_dashboard_renders_mood_chat_and_gentle_checkin_ui(self):
+        """GET /dashboard/listener/ renders Mood Chat prompt, quick chips, feedback bar, and #gentle-check-in."""
+        self.client.force_login(self.listener_a)
+        resp = self.client.get(reverse("dashboard:listener"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+
+        self.assertIn('id="gentle-check-in"', html)
+        self.assertIn("How does this song make you feel?", html)
+        self.assertIn("Gentle check-ins", html)
+        self.assertIn("How are you feeling?", html)
+        self.assertIn("☂ In my feelings", html)
+        self.assertIn("♡ Falling in love", html)
+        self.assertIn("◎ Need to focus", html)
+        self.assertIn("☀ Lift me up", html)
+        self.assertIn("Play Now", html)
+        self.assertIn("Load All into Queue", html)
+        self.assertIn("Did this queue match what you wanted?", html)
+

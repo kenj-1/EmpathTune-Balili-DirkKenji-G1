@@ -202,6 +202,42 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - Added the **Live Music Search** panel to `templates/music/track_discover.html` (`GET /music/api/search/?q=`, quick-search chips for `Taylor Swift`, `The Weeknd`, `Laufey`, and `Cup of Joe`, `role="status"` live banner, in-app `▶ Play Preview`, and CSRF-protected `POST /music/api/tracks/import/` `+ Add Feeling` button redirecting directly to `song_feeling_upsert`).
   - Added automated template/view tests in `music/tests.py` (`28/28` total suite tests passing).
 
+---
+
+## 7. Feature Branch: `feature/playback-queue-and-tracking` (Branched from `develop`)
+
+### Phase 2: User-Managed Playback Queue & Listening Behavior Tracker (WBS 1.2.2 & 1.3.1 — Complete)
+
+- **`ListeningEvent` Model & Migration (`music/models.py`, `music/admin.py`, migration `0006_listeningevent.py`):**
+  - Tracks per-user listening behavior (`listener` FK, `track` FK, `event_type` restricted via `EventType.choices` + `CheckConstraint` `music_listeningevent_valid_event_type` to `play_start`, `meaningful_listen`, `completion`, `early_skip`, `replay`, `listened_seconds` `PositiveIntegerField(default=0)`, `created_at` `db_index=True`, composite index `music_listen_user_created_idx` on `["listener", "-created_at"]`, ordered by `["-created_at", "-id"]`).
+- **Authenticated Listening Event Endpoint (`music/views.py`, `music/urls.py`):**
+  - `POST /music/api/listening-events/` (`@login_required`, `@require_POST`, `transaction.atomic()`): Validates positive numeric `track_id` (`get_object_or_404(Track, pk=track_id)`), valid `event_type`, and clamped `listened_seconds` (`0..3600`), returning `201 Created` JSON (`id`, `event_type`, `listened_seconds`, `track_id`).
+- **User-Managed `Up Next` Queue & Actual-Listening Clock (`static/js/player.js`, `static/css/player.css`, `templates/base.html`, `templates/music/*.html`):**
+  - Maintains a user-managed `sessionStorage` queue (capped at `50` items, deduplicated by track `id`/`previewUrl`, never auto-seeded from search results) with `enqueueTrack`, `removeFromQueue`, `moveQueueItem`, `clearQueue`, `playNext`, and `playPrevious`, paired with Previous (`⏮`), Next (`⏭`), and slide-up **Up Next** panel (`Autoplay queued tracks` toggle, reorder `↑`/`↓`, remove `×`, clear) in the 3-zone Midnight Indigo player bar.
+  - Accumulates `actualListenedSeconds` strictly during active playback (`!audio.paused && !audio.ended && !audio.seeking`, ignoring seek jumps) and posts `play_start`, `meaningful_listen` (`>= 10s`), `completion` (`ended` or `>= 85%` duration), `early_skip` (Next while `< 8s` before completion), and `replay` events for database-backed tracks.
+  - Added `Play Next` / `+ Queue` controls across catalog, journal, feeling form, dashboard, and live search cards (importing searched tracks via `POST /music/api/tracks/import/` before queueing).
+- **Listener Dashboard Activity & Automated Tests (`dashboard/views.py`, `templates/dashboard/listener_dashboard.html`, `music/tests.py`, `dashboard/tests.py`):**
+  - Added `Meaningful Listens` metric and `select_related("track")` **Recent Listening Activity** card with in-app `▶ Play Preview` and `+ Queue` controls.
+  - Added 4 new Phase 2 test methods across `music/tests.py` and `dashboard/tests.py` (`32/32` total suite tests passing).
+
+---
+
+## 8. Feature Branch: `feature/mood-chat-and-checkins` (Branched from `develop`)
+
+### Phase 3: Adaptive Micro-Feedback Check-Ins & English/Taglish Mood Chat (WBS 1.3.2 & 1.4.2–1.4.3 — Complete)
+
+- **Deterministic English/Taglish Mood Intent Parser (`music/services/mood_nlp.py`):**
+  - Pure-Python `interpret_listening_intent(prompt_text)` (zero external ML/neural dependencies) splitting clauses on contrast/intent pivots (`but`, `instead`, `however`, `yet`, `though`, `help me`, `want to feel`, `need to feel`, `make me`, `music to`, `pero`, `kaso`, `gusto kong`, `gusto ko maging`), detecting 24-character lookbehind negations (`not`, `no`, `don't`, `dont`, `isn't`, `isnt`, `without`, `avoid`, `less`, `ayoko`, `huwag`, `wag`) into `avoided_moods` (superseded by later positive clauses), mapping English/Taglish keywords into the 6 core moods (`love`, `sad`, `calm`, `focus`, `happy`, `energy`), `energy` (`low`/`medium`/`high`), `activity`, and `confidence`, and returning `needs_clarification=True` + follow-up choices on empty/vague prompts.
+  - Includes `score_note_mood_associations(note_text)` to extract positive mood signals from free-text `SongFeeling.note` entries while ignoring negated mood words.
+- **Personal-Meaning-First Recommendation Engine (`music/services/recommender.py`):**
+  - `recommend_tracks_for_user(user, intent, limit=15)` scoped strictly to `request.user` over EmpathTune's catalog and user-saved `Track` records (`prefetch_related("moods")`), excluding avoided moods and scoring personal `SongFeeling` mood matches (`+100`), personal `SongFeeling.note` matches (`+60`), catalog `MoodTag` matches (`+30`), favorites (`+20`), `completion`/`replay` events (`+12`), and recent `early_skip` penalties (`-40`) with human-readable `explanation` badges and zero demo-audio substitution.
+- **Micro-Feedback & Mood Chat Endpoints & UI (`music/views.py`, `music/urls.py`, `templates/base.html`, `templates/music/partials/mood_chat_card.html`, `static/js/player.js`, `static/js/mood_chat.js`, `static/css/player.css`):**
+  - Added `GET /music/api/tracks/<int:track_id>/check-in-status/`, `POST /music/api/tracks/<int:track_id>/quick-feeling/` (`transaction.atomic()`, 1–3 valid `MoodTag` slugs and/or `<=240`-char note), and `POST /music/api/mood-chat/` (with `session_feedback` `yes`/`somewhat`/`no` support).
+  - Added the non-intrusive `#gentle-check-in` card (`role="region" aria-label="Listening check-in"`) + `"Gentle check-ins"` toggle above the player bar enforcing numeric DB `track.id`, `actualListenedSeconds >= 10`, `/check-in-status/` deduplication, 2-minute global gap, 10-minute per-track **Later** snooze, and uninterrupted playback.
+  - Added the **"How are you feeling?"** conversational Mood Chat card on `/dashboard/listener/` and `/music/discover/` with quick chips, interpretation pills, clarification prompt, personal-meaning explanation badges, **Play Now** / **Load All into Queue** player integration, and session alignment feedback bar (`38/38` total suite tests passing).
+
+
+
 
 
 
