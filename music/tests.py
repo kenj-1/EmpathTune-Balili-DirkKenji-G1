@@ -748,3 +748,81 @@ class LiveMusicSearchAndImportTests(TestCase):
         Track.objects.create(title="Curator Song 2", artist="Artist 2", created_by=self.curator)
         self.assertEqual(Track.objects.filter(source_provider="curator", external_id="").count(), 2)
 
+    def test_discover_and_views_render_persistent_player_live_search_and_in_app_buttons(self):
+        """Authenticated pages render the persistent player bar, player.js, live search UI, and [data-play-track] buttons without raw preview_url redirects."""
+        preview_track = Track.objects.create(
+            title="From The Start",
+            artist="Laufey",
+            album="Bewitched",
+            genre="Jazz Pop",
+            preview_url="https://audio-ssl.itunes.apple.com/itunes-assets/from-the-start.m4a",
+            artwork_url="https://is1-ssl.mzstatic.com/image/thumb/Music/laufey.jpg",
+            store_url="https://music.apple.com/ph/album/from-the-start/1690001?i=1690002",
+            source_provider="itunes",
+            external_id="1690002",
+            created_by=self.curator,
+        )
+        silent_track = Track.objects.create(
+            title="Acoustic Sketch (No Preview)",
+            artist="Indie Studio",
+            preview_url="",
+            source_provider="curator",
+            created_by=self.curator,
+        )
+        SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=preview_track,
+            note="Warm afternoon jazz feeling.",
+            is_favorite=True,
+        )
+
+        # Unauthenticated login page does not render the authenticated player bar
+        login_resp = self.client.get(reverse("login"))
+        self.assertEqual(login_resp.status_code, 200)
+        self.assertNotContains(login_resp, 'id="empath-player-bar"')
+
+        # Authenticated /music/discover/ renders player bar, player.js, live search, chips, and in-app triggers
+        self.client.force_login(self.listener_a)
+        discover_resp = self.client.get(reverse("music:track_discover"))
+        self.assertEqual(discover_resp.status_code, 200)
+        html = discover_resp.content.decode("utf-8")
+
+        self.assertIn('class="has-empath-player"', html)
+        self.assertIn('id="empath-player-bar"', html)
+        self.assertIn('aria-label="Music preview player"', html)
+        self.assertIn('<audio id="empath-audio" preload="none"></audio>', html)
+        self.assertIn("css/player.css", html)
+        self.assertIn("js/player.js", html)
+        self.assertIn('id="live-music-search"', html)
+        self.assertIn(f'data-search-url="{reverse("music:api_search")}"', html)
+        self.assertIn(f'data-import-url="{reverse("music:api_track_import")}"', html)
+        self.assertIn('id="live-search-status"', html)
+        for chip_label in ("Taylor Swift", "The Weeknd", "Laufey", "Cup of Joe"):
+            self.assertIn(f'data-quick-search="{chip_label}"', html)
+
+        # In-app [data-play-track] button for preview_track and honest unavailable badge for silent_track
+        self.assertIn("data-play-track", html)
+        self.assertIn(f'data-preview-url="{preview_track.preview_url}"', html)
+        self.assertIn(f'data-store-url="{preview_track.store_url}"', html)
+        self.assertIn(ITUNES_ATTRIBUTION, html)
+        self.assertIn("Preview unavailable", html)
+
+        # Raw preview_url must NEVER be rendered as an external <a href="..."> redirect
+        for route in (
+            reverse("music:track_discover"),
+            reverse("music:my_feelings_list"),
+            reverse("music:song_feeling_upsert", args=[preview_track.pk]),
+            reverse("dashboard:listener"),
+        ):
+            page_html = self.client.get(route).content.decode("utf-8")
+            self.assertIn("data-play-track", page_html)
+            self.assertNotIn(f'href="{preview_track.preview_url}"', page_html)
+
+        # Curator catalog view also uses in-app [data-play-track] buttons instead of raw preview_url anchors
+        self.client.force_login(self.curator)
+        curator_html = self.client.get(reverse("music:curator_track_list")).content.decode("utf-8")
+        self.assertIn("data-play-track", curator_html)
+        self.assertIn("Preview unavailable", curator_html)
+        self.assertNotIn(f'href="{preview_track.preview_url}"', curator_html)
+
+

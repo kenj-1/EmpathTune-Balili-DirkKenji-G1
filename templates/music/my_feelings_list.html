@@ -107,10 +107,28 @@
                     </div>
 
                     <div class="d-flex justify-content-between align-items-center pt-3 border-top border-secondary">
-                        <div>
+                        <div class="d-flex flex-wrap align-items-center gap-2">
                             {% if feeling.track.safe_preview_url %}
-                                <a href="{{ feeling.track.safe_preview_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-info btn-sm">
-                                    ▶ Listen
+                                <button
+                                    type="button"
+                                    class="btn btn-sm empath-play-trigger"
+                                    data-play-track
+                                    data-title="{{ feeling.track.title }}"
+                                    data-artist="{{ feeling.track.artist }}"
+                                    data-album="{{ feeling.track.album }}"
+                                    data-artwork="{{ feeling.track.safe_artwork_url }}"
+                                    data-preview-url="{{ feeling.track.safe_preview_url }}"
+                                    data-provider="{{ feeling.track.source_provider }}"
+                                    data-store-url="{{ feeling.track.safe_store_url }}"
+                                >
+                                    ▶ Play Preview
+                                </button>
+                            {% else %}
+                                <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
+                            {% endif %}
+                            {% if feeling.track.safe_store_url %}
+                                <a href="{{ feeling.track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="small text-decoration-none" style="color: #a5b4fc;">
+                                    Apple Music ↗
                                 </a>
                             {% endif %}
                         </div>

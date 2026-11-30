@@ -192,5 +192,16 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - `POST /music/api/tracks/import/` (`@login_required`, `import_external_track` inside `transaction.atomic()`): Validates URL schemes and Apple store attribution, gets-or-creates a canonical `Track` without duplicates, and returns `feeling_url` so Listeners can attach `SongFeeling` entries to searched tracks seamlessly.
   - Added 3 mocked `LiveMusicSearchAndImportTests` test methods in `music/tests.py` (`27/27` total suite tests passing with zero live HTTP calls).
 
+### Phase 1B: Persistent Midnight Indigo Audio Player & Live Search UI (Complete)
+
+- **Midnight Indigo Persistent Player Bar (`static/css/player.css`, `static/js/player.js`, `templates/base.html`):**
+  - Styled fixed bottom player bar (`#101522` / `#182034` surface, `rgba(148, 163, 184, 0.2)` top border, `#6366f1` indigo controls/sliders, `body.has-empath-player` safe bottom padding) rendered for authenticated users in `templates/base.html`.
+  - Implemented `window.EmpathPlayer` single-`<audio id="empath-audio" preload="none">` controller with monotonic `selectionId` race-condition protection, `loadedmetadata` duration gating, clean `NotAllowedError`/`AbortError`/`error` handling (never substituting demo audio), Play/Pause, Replay from `0:00`, Seek scrubbing, Mute/Volume controls, `navigator.mediaSession` integration, `sessionStorage` state persistence across Django page navigations, and explicit `"Preview provided by Apple Music / iTunes"` + `"Open in Apple Music ↗"` (`target="_blank" rel="noopener noreferrer"`) attribution.
+- **In-App Playback Controls & Live Music Search UI (`templates/music/*.html`, `templates/dashboard/listener_dashboard.html`):**
+  - Replaced raw external `preview_url` redirects across `track_discover.html`, `my_feelings_list.html`, `song_feeling_form.html`, `curator_track_list.html`, and `listener_dashboard.html` with `[data-play-track]` buttons or honest `Preview unavailable` badges.
+  - Added the **Live Music Search** panel to `templates/music/track_discover.html` (`GET /music/api/search/?q=`, quick-search chips for `Taylor Swift`, `The Weeknd`, `Laufey`, and `Cup of Joe`, `role="status"` live banner, in-app `▶ Play Preview`, and CSRF-protected `POST /music/api/tracks/import/` `+ Add Feeling` button redirecting directly to `song_feeling_upsert`).
+  - Added automated template/view tests in `music/tests.py` (`28/28` total suite tests passing).
+
+
 
 

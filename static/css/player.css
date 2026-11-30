@@ -1,0 +1,379 @@
+/* EmpathTune Midnight Indigo Persistent Audio Player & Live Search Styles */
+:root {
+    --empath-bg-base: #101522;
+    --empath-surface: #182034;
+    --empath-surface-elevated: #1f2942;
+    --empath-border: rgba(148, 163, 184, 0.2);
+    --empath-indigo: #6366f1;
+    --empath-indigo-hover: #4f46e5;
+    --empath-indigo-soft: rgba(99, 102, 241, 0.16);
+    --empath-text: #f8fafc;
+    --empath-muted: #94a3b8;
+}
+
+body {
+    background-color: var(--empath-bg-base);
+    color: var(--empath-text);
+}
+
+body.has-empath-player {
+    padding-bottom: 6.5rem;
+}
+
+@media (max-width: 767.98px) {
+    body.has-empath-player {
+        padding-bottom: 9.25rem;
+    }
+}
+
+/* Fixed Bottom Persistent Player Bar */
+.empath-player {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1040;
+    background: linear-gradient(180deg, rgba(24, 32, 52, 0.97) 0%, rgba(16, 21, 34, 0.99) 100%);
+    border-top: 1px solid var(--empath-border);
+    box-shadow: 0 -8px 28px rgba(2, 6, 23, 0.55);
+    backdrop-filter: blur(12px);
+    color: var(--empath-text);
+}
+
+.empath-player__inner {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 0.65rem 1rem;
+    display: grid;
+    grid-template-columns: minmax(200px, 1.15fr) minmax(260px, 1.7fr) minmax(150px, 0.85fr);
+    align-items: center;
+    gap: 1rem;
+}
+
+/* Track Info & Provider Attribution */
+.empath-player__meta {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.empath-player__artwork-wrap {
+    width: 46px;
+    height: 46px;
+    flex-shrink: 0;
+    border-radius: 0.5rem;
+    background-color: var(--empath-bg-base);
+    border: 1px solid var(--empath-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--empath-indigo);
+    font-size: 1.15rem;
+}
+
+.empath-player__artwork-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.empath-player__text {
+    min-width: 0;
+    flex: 1;
+}
+
+.empath-player__title {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--empath-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.25;
+}
+
+.empath-player__artist {
+    font-size: 0.8rem;
+    color: var(--empath-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.empath-player__attribution-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.12rem;
+    font-size: 0.7rem;
+    color: var(--empath-muted);
+}
+
+.empath-player__store-link {
+    color: #a5b4fc;
+    text-decoration: none;
+    font-weight: 500;
+}
+
+.empath-player__store-link:hover,
+.empath-player__store-link:focus-visible {
+    color: #c7d2fe;
+    text-decoration: underline;
+}
+
+/* Playback Controls & Timeline */
+.empath-player__controls-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.empath-player__transport {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+}
+
+.empath-btn-play {
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    border: none;
+    background-color: var(--empath-indigo);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: background-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+
+.empath-btn-play:hover:not(:disabled) {
+    background-color: var(--empath-indigo-hover);
+}
+
+.empath-btn-play:active:not(:disabled) {
+    transform: scale(0.96);
+}
+
+.empath-btn-play:disabled,
+.empath-btn-icon:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.empath-btn-icon {
+    background: transparent;
+    border: 1px solid var(--empath-border);
+    color: var(--empath-text);
+    border-radius: 0.45rem;
+    padding: 0.22rem 0.5rem;
+    font-size: 0.78rem;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.empath-btn-icon:hover:not(:disabled) {
+    background-color: var(--empath-indigo-soft);
+    border-color: var(--empath-indigo);
+}
+
+.empath-player__status {
+    font-size: 0.72rem;
+    color: var(--empath-muted);
+    margin-left: 0.25rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 240px;
+}
+
+.empath-player__status.is-error {
+    color: #fca5a5;
+}
+
+.empath-player__timeline {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+}
+
+.empath-player__time {
+    font-size: 0.73rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--empath-muted);
+    min-width: 2.3rem;
+    text-align: center;
+}
+
+.empath-range {
+    width: 100%;
+    height: 5px;
+    accent-color: var(--empath-indigo);
+    cursor: pointer;
+}
+
+.empath-range:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+/* Volume Controls */
+.empath-player__volume {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.empath-player__volume .empath-range {
+    max-width: 100px;
+}
+
+@media (max-width: 767.98px) {
+    .empath-player__inner {
+        grid-template-columns: 1fr;
+        gap: 0.45rem;
+        padding: 0.55rem 0.85rem;
+    }
+
+    .empath-player__volume {
+        display: none;
+    }
+
+    .empath-player__transport {
+        justify-content: space-between;
+    }
+}
+
+/* In-App Trigger Buttons & Honest Unavailable Badge */
+.empath-play-trigger {
+    background-color: var(--empath-indigo-soft);
+    border: 1px solid rgba(99, 102, 241, 0.55);
+    color: #e0e7ff;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.empath-play-trigger:hover,
+.empath-play-trigger:focus-visible {
+    background-color: var(--empath-indigo);
+    border-color: var(--empath-indigo);
+    color: #ffffff;
+}
+
+.empath-play-trigger.is-active-track {
+    background-color: var(--empath-indigo);
+    border-color: #818cf8;
+    color: #ffffff;
+    box-shadow: 0 0 0 0.18rem rgba(99, 102, 241, 0.28);
+}
+
+.empath-preview-unavailable {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.6rem;
+    border-radius: 0.375rem;
+    font-size: 0.76rem;
+    color: var(--empath-muted);
+    background-color: rgba(148, 163, 184, 0.08);
+    border: 1px dashed var(--empath-border);
+    user-select: none;
+}
+
+/* Live Music Search Section (/music/discover/) */
+.empath-search-panel {
+    background-color: var(--empath-surface);
+    border: 1px solid var(--empath-border);
+    border-radius: 0.75rem;
+    padding: 1.25rem;
+}
+
+.empath-chip {
+    background-color: var(--empath-bg-base);
+    color: #cbd5e1;
+    border: 1px solid var(--empath-border);
+    border-radius: 999px;
+    padding: 0.28rem 0.75rem;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.empath-chip:hover,
+.empath-chip:focus-visible {
+    background-color: var(--empath-indigo-soft);
+    border-color: var(--empath-indigo);
+    color: #ffffff;
+}
+
+.empath-search-status {
+    border-radius: 0.5rem;
+    padding: 0.55rem 0.85rem;
+    font-size: 0.84rem;
+    background-color: var(--empath-bg-base);
+    border: 1px solid var(--empath-border);
+    color: var(--empath-muted);
+}
+
+.empath-search-status.is-error {
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fecaca;
+}
+
+.empath-search-status.is-ok {
+    border-color: rgba(99, 102, 241, 0.45);
+    color: #e0e7ff;
+}
+
+.empath-result-card {
+    background-color: var(--empath-bg-base);
+    border: 1px solid var(--empath-border);
+    border-radius: 0.65rem;
+    padding: 0.95rem;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.85rem;
+    transition: border-color 0.15s ease;
+}
+
+.empath-result-card:hover {
+    border-color: rgba(99, 102, 241, 0.5);
+}
+
+.empath-result-card__art {
+    width: 58px;
+    height: 58px;
+    border-radius: 0.5rem;
+    background-color: var(--empath-surface);
+    border: 1px solid var(--empath-border);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--empath-indigo);
+    font-size: 1.25rem;
+}
+
+.empath-result-card__art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.empath-result-card__attribution {
+    font-size: 0.72rem;
+    color: var(--empath-muted);
+}
