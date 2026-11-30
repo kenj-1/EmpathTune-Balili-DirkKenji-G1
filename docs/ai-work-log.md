@@ -619,3 +619,47 @@
   - `git add music/views.py music/urls.py dashboard/views.py templates/base.html templates/dashboard/listener_dashboard.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/sound_profile.html templates/music/listening_history.html static/js/player.js static/css/player.css music/tests.py README.md docs/project-context.md docs/ai-work-log.md`
   - `git commit -m "feat: add personal Sound Profile insights, paginated listening history, and favorite toggle"`
 
+
+
+---
+
+## Entry 17 — Phase 5: End-to-End QA, Security Audit & Release Readiness (WBS 1.6)
+
+- **Date:** 2026-11-30
+- **Branch:** `chore/final-qa-and-release-readiness` (fast-forwarded onto `origin/develop` at `095f9a3`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Audit Phase 1–4 view and JSON endpoints for `@login_required`, `@require_POST` / `@require_GET`, `get_object_or_404`, strict `request.user` ownership, Curator/Listener RBAC boundaries, cold-start zero-division safety (`0` feelings, `0` events, `0` tracks), and `target="_blank" rel="noopener noreferrer"` on all external `store_url` links; add end-to-end Listener lifecycle and cross-role/cross-user security integration tests in `music/tests.py` and `dashboard/tests.py`; create `docs/RELEASE_QA_CHECKLIST.md`; and update `docs/project-context.md` and `README.md`.
+
+### Deliverables Implemented
+1. **Endpoint Security, Role Boundary & External Link Audit (`music/views.py`, `templates/base.html`, `templates/music/curator_track_list.html`):**
+   - Verified every Phase 1–4 view and JSON endpoint enforces `@login_required`, `@require_GET` / `@require_POST`, `get_object_or_404` on single-record lookups, and strict `request.user` data scoping.
+   - Added `_has_listener_privileges(user)` server-side enforcement returning `403 Forbidden` JSON for Curators on Listener-personal JSON endpoints (`/music/api/tracks/<id>/check-in-status/`, `/music/api/tracks/<id>/quick-feeling/`, `/music/api/tracks/<id>/toggle-favorite/`, `/music/api/mood-chat/`) and scoped `#gentle-check-in` and `"Gentle check-ins"` toggle rendering in `templates/base.html` to Listeners and Superusers.
+   - Verified cold-start zero-division safety (`0` tracks, `0` feelings, `0` events) across `/dashboard/listener/`, `/music/insights/`, `/music/history/`, and `/music/api/mood-chat/`.
+   - Confirmed `target="_blank" rel="noopener noreferrer"` on all external `store_url` links across all templates (including added attribution/store link rendering on imported iTunes rows in `templates/music/curator_track_list.html`).
+2. **End-to-End Lifecycle & Cross-Role Security Integration Tests (`music/tests.py`, `dashboard/tests.py`):**
+   - Added `EndToEndLifecycleAndSecurityPhase5Tests` (`2` integration/security test methods in `music/tests.py`) covering cold-start zero-state, iTunes track import -> `play_start`/`meaningful_listen`/`completion` events -> `check-in-status` & `quick-feeling` -> `mood-chat` personal-meaning priority -> `toggle-favorite` -> `/music/insights/` & `/music/history/`, plus anonymous `302`, `GET`-on-`POST` `405`, Curator `302`/`403` RBAC, and cross-user isolation.
+   - Added `test_cold_start_new_listener_zero_state_and_curator_rbac_on_dashboard` (`1` test method in `dashboard/tests.py`), bringing total automated tests from `42` to **`45` passing tests**.
+3. **Release QA Checklist, Demo Walkthrough & Documentation (`docs/RELEASE_QA_CHECKLIST.md`, `docs/project-context.md`, `README.md`):**
+   - Created `docs/RELEASE_QA_CHECKLIST.md` with architecture & stack verification, complete PD1–PD3 + Phases 1–5 feature matrix, step-by-step Curator & Listener live demo walkthrough, and pre-release Gitflow/security checklist.
+   - Updated `docs/project-context.md` (overview + Section 10) and `README.md` (updated `45`-test suite summary and branch table).
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/views.py`
+- `templates/base.html`
+- `templates/music/curator_track_list.html`
+- `music/tests.py`
+- `dashboard/tests.py`
+- `docs/RELEASE_QA_CHECKLIST.md` (new)
+- `docs/project-context.md`
+- `README.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `130 static files copied ... 130 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 45 tests in 23.514s — OK`** (`31` in `music.tests` + `3` in `dashboard.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/views.py templates/base.html templates/music/curator_track_list.html music/tests.py dashboard/tests.py docs/RELEASE_QA_CHECKLIST.md docs/project-context.md README.md docs/ai-work-log.md`
+  - `git commit -m "chore: complete Phase 5 end-to-end QA, security audit, and release readiness checklist"`
+

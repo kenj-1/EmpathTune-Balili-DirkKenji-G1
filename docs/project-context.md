@@ -13,7 +13,7 @@
 **EmpathTune** is a mood-driven music discovery and emotional journaling web application built with Django and backed by Supabase PostgreSQL. Unlike conventional streaming catalogs that organize music solely by genre or popularity, EmpathTune bridges **Curator-defined emotional taxonomy** with **Listener-authored personal song meanings**:
 
 1. **Curators (`role="curator"`)** maintain the canonical music catalog (`Track`) and assign emotional taxonomy tags (`MoodTag`) across six core emotional contexts (`In love`, `Sad / hurt`, `Calm`, `Focused`, `Happy`, `Energized`).
-2. **Listeners (`role="listener"`)** explore the curated catalog by mood or keyword and record their own private emotional associations, favorites, and reflection notes (`SongFeeling`) for individual tracks.
+2. **Listeners (`role="listener"`)** explore the curated catalog or search live 30-second Apple Music / iTunes previews, manage an in-app `Up Next` queue, answer non-intrusive 10-second gentle check-ins, converse with an English/Taglish personal-meaning-first Mood Chat recommender, and track their private `SongFeeling` journal, `ListeningEvent` history, and Sound Profile insights.
 
 ---
 
@@ -250,6 +250,21 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
 - **One-Click Favorite Toggle & Journal Filter Pills (`music/views.py`, `music/urls.py`, `templates/music/my_feelings_list.html`, `static/js/player.js`):**
   - Added `POST /music/api/tracks/<int:track_id>/toggle-favorite/` (`api_track_toggle_favorite`, `@login_required`, `transaction.atomic()`) creating or flipping `SongFeeling.is_favorite` for `request.user` and returning JSON (`track_id`, `is_favorite`, `favorites_count`).
   - Added `?favorites=1` and `?mood=<slug>` quick filter pills and inline `[data-toggle-favorite]` buttons on `/music/my-feelings/`, wired **Sound Profile** and **History** navigation links in `templates/base.html` and `templates/dashboard/listener_dashboard.html`, refined the 3-zone Midnight Indigo player bar (`Previous` / `Replay` / `Play-Pause` / `Next` + status pill above `0:00` — Seek — `0:30`) while preserving `#gentle-check-in` and `#empath-queue-panel`, updated `README.md`, and added 4 Phase 4 automated test methods (`42/42` total suite tests passing).
+
+---
+
+## 10. Chore Branch: `chore/final-qa-and-release-readiness` (Branched from `develop`)
+
+### Phase 5: End-to-End QA, Security Audit & Release Readiness (WBS 1.6 — Complete)
+
+- **Endpoint Security, Role Boundary & Cold-Start Audit (`music/views.py`, `templates/base.html`, `templates/music/curator_track_list.html`):**
+  - Audited all Phase 1–4 HTML views and JSON endpoints for `@login_required`, `@require_GET` / `@require_POST`, `get_object_or_404`, and strict `request.user` ownership isolation.
+  - Added `_has_listener_privileges(user)` server-side enforcement (`403 Forbidden` JSON for Curators) on Listener-personal JSON endpoints (`/music/api/tracks/<id>/check-in-status/`, `/music/api/tracks/<id>/quick-feeling/`, `/music/api/tracks/<id>/toggle-favorite/`, `/music/api/mood-chat/`) and scoped `#gentle-check-in` rendering in `templates/base.html` to Listeners/Superusers.
+  - Verified cold-start zero-division safety (`0` tracks, `0` feelings, `0` events) across `/dashboard/listener/`, `/music/insights/`, `/music/history/`, and `/music/api/mood-chat/`, and confirmed `target="_blank" rel="noopener noreferrer"` on every external `store_url` link across all templates (including `curator_track_list.html`).
+- **End-to-End Lifecycle & Security Integration Tests + Release Walkthrough (`music/tests.py`, `dashboard/tests.py`, `docs/RELEASE_QA_CHECKLIST.md`, `README.md`):**
+  - Added `EndToEndLifecycleAndSecurityPhase5Tests` (`2` integration/security test methods in `music/tests.py`) and `test_cold_start_new_listener_zero_state_and_curator_rbac_on_dashboard` (`1` test method in `dashboard/tests.py`), bringing the total automated suite to **`45/45` passing tests**.
+  - Created `docs/RELEASE_QA_CHECKLIST.md` with stack verification, complete PD1–PD3 + Phases 1–5 feature matrix, Curator & Listener live demo walkthrough, and pre-release Gitflow/security checklist.
+
 
 
 

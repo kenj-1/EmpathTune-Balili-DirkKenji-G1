@@ -927,6 +927,25 @@ def listening_event_api_view(request):
 VALID_SESSION_FEEDBACK_RATINGS = ("yes", "somewhat", "no")
 
 
+def _has_listener_privileges(user) -> bool:
+    """Return True only for authenticated Listener or Superuser accounts."""
+    return bool(
+        user
+        and user.is_authenticated
+        and (getattr(user, "role", None) == "listener" or user.is_superuser)
+    )
+
+
+def _listener_forbidden_json() -> JsonResponse:
+    return JsonResponse(
+        {
+            "status": "error",
+            "message": "Access denied: Curators cannot access personal Listener song meanings.",
+        },
+        status=403,
+    )
+
+
 @login_required
 @require_GET
 def track_checkin_status_api_view(request, track_id: int):
@@ -934,6 +953,8 @@ def track_checkin_status_api_view(request, track_id: int):
     Authenticated GET endpoint (`/music/api/tracks/<track_id>/check-in-status/`)
     reporting whether `request.user` already has a saved `SongFeeling` for `track`.
     """
+    if not _has_listener_privileges(request.user):
+        return _listener_forbidden_json()
     track = get_object_or_404(Track, pk=track_id)
     has_feeling = SongFeeling.objects.filter(listener=request.user, track=track).exists()
     return JsonResponse(
@@ -952,6 +973,8 @@ def track_quick_feeling_api_view(request, track_id: int):
     Authenticated POST endpoint (`/music/api/tracks/<track_id>/quick-feeling/`)
     creating or updating `request.user`'s `SongFeeling` from the gentle check-in card.
     """
+    if not _has_listener_privileges(request.user):
+        return _listener_forbidden_json()
     track = get_object_or_404(Track, pk=track_id)
     content_type = (request.content_type or "").lower()
 
@@ -1101,6 +1124,8 @@ def mood_chat_api_view(request):
     Authenticated POST endpoint (`/music/api/mood-chat/`) interpreting English/Taglish
     mood prompts deterministically and returning personal-meaning-ranked `Track` recommendations.
     """
+    if not _has_listener_privileges(request.user):
+        return _listener_forbidden_json()
     content_type = (request.content_type or "").lower()
     if "application/json" in content_type:
         try:
@@ -1238,6 +1263,8 @@ def track_toggle_favorite_api_view(request, track_id: int):
     atomically toggling `is_favorite` on `request.user`'s `SongFeeling` (or creating
     a favorite `SongFeeling` if none exists yet).
     """
+    if not _has_listener_privileges(request.user):
+        return _listener_forbidden_json()
     track = get_object_or_404(Track, pk=track_id)
 
     with transaction.atomic():
