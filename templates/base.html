@@ -67,23 +67,25 @@
     <section id="empath-player-bar" class="empath-player" role="region" aria-label="Music preview player">
         <audio id="empath-audio" preload="none"></audio>
         <div class="empath-player__inner">
+            <!-- Left Zone: Track Identity -->
             <div class="empath-player__meta">
                 <div id="empath-artwork-wrap" class="empath-player__artwork-wrap" aria-hidden="true">♪</div>
                 <div class="empath-player__text">
                     <div id="empath-track-title" class="empath-player__title">Select a track to preview</div>
                     <div id="empath-track-artist" class="empath-player__artist">30-second in-app preview player</div>
                     <div id="empath-attribution-row" class="empath-player__attribution-row" hidden>
-                        <span id="empath-attribution-text"></span>
+                        <span id="empath-attribution-text" class="empath-player__attribution-copy"></span>
                         <a id="empath-store-link" class="empath-player__store-link" target="_blank" rel="noopener noreferrer" hidden>Open in Apple Music ↗</a>
                     </div>
                 </div>
             </div>
 
+            <!-- Center Zone: Transport & Seek -->
             <div class="empath-player__controls-col">
                 <div class="empath-player__transport">
-                    <button id="empath-play-btn" type="button" class="empath-btn-play" aria-label="Play preview" disabled>▶</button>
                     <button id="empath-replay-btn" type="button" class="empath-btn-icon" aria-label="Replay preview from 0:00" disabled>↺ Replay</button>
-                    <span id="empath-player-status" class="empath-player__status" role="status" aria-live="polite">Idle</span>
+                    <button id="empath-play-btn" type="button" class="empath-btn-play" aria-label="Play preview" disabled>▶</button>
+                    <span id="empath-player-status" class="empath-player__status" role="status" aria-live="polite">Ready</span>
                 </div>
                 <div class="empath-player__timeline">
                     <span id="empath-current-time" class="empath-player__time">0:00</span>
@@ -92,9 +94,11 @@
                 </div>
             </div>
 
+            <!-- Right Zone: Volume -->
             <div class="empath-player__volume">
                 <button id="empath-mute-btn" type="button" class="empath-btn-icon" aria-label="Mute audio" aria-pressed="false">🔊</button>
                 <input id="empath-volume" type="range" class="empath-range" min="0" max="1" step="0.05" value="1" aria-label="Audio volume">
+                <span id="empath-volume-value" class="empath-player__volume-value">100%</span>
             </div>
         </div>
     </section>

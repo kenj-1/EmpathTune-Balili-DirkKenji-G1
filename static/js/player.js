@@ -25,6 +25,7 @@
     var seekEl = document.getElementById("empath-seek");
     var muteBtn = document.getElementById("empath-mute-btn");
     var volumeEl = document.getElementById("empath-volume");
+    var volumeValueEl = document.getElementById("empath-volume-value");
 
     var selectionId = 0;
     var hasLoadedMetadata = false;
@@ -146,13 +147,17 @@
 
     function updateVolumeUI() {
         var effectiveMuted = audio.muted || audio.volume === 0;
+        var effectiveLevel = effectiveMuted ? 0 : audio.volume;
         if (muteBtn) {
             muteBtn.textContent = effectiveMuted ? "🔇" : "🔊";
             muteBtn.setAttribute("aria-pressed", effectiveMuted ? "true" : "false");
             muteBtn.setAttribute("aria-label", effectiveMuted ? "Unmute audio" : "Mute audio");
         }
         if (volumeEl) {
-            volumeEl.value = String(audio.muted ? 0 : audio.volume);
+            volumeEl.value = String(effectiveLevel);
+        }
+        if (volumeValueEl) {
+            volumeValueEl.textContent = Math.round(effectiveLevel * 100) + "%";
         }
     }
 

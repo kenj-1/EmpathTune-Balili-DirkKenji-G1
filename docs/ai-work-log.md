@@ -461,3 +461,42 @@
   - `git add static/css/player.css static/js/player.js templates/base.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/song_feeling_form.html templates/music/curator_track_list.html templates/dashboard/listener_dashboard.html music/tests.py docs/project-context.md docs/ai-work-log.md`
   - `git commit -m "feat: add persistent Midnight Indigo audio player and live music search UI"`
 
+
+---
+
+## Entry 14 — Phase 1B UI Polish: Search Card Alignment & 3-Zone Bottom Player Bar
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/audio-player-and-search` (at `ae2ef4f`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Fix flex/grid text overflow (`min-width: 0` + truncation) and enforce equal-height bottom-aligned action rows across Live Search result cards and track/journal cards (`static/css/player.css`, `templates/music/track_discover.html`, `templates/music/my_feelings_list.html`, `templates/dashboard/listener_dashboard.html`); format Apple Music / iTunes attribution and store link onto one compact line; and reorganize the Midnight Indigo persistent bottom player bar into a clean 3-zone responsive layout (`templates/base.html`, `static/css/player.css`, `static/js/player.js`) with `padding-bottom: 6rem` on `body.has-empath-player`.
+
+### Deliverables Implemented
+1. **Search Result & Track Card Overflow Fix & Equal-Height Alignment (`static/css/player.css`, `templates/music/track_discover.html`, `templates/music/my_feelings_list.html`, `templates/dashboard/listener_dashboard.html`):**
+   - Added explicit `.min-w-0` (`min-width: 0 !important`), `.empath-truncate-1`, and BEM flex/grid rules (`.empath-result-card__top`, `.empath-result-card__info`, `.empath-result-card__title`, `.empath-result-card__artist`, `.empath-result-card__album`) so long song titles, artist names, and album names truncate cleanly inside card boundaries.
+   - Enforced `display: flex; flex-direction: column; justify-content: space-between; height: 100%` (with `d-flex` grid columns and `margin-top: auto` action footers) so **▶ Play Preview** and **+ Add Feeling** buttons align evenly across every card in a row.
+   - Formatted Apple Music / iTunes attribution and store link onto one compact single line (`Preview provided by Apple Music / iTunes · Apple Music ↗` with `target="_blank" rel="noopener noreferrer"`).
+2. **Clean 3-Zone Midnight Indigo Bottom Player Bar (`static/css/player.css`, `templates/base.html`, `static/js/player.js`):**
+   - Configured responsive CSS Grid on `.empath-player__inner` (`grid-template-columns: minmax(0, 1.25fr) minmax(0, 2fr) minmax(150px, 0.85fr)` on desktop, stacking cleanly on mobile `< 768px`) and set `body.has-empath-player` `padding-bottom: 6rem` (`9.75rem` on stacked mobile).
+   - **Left Zone:** 52px × 52px rounded cover + `min-width: 0` 1-line truncated Title, Artist, and compact `"Preview provided by Apple Music / iTunes · Open in Apple Music ↗"` row.
+   - **Center Zone:** Top row with centered **↺ Replay**, primary indigo **Play / Pause** button, and compact status pill (`Ready` / `Playing preview` / `Paused`); bottom row dedicated exclusively to `currentTime` (`0:00`), full-width Seek slider, and `duration` (`--:--` / `0:30`).
+   - **Right Zone:** Right-aligned Mute toggle button, Volume slider, and live numeric volume readout (`#empath-volume-value`, e.g. `100%` / `59%`).
+
+### Changed Files (Unstaged for Manual Commit)
+- `static/css/player.css`
+- `static/js/player.js`
+- `templates/base.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/dashboard/listener_dashboard.html`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `129 static files copied ... 129 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 28 tests in 6.613s — OK`** (`17` in `music.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add static/css/player.css static/js/player.js templates/base.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/dashboard/listener_dashboard.html docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "style: polish search result card truncation and 3-zone Midnight Indigo player bar"`
+

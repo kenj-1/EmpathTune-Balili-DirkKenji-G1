@@ -17,23 +17,36 @@ body {
 }
 
 body.has-empath-player {
-    padding-bottom: 6.5rem;
+    padding-bottom: 6rem;
 }
 
 @media (max-width: 767.98px) {
     body.has-empath-player {
-        padding-bottom: 9.25rem;
+        padding-bottom: 9.75rem;
     }
 }
 
-/* Fixed Bottom Persistent Player Bar */
+/* Flex/Grid Overflow & Truncation Helpers */
+.min-w-0,
+.empath-min-w-0 {
+    min-width: 0 !important;
+}
+
+.empath-truncate-1 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Fixed Bottom 3-Zone Persistent Player Bar */
 .empath-player {
     position: fixed;
     left: 0;
     right: 0;
     bottom: 0;
     z-index: 1040;
-    background: linear-gradient(180deg, rgba(24, 32, 52, 0.97) 0%, rgba(16, 21, 34, 0.99) 100%);
+    background: linear-gradient(180deg, rgba(24, 32, 52, 0.98) 0%, rgba(16, 21, 34, 0.99) 100%);
     border-top: 1px solid var(--empath-border);
     box-shadow: 0 -8px 28px rgba(2, 6, 23, 0.55);
     backdrop-filter: blur(12px);
@@ -43,14 +56,14 @@ body.has-empath-player {
 .empath-player__inner {
     max-width: 1320px;
     margin: 0 auto;
-    padding: 0.65rem 1rem;
+    padding: 0.6rem 1.15rem;
     display: grid;
-    grid-template-columns: minmax(200px, 1.15fr) minmax(260px, 1.7fr) minmax(150px, 0.85fr);
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 2fr) minmax(150px, 0.85fr);
     align-items: center;
-    gap: 1rem;
+    gap: 1.25rem;
 }
 
-/* Track Info & Provider Attribution */
+/* Left Zone: Track Identity (52x52 Cover + 3-Line Truncated Stack) */
 .empath-player__meta {
     display: flex;
     align-items: center;
@@ -59,10 +72,10 @@ body.has-empath-player {
 }
 
 .empath-player__artwork-wrap {
-    width: 46px;
-    height: 46px;
+    width: 52px;
+    height: 52px;
     flex-shrink: 0;
-    border-radius: 0.5rem;
+    border-radius: 0.55rem;
     background-color: var(--empath-bg-base);
     border: 1px solid var(--empath-border);
     display: flex;
@@ -70,7 +83,7 @@ body.has-empath-player {
     justify-content: center;
     overflow: hidden;
     color: var(--empath-indigo);
-    font-size: 1.15rem;
+    font-size: 1.2rem;
 }
 
 .empath-player__artwork-img {
@@ -82,11 +95,15 @@ body.has-empath-player {
 
 .empath-player__text {
     min-width: 0;
-    flex: 1;
+    flex: 1 1 0%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.08rem;
 }
 
 .empath-player__title {
-    font-size: 0.92rem;
+    min-width: 0;
+    font-size: 0.9rem;
     font-weight: 600;
     color: var(--empath-text);
     white-space: nowrap;
@@ -96,40 +113,63 @@ body.has-empath-player {
 }
 
 .empath-player__artist {
-    font-size: 0.8rem;
+    min-width: 0;
+    font-size: 0.78rem;
     color: var(--empath-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    line-height: 1.25;
 }
 
 .empath-player__attribution-row {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 0.45rem;
-    margin-top: 0.12rem;
+    gap: 0.35rem;
+    min-width: 0;
+    margin-top: 0.05rem;
     font-size: 0.7rem;
+    line-height: 1.25;
     color: var(--empath-muted);
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.empath-player__attribution-row[hidden] {
+    display: none !important;
+}
+
+.empath-player__attribution-copy {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.empath-player__attribution-copy:not([hidden]) + .empath-player__store-link:not([hidden])::before {
+    content: "·";
+    color: var(--empath-muted);
+    margin-right: 0.35rem;
 }
 
 .empath-player__store-link {
+    flex-shrink: 0;
     color: #a5b4fc;
     text-decoration: none;
     font-weight: 500;
+    white-space: nowrap;
 }
 
 .empath-player__store-link:hover,
 .empath-player__store-link:focus-visible {
     color: #c7d2fe;
-    text-decoration: underline;
 }
 
-/* Playback Controls & Timeline */
+/* Center Zone: Transport Row (Replay + Play/Pause + Status Pill) & Timeline Row */
 .empath-player__controls-col {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: 0.3rem;
     min-width: 0;
 }
 
@@ -138,11 +178,13 @@ body.has-empath-player {
     align-items: center;
     justify-content: center;
     gap: 0.6rem;
+    min-width: 0;
 }
 
 .empath-btn-play {
     width: 36px;
     height: 36px;
+    flex-shrink: 0;
     border-radius: 999px;
     border: none;
     background-color: var(--empath-indigo);
@@ -152,6 +194,7 @@ body.has-empath-player {
     justify-content: center;
     font-size: 0.9rem;
     cursor: pointer;
+    box-shadow: 0 2px 10px rgba(99, 102, 241, 0.35);
     transition: background-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
 }
 
@@ -167,17 +210,20 @@ body.has-empath-player {
 .empath-btn-icon:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+    box-shadow: none;
 }
 
 .empath-btn-icon {
-    background: transparent;
+    flex-shrink: 0;
+    background-color: rgba(16, 21, 34, 0.6);
     border: 1px solid var(--empath-border);
     color: var(--empath-text);
-    border-radius: 0.45rem;
-    padding: 0.22rem 0.5rem;
-    font-size: 0.78rem;
-    line-height: 1.2;
+    border-radius: 999px;
+    padding: 0.22rem 0.62rem;
+    font-size: 0.75rem;
+    line-height: 1.25;
     cursor: pointer;
+    white-space: nowrap;
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
@@ -187,26 +233,37 @@ body.has-empath-player {
 }
 
 .empath-player__status {
-    font-size: 0.72rem;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 210px;
+    padding: 0.15rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    line-height: 1.3;
     color: var(--empath-muted);
-    margin-left: 0.25rem;
+    background-color: rgba(16, 21, 34, 0.75);
+    border: 1px solid var(--empath-border);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 240px;
 }
 
 .empath-player__status.is-error {
     color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.4);
 }
 
 .empath-player__timeline {
     display: flex;
     align-items: center;
-    gap: 0.55rem;
+    gap: 0.6rem;
+    min-width: 0;
+    width: 100%;
 }
 
 .empath-player__time {
+    flex-shrink: 0;
     font-size: 0.73rem;
     font-variant-numeric: tabular-nums;
     color: var(--empath-muted);
@@ -215,6 +272,8 @@ body.has-empath-player {
 }
 
 .empath-range {
+    flex: 1 1 0%;
+    min-width: 0;
     width: 100%;
     height: 5px;
     accent-color: var(--empath-indigo);
@@ -226,31 +285,47 @@ body.has-empath-player {
     cursor: not-allowed;
 }
 
-/* Volume Controls */
+/* Right Zone: Volume (Mute Button + Slider + Numeric Level) */
 .empath-player__volume {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 0.5rem;
+    min-width: 0;
 }
 
 .empath-player__volume .empath-range {
-    max-width: 100px;
+    max-width: 92px;
+    min-width: 60px;
+}
+
+.empath-player__volume-value {
+    flex-shrink: 0;
+    min-width: 2.45rem;
+    text-align: right;
+    font-size: 0.74rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--empath-muted);
 }
 
 @media (max-width: 767.98px) {
     .empath-player__inner {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
         gap: 0.45rem;
         padding: 0.55rem 0.85rem;
     }
 
-    .empath-player__volume {
-        display: none;
+    .empath-player__artwork-wrap {
+        width: 44px;
+        height: 44px;
     }
 
-    .empath-player__transport {
-        justify-content: space-between;
+    .empath-player__volume {
+        justify-content: flex-end;
+    }
+
+    .empath-player__volume .empath-range {
+        max-width: 110px;
     }
 }
 
@@ -259,6 +334,7 @@ body.has-empath-player {
     background-color: var(--empath-indigo-soft);
     border: 1px solid rgba(99, 102, 241, 0.55);
     color: #e0e7ff;
+    white-space: nowrap;
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
@@ -286,10 +362,11 @@ body.has-empath-player {
     color: var(--empath-muted);
     background-color: rgba(148, 163, 184, 0.08);
     border: 1px dashed var(--empath-border);
+    white-space: nowrap;
     user-select: none;
 }
 
-/* Live Music Search Section (/music/discover/) */
+/* Live Music Search Section & Equal-Height Result Cards (/music/discover/) */
 .empath-search-panel {
     background-color: var(--empath-surface);
     border: 1px solid var(--empath-border);
@@ -339,7 +416,10 @@ body.has-empath-player {
     border: 1px solid var(--empath-border);
     border-radius: 0.65rem;
     padding: 0.95rem;
+    width: 100%;
     height: 100%;
+    min-width: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -351,9 +431,16 @@ body.has-empath-player {
     border-color: rgba(99, 102, 241, 0.5);
 }
 
+.empath-result-card__top {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
 .empath-result-card__art {
-    width: 58px;
-    height: 58px;
+    width: 56px;
+    height: 56px;
     border-radius: 0.5rem;
     background-color: var(--empath-surface);
     border: 1px solid var(--empath-border);
@@ -373,7 +460,75 @@ body.has-empath-player {
     display: block;
 }
 
-.empath-result-card__attribution {
-    font-size: 0.72rem;
+.empath-result-card__info {
+    min-width: 0;
+    flex: 1 1 0%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+}
+
+.empath-result-card__title {
+    min-width: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--empath-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.empath-result-card__artist,
+.empath-result-card__album {
+    min-width: 0;
+    font-size: 0.82rem;
     color: var(--empath-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.empath-result-card__attribution {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+    margin-top: 0.22rem;
+    font-size: 0.71rem;
+    line-height: 1.3;
+    color: var(--empath-muted);
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.empath-result-card__attribution-copy {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.empath-result-card__store-link {
+    flex-shrink: 0;
+    color: #a5b4fc;
+    text-decoration: none;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.empath-result-card__store-link:hover,
+.empath-result-card__store-link:focus-visible {
+    color: #c7d2fe;
+    text-decoration: underline;
+}
+
+.empath-result-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: auto;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--empath-border);
 }
