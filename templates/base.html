@@ -87,10 +87,12 @@
                         <input id="empath-autoplay-toggle" type="checkbox" class="form-check-input mt-0" checked>
                         <span class="form-check-label">Autoplay queued tracks</span>
                     </label>
+                    {% if user.role == 'listener' or user.is_superuser %}
                     <label class="form-check d-inline-flex align-items-center gap-2 mb-0" style="cursor: pointer;">
                         <input id="empath-checkins-toggle" type="checkbox" class="form-check-input mt-0" checked>
                         <span class="form-check-label">Gentle check-ins</span>
                     </label>
+                    {% endif %}
                 </div>
                 <span id="empath-queue-summary" class="small">0 queued</span>
             </div>
@@ -98,6 +100,7 @@
         <div id="empath-queue-list" class="empath-queue-panel__list"></div>
     </section>
 
+    {% if user.role == 'listener' or user.is_superuser %}
     <section
         id="gentle-check-in"
         class="empath-checkin-card"
@@ -151,6 +154,7 @@
             </div>
         </div>
     </section>
+    {% endif %}
 
     <section
         id="empath-player-bar"

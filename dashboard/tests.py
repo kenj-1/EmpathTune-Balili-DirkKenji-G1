@@ -104,3 +104,34 @@ class ListenerDashboardListeningActivityTests(TestCase):
         self.assertIn("Load All into Queue", html)
         self.assertIn("Did this queue match what you wanted?", html)
 
+    def test_cold_start_new_listener_zero_state_and_curator_rbac_on_dashboard(self):
+        """Brand-new Listener with 0 tracks/feelings/events renders clean empty state; Curator is blocked from Listener dashboard."""
+        Track.objects.all().delete()
+        fresh_listener = User.objects.create_user(
+            username="fresh_cold_start_listener",
+            email="fresh_cold_start@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+
+        self.client.force_login(fresh_listener)
+        resp = self.client.get(reverse("dashboard:listener"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["listener_stats"]["saved_meanings_count"], 0)
+        self.assertEqual(resp.context["listener_stats"]["favorites_count"], 0)
+        self.assertEqual(resp.context["listener_stats"]["meaningful_listens_count"], 0)
+        self.assertEqual(resp.context["listener_stats"]["available_tracks_count"], 0)
+
+        html = resp.content.decode("utf-8")
+        self.assertIn("You haven't logged any personal song meanings yet.", html)
+        self.assertIn("No listening activity recorded yet.", html)
+        self.assertIn(reverse("music:sound_profile"), html)
+        self.assertIn(reverse("music:listening_history"), html)
+
+        # Curator attempting to open /dashboard/listener/ is redirected to /dashboard/curator/
+        self.client.force_login(self.curator)
+        c_resp = self.client.get(reverse("dashboard:listener"))
+        self.assertEqual(c_resp.status_code, 302)
+        self.assertEqual(c_resp.url, reverse("dashboard:curator"))
+
+

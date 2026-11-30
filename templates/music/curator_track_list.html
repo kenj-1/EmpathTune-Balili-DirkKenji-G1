@@ -81,6 +81,15 @@
                                     <td class="ps-4 py-3">
                                         <div class="fw-semibold text-light">{{ track.title }}</div>
                                         <div class="small text-muted">{{ track.artist }}</div>
+                                        {% if track.provider_attribution %}
+                                            <div class="empath-result-card__attribution">
+                                                <span class="empath-result-card__attribution-copy">{{ track.provider_attribution }}</span>
+                                                {% if track.safe_store_url %}
+                                                    <span aria-hidden="true">·</span>
+                                                    <a href="{{ track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Apple Music ↗</a>
+                                                {% endif %}
+                                            </div>
+                                        {% endif %}
                                     </td>
                                     <td class="py-3">
                                         <div>{{ track.album|default:"—" }}</div>
