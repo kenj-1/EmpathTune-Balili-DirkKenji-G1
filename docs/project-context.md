@@ -236,6 +236,22 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - Added the non-intrusive `#gentle-check-in` card (`role="region" aria-label="Listening check-in"`) + `"Gentle check-ins"` toggle above the player bar enforcing numeric DB `track.id`, `actualListenedSeconds >= 10`, `/check-in-status/` deduplication, 2-minute global gap, 10-minute per-track **Later** snooze, and uninterrupted playback.
   - Added the **"How are you feeling?"** conversational Mood Chat card on `/dashboard/listener/` and `/music/discover/` with quick chips, interpretation pills, clarification prompt, personal-meaning explanation badges, **Play Now** / **Load All into Queue** player integration, and session alignment feedback bar (`38/38` total suite tests passing).
 
+---
+
+## 9. Feature Branch: `feature/sound-profile-insights` (Branched from `develop`)
+
+### Phase 4: Sound Profile Insights, Listening History & UI Polish (WBS 1.5 — Complete)
+
+- **Personal Sound Profile Insights (`SoundProfileInsightsView` at `/music/insights/`, `music:sound_profile`, `templates/music/sound_profile.html`):**
+  - Enforces `ListenerRequiredMixin` and scopes all queries strictly to `request.user` (`SongFeeling` with `select_related("track").prefetch_related("moods", "track__moods")` and `ListeningEvent` with `select_related("track").prefetch_related("track__moods")`).
+  - Computes total saved meanings, favorite count, meaningful listens, completed listens, total listening minutes, pure-CSS 6-mood distribution progress bars (`count` and `percentage`), and top resonated tracks with in-app **▶ Play Preview**, **+ Queue**, one-click **★ Favorite** toggle, and **Edit Feeling** actions.
+- **Paginated Listening History (`ListeningHistoryListView` at `/music/history/`, `music:listening_history`, `templates/music/listening_history.html`):**
+  - Enforces `ListenerRequiredMixin` and scopes queries strictly to `ListeningEvent.objects.filter(listener=request.user).select_related("track").prefetch_related("track__moods")` with optional `?event=<event_type>` filtering (`play_start`, `meaningful_listen`, `completion`, `early_skip`, `replay`) and `paginate_by = 20`.
+- **One-Click Favorite Toggle & Journal Filter Pills (`music/views.py`, `music/urls.py`, `templates/music/my_feelings_list.html`, `static/js/player.js`):**
+  - Added `POST /music/api/tracks/<int:track_id>/toggle-favorite/` (`api_track_toggle_favorite`, `@login_required`, `transaction.atomic()`) creating or flipping `SongFeeling.is_favorite` for `request.user` and returning JSON (`track_id`, `is_favorite`, `favorites_count`).
+  - Added `?favorites=1` and `?mood=<slug>` quick filter pills and inline `[data-toggle-favorite]` buttons on `/music/my-feelings/`, wired **Sound Profile** and **History** navigation links in `templates/base.html` and `templates/dashboard/listener_dashboard.html`, refined the 3-zone Midnight Indigo player bar (`Previous` / `Replay` / `Play-Pause` / `Next` + status pill above `0:00` — Seek — `0:30`) while preserving `#gentle-check-in` and `#empath-queue-panel`, updated `README.md`, and added 4 Phase 4 automated test methods (`42/42` total suite tests passing).
+
+
 
 
 

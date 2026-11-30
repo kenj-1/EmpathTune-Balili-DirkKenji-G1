@@ -2,13 +2,13 @@
 
 - **Repository:** `EmpathTune-Balili-DirkKenji-G1`
 - **Developer:** Dirk Kenji Balili (Group 1)
-- **Tech Stack:** Full-Stack Django 5 (`Django ORM` + `Django Forms` + `Django Templates`) · Supabase PostgreSQL (`psycopg`) · Bootstrap 5.3 (Midnight Indigo Dark Theme)
+- **Tech Stack:** Full-Stack Django 5 (`Django ORM` + `Django Forms` + `Django Views` + Server-Rendered `Django Templates`) · Supabase PostgreSQL (`psycopg`, Session Pooler `5432`) · Midnight Indigo Dark UI (`#101522` / `#182034` / `#6366f1`)
 
 ---
 
 ## 1. Project Overview
 
-**EmpathTune** is a full-stack Django web application backed by Supabase PostgreSQL that connects **Curator-defined emotional music taxonomy** with **Listener-authored personal song meanings**. Rather than organizing tracks only by genre or popularity, EmpathTune allows Curators to maintain a mood-tagged catalog across six core emotional states (`In love`, `Sad / hurt`, `Calm`, `Focused`, `Happy`, `Energized`) while giving Listeners a private space to discover songs by mood and record their own personal feelings, memories, and favorite tracks.
+**EmpathTune** is a full-stack Django web application backed by Supabase PostgreSQL that connects **Curator-defined emotional music taxonomy** with **Listener-authored personal song meanings**, **in-app 30-second audio previews**, **adaptive micro-feedback check-ins**, **English/Taglish conversational mood recommendations**, and **personal Sound Profile insights**. Rather than organizing tracks only by genre or popularity, EmpathTune prioritizes what each song personally means to the individual Listener across six core emotional states (`In love`, `Sad / hurt`, `Calm`, `Focused`, `Happy`, `Energized`).
 
 ---
 
@@ -56,6 +56,24 @@
   - Server-side `TrackForm.clean()`, `SongFeelingForm.clean()`, `UserRegistrationForm`, and `UserProfileForm` enforce whitespace stripping, business rules (1–3 mood tags or non-empty stripped note <= 240 chars, duplicate `(listener, track)` prevention), and PRG redirects with `django.contrib.messages` alerts.
   - Strictly enforced authentication (`@login_required` / `LoginRequiredMixin`), server-side role guards (`CuratorRequiredMixin`, `ListenerRequiredMixin`), strict owner-only scoping (`listener=request.user`, `ProfileUpdateView.get_object() -> request.user`), `{% csrf_token %}` on every POST form, POST-only deletes (`GET` renders confirmation only), 100% Django ORM (zero raw SQL), and zero `|safe` filters on user inputs.
   - Configured `DJANGO_DEBUG`, `EMPATH_SECRET_KEY`, and optional `DJANGO_ALLOWED_HOSTS` via `.env` (`config/settings.py`), paired with Midnight Indigo custom `templates/404.html`, `templates/403.html`, and standalone context-free `templates/500.html` error pages.
+
+### Increment 4 (Phases 1–4) — In-App Audio Player, Queue & Tracking, Adaptive Mood Chat, & Sound Profile Insights
+
+- **Phase 1: Live Apple Music / iTunes Search & Persistent Midnight Indigo Player (`feature/audio-player-and-search`):**
+  - Extended `Track` with `artwork_url`, `duration_seconds`, `source_provider`, `external_id` (with conditional unique constraint `music_track_unique_provider_external_id`), and `store_url`.
+  - Added timeout-protected stdlib iTunes search service (`music/services/itunes.py`), `GET /music/api/search/`, and atomic `POST /music/api/tracks/import/` enforcing explicit `"Preview provided by Apple Music / iTunes"` attribution + `store_url` links (`target="_blank" rel="noopener noreferrer"`) and never substituting demo audio when `preview_url` is blank.
+  - Added the persistent 3-zone Midnight Indigo bottom player bar (`templates/base.html`, `static/js/player.js`, `static/css/player.css`) with race-safe `selectionId` loading, Play/Pause, Replay, Seek, Mute/Volume, `MediaSession` integration, and `sessionStorage` continuity.
+- **Phase 2: User-Managed `Up Next` Queue & Listening Behavior Tracker (`feature/playback-queue-and-tracking`):**
+  - Added `ListeningEvent` (`play_start`, `meaningful_listen`, `completion`, `early_skip`, `replay`) with composite index + DB `CheckConstraint` and atomic `POST /music/api/listening-events/`.
+  - Upgraded `window.EmpathPlayer` with a user-managed `Up Next` queue drawer (never auto-seeded from unimported external search results) and an actual-listening-time clock (`actualListenedSeconds`, ignoring seek jumps).
+- **Phase 3: Adaptive 10-Second Gentle Check-Ins & English/Taglish Mood Chat (`feature/mood-chat-and-checkins`):**
+  - Added deterministic Python English/Taglish mood parser (`music/services/mood_nlp.py`) handling clause contrast pivots (`but`, `instead`, `pero`, `gusto ko maging`), 24-character lookbehind negations (`don't`, `avoid`, `ayoko`, `huwag`), free-text note signals, and low-confidence clarification prompts—with zero external neural/ML dependencies.
+  - Added personal-meaning-first recommender (`music/services/recommender.py`) ranking `request.user`'s `SongFeeling` moods (`+100`) and notes (`+60`) ahead of catalog moods (`+30`), boosted by favorites (`+20`) and completions/replays (`+12`), penalized by recent early skips (`-40`), and excluding avoided moods.
+  - Added `#gentle-check-in` (`GET /music/api/tracks/<id>/check-in-status/`, `POST /music/api/tracks/<id>/quick-feeling/`) with 10s actual-listen gating, 2-minute global gap, 10-minute **Later** snooze, and uninterrupted playback, plus the **"How are you feeling?"** Mood Chat UI (`POST /music/api/mood-chat/`).
+- **Phase 4: Personal Sound Profile Insights, Listening History & Favorite Toggle (`feature/sound-profile-insights`):**
+  - **Sound Profile Insights (`/music/insights/`):** Summarizes `request.user`'s saved meanings, favorites, meaningful/completed listens, total listening minutes, pure-CSS 6-mood distribution bars, and top resonated tracks.
+  - **Listening History (`/music/history/`):** Owner-scoped paginated (`20`/page) listening log with `?event=` milestone filtering and in-app playback/queue/meaning actions.
+  - **One-Click Favorite Toggle (`POST /music/api/tracks/<id>/toggle-favorite/`):** Atomically creates or flips `SongFeeling.is_favorite` for `request.user`, paired with `?favorites=1` and `?mood=` filter pills on `/music/my-feelings/`.
 
 ---
 
@@ -123,7 +141,7 @@
    python manage.py test --verbosity=2
    Remove-Item Env:EMPATH_DB_MODE -ErrorAction SilentlyContinue
    ```
-   The automated suite contains **24 tests** across `music/tests.py` (**13 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` create/update, invalid `SongFeeling` input & duplicate prevention, login-required redirects, Curator/Listener RBAC, cross-user IDOR `404` protection, POST-only confirmation deletes, invalid URL ID `404` handling, CSRF + custom `403`/`404`/`500` pages, and `User` model/profile isolation) and `config/tests.py` (**11 `SimpleTestCase` methods** covering `EMPATH_DB_MODE` default `postgres` vs `local`, port `6543` rejection, missing/placeholder credential validation, `RENDER_EXTERNAL_HOSTNAME` `ALLOWED_HOSTS`/`CSRF_TRUSTED_ORIGINS` population, `WhiteNoiseMiddleware` ordering, `STATIC_ROOT`, guarded `STATICFILES_DIRS`, and `CompressedStaticFilesStorage`).
+   The automated suite contains **42 tests** across `music/tests.py` (**29 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` CRUD & duplicate prevention, login-required & RBAC guards, cross-user IDOR `404` isolation, POST-only deletes, custom `403`/`404`/`500` pages, mocked iTunes search & track import deduplication, `ListeningEvent` constraints & telemetry API, English/Taglish NLP intent parsing, personal-meaning recommender ranking, gentle check-in & Mood Chat APIs, Sound Profile insights, paginated Listening History, and one-click favorite toggling), `dashboard/tests.py` (**2 `TestCase` methods**), and `config/tests.py` (**11 `SimpleTestCase` methods** covering `EMPATH_DB_MODE`, port `6543` rejection, credential validation, and Render WhiteNoise/HTTPS production settings).
 
 7. **Start the Django development server:**
    ```powershell
@@ -187,4 +205,9 @@ This repository strictly follows the Gitflow workflow across **PD1**, **PD2**, a
   - `hardening/validation-and-access-control` — Server-side form/view validation hardening, role & IDOR guards, CSRF/POST-only/ORM/XSS hygiene audit, `.env`-driven `DEBUG`/`ALLOWED_HOSTS`, and custom Midnight Indigo `403`/`404`/`500` pages (merged into `develop` via **PR #4**).
   - `test/core-feature-tests` — 13 automated Django `TestCase` tests (`music/tests.py`), updated `README.md`, and PD3 hardening report evidence (`docs/PD3_HARDENING_NOTES.md`) (merged into `develop` via **PR #5**).
   - `chore/supabase-connection-setup` — Hardened Supabase Session Pooler (`5432`) configuration & fail-fast `EMPATH_DB_*` validation (`config/database.py`, `config/settings.py`), database config unit tests (`config/tests.py`), and verified live Supabase PostgreSQL migrations (merged into `develop` via **PR #7**).
-  - `chore/render-deployment-setup` — Production deployment setup for Render (`gunicorn`, `whitenoise`, `RENDER_EXTERNAL_HOSTNAME` host/CSRF auto-configuration, proxy SSL & secure cookie flags, `STATIC_ROOT` + guarded `STATICFILES_DIRS` + `CompressedStaticFilesStorage`, and Render production config unit tests).
+  - `chore/render-deployment-setup` — Production deployment setup for Render (`gunicorn`, `whitenoise`, `RENDER_EXTERNAL_HOSTNAME` host/CSRF auto-configuration, proxy SSL & secure cookie flags, `STATIC_ROOT` + guarded `STATICFILES_DIRS` + `CompressedStaticFilesStorage`, and Render production config unit tests) (merged into `develop` via **PR #8**).
+- **Increment 4 Feature Branches (Branched from `develop` while `main` remains frozen):**
+  - `feature/audio-player-and-search` — Extended `Track` external metadata, Apple Music / iTunes 30-second preview search & import endpoints, and persistent Midnight Indigo bottom player bar (merged into `develop` via **PR #10**).
+  - `feature/playback-queue-and-tracking` — User-managed `Up Next` queue drawer, `ListeningEvent` model/migration/API, and Listener Dashboard activity log (merged into `develop` via **PR #11**).
+  - `feature/mood-chat-and-checkins` — Deterministic English/Taglish mood NLP, personal-meaning-first recommender, 10-second `#gentle-check-in` card, and conversational Mood Chat UI (merged into `develop` via **PR #13**).
+  - `feature/sound-profile-insights` — Personal Sound Profile Insights (`/music/insights/`), paginated Listening History (`/music/history/`), atomic one-click favorite toggle (`POST /music/api/tracks/<id>/toggle-favorite/`), and conflict-free UI polish.

@@ -1,0 +1,253 @@
+{% extends 'base.html' %}
+
+{% block title %}Sound Profile Insights | EmpathTune{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <!-- Header Banner -->
+    <div class="col-12">
+        <div class="p-4 rounded-3 border" style="background-color: #182034; border-color: rgba(148, 163, 184, 0.2);">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div>
+                    <span class="badge mb-2" style="background-color: #312e81; color: #e0e7ff; border: 1px solid #4f46e5;">
+                        Personal Sound Profile · WBS 1.5
+                    </span>
+                    <h2 class="h3 mb-1">Your Sound Profile &amp; Emotional Insights</h2>
+                    <p class="text-muted mb-0">
+                        {% if dominant_mood %}
+                            Your strongest emotional association right now is <strong class="text-light">{{ dominant_mood.icon }} {{ dominant_mood.label }}</strong> ({{ dominant_mood.percentage }}% of your tagged meanings).
+                        {% else %}
+                            Explore how your personal song meanings, favorites, and listening sessions shape your private musical identity.
+                        {% endif %}
+                    </p>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="{% url 'dashboard:listener' %}" class="btn btn-outline-light btn-sm">← Dashboard</a>
+                    <a href="{% url 'music:listening_history' %}" class="btn btn-outline-info btn-sm">Listening History</a>
+                    <a href="{% url 'music:my_feelings_list' %}" class="btn btn-outline-light btn-sm">My Meanings</a>
+                    <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm">Discover Tracks</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5 Summary KPI Metrics -->
+    <div class="col-6 col-md-4 col-xl">
+        <div class="card p-3 text-center h-100">
+            <div class="text-muted small">Saved Meanings</div>
+            <div class="display-6 fw-bold text-primary mt-2">{{ total_saved_meanings }}</div>
+        </div>
+    </div>
+
+    <div class="col-6 col-md-4 col-xl">
+        <div class="card p-3 text-center h-100">
+            <div class="text-muted small">Favorites</div>
+            <div class="display-6 fw-bold text-warning mt-2" data-favorites-total>{{ favorite_count }}</div>
+        </div>
+    </div>
+
+    <div class="col-6 col-md-4 col-xl">
+        <div class="card p-3 text-center h-100">
+            <div class="text-muted small">Meaningful Listens</div>
+            <div class="display-6 fw-bold mt-2" style="color: #818cf8;">{{ meaningful_listens_count }}</div>
+        </div>
+    </div>
+
+    <div class="col-6 col-md-6 col-xl">
+        <div class="card p-3 text-center h-100">
+            <div class="text-muted small">Completed Listens</div>
+            <div class="display-6 fw-bold text-success mt-2">{{ completed_listens_count }}</div>
+        </div>
+    </div>
+
+    <div class="col-12 col-md-6 col-xl">
+        <div class="card p-3 text-center h-100">
+            <div class="text-muted small">Listening Minutes</div>
+            <div class="display-6 fw-bold text-info mt-2">{{ total_listening_minutes }}</div>
+            <div class="small text-muted">{{ total_listened_seconds }}s tracked</div>
+        </div>
+    </div>
+
+    <!-- 6-Core Mood Distribution (Pure CSS Bars) -->
+    <div class="col-lg-5">
+        <div class="card p-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <h3 class="h5 mb-0 text-light">Mood Meaning Distribution</h3>
+                    <span class="small text-muted">Across all 6 core emotional categories</span>
+                </div>
+                <span class="badge bg-dark border border-secondary text-muted">
+                    {{ total_mood_assignments }} tag{{ total_mood_assignments|pluralize }}
+                </span>
+            </div>
+
+            <div class="d-flex flex-column gap-3">
+                {% for item in mood_distribution %}
+                    <div class="empath-mood-stat">
+                        <div class="d-flex justify-content-between align-items-center gap-2 mb-1">
+                            <a href="{% url 'music:my_feelings_list' %}?mood={{ item.slug }}"
+                               class="text-decoration-none text-light fw-semibold small">
+                                {{ item.icon }} {{ item.label }}
+                            </a>
+                            <span class="small text-muted font-monospace">
+                                {{ item.count }} ({{ item.percentage }}%)
+                            </span>
+                        </div>
+                        <div class="empath-mood-bar" role="progressbar" aria-label="{{ item.label }} distribution" aria-valuenow="{{ item.percentage }}" aria-valuemin="0" aria-valuemax="100">
+                            <div class="empath-mood-bar__fill" style="width: {{ item.bar_width }}%;"></div>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+
+            {% if total_mood_assignments == 0 %}
+                <p class="small text-muted mt-3 mb-0">
+                    No mood tags logged yet. Save song meanings or answer a 10-second gentle check-in while listening to build your mood profile!
+                </p>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Top Resonated Tracks -->
+    <div class="col-lg-7">
+        <div class="card p-4 h-100">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                    <h3 class="h5 mb-0 text-light">Top Resonated Tracks</h3>
+                    <span class="small text-muted">Ranked by favorites, personal meanings, and meaningful/completed listens</span>
+                </div>
+                <a href="{% url 'music:my_feelings_list' %}?favorites=1" class="btn btn-outline-warning btn-sm">
+                    ★ View Favorites
+                </a>
+            </div>
+
+            {% if top_resonated_tracks %}
+                <div class="d-flex flex-column gap-3">
+                    {% for item in top_resonated_tracks %}
+                        <article class="empath-resonated-card">
+                            <div class="d-flex justify-content-between align-items-start gap-3 min-w-0">
+                                <div class="d-flex align-items-start gap-3 min-w-0 flex-grow-1">
+                                    <div class="empath-result-card__art">
+                                        {% if item.track.safe_artwork_url %}
+                                            <img src="{{ item.track.safe_artwork_url }}" alt="{{ item.track.title }} artwork" loading="lazy">
+                                        {% else %}
+                                            ♪
+                                        {% endif %}
+                                    </div>
+                                    <div class="min-w-0 flex-grow-1">
+                                        <div class="d-flex align-items-center gap-2 min-w-0">
+                                            <h4 class="h6 mb-0 text-light empath-truncate-1" title="{{ item.track.title }}">
+                                                {{ item.track.title }}
+                                            </h4>
+                                            <span
+                                                class="badge bg-warning text-dark flex-shrink-0"
+                                                data-favorite-badge="{{ item.track.id }}"
+                                                {% if not item.is_favorite %}hidden{% endif %}
+                                            >
+                                                ★ Favorite
+                                            </span>
+                                        </div>
+                                        <div class="small text-muted empath-truncate-1" title="{{ item.track.artist }}">
+                                            {{ item.track.artist }}{% if item.track.album %} · {{ item.track.album }}{% endif %}
+                                        </div>
+
+                                        {% if item.track.provider_attribution %}
+                                            <div class="empath-result-card__attribution">
+                                                <span class="empath-result-card__attribution-copy">{{ item.track.provider_attribution }}</span>
+                                                {% if item.track.safe_store_url %}
+                                                    <span aria-hidden="true">·</span>
+                                                    <a href="{{ item.track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Apple Music ↗</a>
+                                                {% endif %}
+                                            </div>
+                                        {% endif %}
+
+                                        <div class="d-flex flex-wrap gap-1 mt-2">
+                                            {% if item.feeling %}
+                                                {% for mood in item.feeling.moods.all %}
+                                                    <span class="badge bg-primary">{{ mood.icon }} {{ mood.label }}</span>
+                                                {% endfor %}
+                                            {% endif %}
+                                            {% if item.meaningful_count %}
+                                                <span class="badge bg-dark border border-secondary text-light">{{ item.meaningful_count }} meaningful</span>
+                                            {% endif %}
+                                            {% if item.completion_count %}
+                                                <span class="badge bg-dark border border-secondary text-info">{{ item.completion_count }} completed</span>
+                                            {% endif %}
+                                        </div>
+
+                                        {% if item.feeling and item.feeling.note %}
+                                            <div class="small text-muted fst-italic mt-1 empath-truncate-1" title="{{ item.feeling.note }}">
+                                                "{{ item.feeling.note }}"
+                                            </div>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top border-secondary">
+                                <div class="d-flex flex-wrap align-items-center gap-1">
+                                    {% if item.track.safe_preview_url %}
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm empath-play-trigger"
+                                            data-play-track
+                                            data-track-id="{{ item.track.id }}"
+                                            data-title="{{ item.track.title }}"
+                                            data-artist="{{ item.track.artist }}"
+                                            data-album="{{ item.track.album }}"
+                                            data-artwork="{{ item.track.safe_artwork_url }}"
+                                            data-preview-url="{{ item.track.safe_preview_url }}"
+                                            data-provider="{{ item.track.source_provider }}"
+                                            data-store-url="{{ item.track.safe_store_url }}"
+                                        >
+                                            ▶ Play Preview
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm empath-queue-trigger"
+                                            data-queue-track
+                                            data-track-id="{{ item.track.id }}"
+                                            data-title="{{ item.track.title }}"
+                                            data-artist="{{ item.track.artist }}"
+                                            data-album="{{ item.track.album }}"
+                                            data-artwork="{{ item.track.safe_artwork_url }}"
+                                            data-preview-url="{{ item.track.safe_preview_url }}"
+                                            data-provider="{{ item.track.source_provider }}"
+                                            data-store-url="{{ item.track.safe_store_url }}"
+                                        >
+                                            + Queue
+                                        </button>
+                                    {% else %}
+                                        <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
+                                    {% endif %}
+                                </div>
+
+                                <div class="d-flex flex-wrap align-items-center gap-1">
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm empath-fav-toggle {% if item.is_favorite %}is-favorite{% endif %}"
+                                        data-toggle-favorite
+                                        data-track-id="{{ item.track.id }}"
+                                        data-favorite-url="{% url 'music:api_track_toggle_favorite' item.track.pk %}"
+                                        aria-pressed="{{ item.is_favorite|yesno:'true,false' }}"
+                                    >
+                                        {% if item.is_favorite %}★ Favorited{% else %}☆ Favorite{% endif %}
+                                    </button>
+                                    <a href="{% url 'music:song_feeling_upsert' item.track.pk %}" class="btn btn-outline-light btn-sm">
+                                        {% if item.has_feeling %}Edit Feeling{% else %}+ Add Feeling{% endif %}
+                                    </a>
+                                </div>
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="text-center py-4 text-muted">
+                    <p class="mb-3">You haven't recorded any song meanings or listening milestones yet.</p>
+                    <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm">Discover &amp; Preview Tracks</a>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

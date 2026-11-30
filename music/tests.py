@@ -1360,5 +1360,282 @@ class MoodNLPAndRecommenderPhase3Tests(TestCase):
         self.assertIn("Did this queue match what you wanted?", html)
 
 
+class SoundProfileAndHistoryPhase4Tests(TestCase):
+    """Phase 4 tests for Sound Profile Insights, Listening History, and Favorite Toggle."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="p4_curator",
+            email="p4_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener_a = User.objects.create_user(
+            username="p4_listener_a",
+            email="p4_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="p4_listener_b",
+            email="p4_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+
+        cls.mood_calm = MoodTag.objects.get(slug="calm")
+        cls.mood_focus = MoodTag.objects.get(slug="focus")
+        cls.mood_sad = MoodTag.objects.get(slug="sad")
+
+        cls.track_fav = Track.objects.create(
+            title="Clair de Lune",
+            artist="Claude Debussy",
+            preview_url="https://example.com/audio/clair-de-lune.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_second = Track.objects.create(
+            title="Study Rain",
+            artist="Ambient Loft",
+            preview_url="https://example.com/audio/study-rain.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_fresh = Track.objects.create(
+            title="Untagged Discovery",
+            artist="New Horizon",
+            preview_url="https://example.com/audio/untagged.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_b_private = Track.objects.create(
+            title="Listener B Secret Song",
+            artist="Private Echo",
+            preview_url="https://example.com/audio/private-b.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+
+    def test_sound_profile_insights_rbac_isolation_mood_distribution_and_top_tracks(self):
+        """GET /music/insights/ enforces Listener RBAC, isolates per-user stats, computes 6-mood bars, and ranks top tracks."""
+        insights_url = reverse("music:sound_profile")
+
+        # Anonymous redirects to login; Curator redirects to curator dashboard
+        self.assertEqual(self.client.get(insights_url).status_code, 302)
+        self.client.force_login(self.curator)
+        curator_resp = self.client.get(insights_url)
+        self.assertEqual(curator_resp.status_code, 302)
+        self.assertEqual(curator_resp.url, reverse("dashboard:curator"))
+
+        # Seed Listener A feelings & events (120 seconds = 2.0 minutes)
+        f1 = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track_fav,
+            note="My favorite evening reflection piece",
+            is_favorite=True,
+        )
+        f1.moods.add(self.mood_calm, self.mood_focus)
+
+        f2 = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track_second,
+            note="Gentle background rain",
+            is_favorite=False,
+        )
+        f2.moods.add(self.mood_calm)
+
+        ListeningEvent.objects.create(
+            listener=self.listener_a,
+            track=self.track_fav,
+            event_type=ListeningEvent.EventType.MEANINGFUL_LISTEN,
+            listened_seconds=30,
+        )
+        ListeningEvent.objects.create(
+            listener=self.listener_a,
+            track=self.track_fav,
+            event_type=ListeningEvent.EventType.COMPLETION,
+            listened_seconds=90,
+        )
+
+        # Seed Listener B private data (must never leak into Listener A's Sound Profile)
+        fb = SongFeeling.objects.create(
+            listener=self.listener_b,
+            track=self.track_b_private,
+            note="Private B note",
+            is_favorite=True,
+        )
+        fb.moods.add(self.mood_sad)
+        ListeningEvent.objects.create(
+            listener=self.listener_b,
+            track=self.track_b_private,
+            event_type=ListeningEvent.EventType.COMPLETION,
+            listened_seconds=180,
+        )
+
+        self.client.force_login(self.listener_a)
+        resp = self.client.get(insights_url)
+        self.assertEqual(resp.status_code, 200)
+
+        self.assertEqual(resp.context["total_saved_meanings"], 2)
+        self.assertEqual(resp.context["favorite_count"], 1)
+        self.assertEqual(resp.context["meaningful_listens_count"], 1)
+        self.assertEqual(resp.context["completed_listens_count"], 1)
+        self.assertEqual(resp.context["total_listening_minutes"], 2.0)
+
+        dist_by_slug = {item["slug"]: item for item in resp.context["mood_distribution"]}
+        self.assertEqual(
+            set(dist_by_slug.keys()),
+            {"love", "sad", "calm", "focus", "happy", "energy"},
+        )
+        self.assertEqual(dist_by_slug["calm"]["count"], 2)
+        self.assertAlmostEqual(dist_by_slug["calm"]["percentage"], 66.7, places=1)
+        self.assertEqual(dist_by_slug["focus"]["count"], 1)
+        self.assertAlmostEqual(dist_by_slug["focus"]["percentage"], 33.3, places=1)
+        self.assertEqual(dist_by_slug["sad"]["count"], 0)
+
+        top_tracks = resp.context["top_resonated_tracks"]
+        self.assertEqual(len(top_tracks), 2)
+        self.assertEqual(top_tracks[0]["track"].pk, self.track_fav.pk)
+
+        html = resp.content.decode("utf-8")
+        self.assertIn("empath-mood-bar__fill", html)
+        self.assertIn("Clair de Lune", html)
+        self.assertIn("Edit Feeling", html)
+        self.assertIn("+ Queue", html)
+        self.assertIn('id="gentle-check-in"', html)
+        self.assertIn('id="empath-queue-panel"', html)
+        self.assertNotIn("Listener B Secret Song", html)
+
+    def test_listening_history_rbac_event_filtering_pagination_and_isolation(self):
+        """GET /music/history/ enforces Listener RBAC, isolates request.user, filters by ?event=, and paginates at 20."""
+        history_url = reverse("music:listening_history")
+
+        self.assertEqual(self.client.get(history_url).status_code, 302)
+        self.client.force_login(self.curator)
+        self.assertEqual(self.client.get(history_url).status_code, 302)
+
+        for idx in range(21):
+            ListeningEvent.objects.create(
+                listener=self.listener_a,
+                track=self.track_fav,
+                event_type=ListeningEvent.EventType.MEANINGFUL_LISTEN,
+                listened_seconds=12 + (idx % 5),
+            )
+        for _ in range(2):
+            ListeningEvent.objects.create(
+                listener=self.listener_a,
+                track=self.track_second,
+                event_type=ListeningEvent.EventType.COMPLETION,
+                listened_seconds=29,
+            )
+        ListeningEvent.objects.create(
+            listener=self.listener_b,
+            track=self.track_b_private,
+            event_type=ListeningEvent.EventType.COMPLETION,
+            listened_seconds=30,
+        )
+
+        self.client.force_login(self.listener_a)
+
+        # Page 1 shows 20 of Listener A's 23 events and never shows Listener B's event
+        p1 = self.client.get(history_url)
+        self.assertEqual(p1.status_code, 200)
+        self.assertTrue(p1.context["is_paginated"])
+        self.assertEqual(len(p1.context["events"]), 20)
+        self.assertNotIn("Listener B Secret Song", p1.content.decode("utf-8"))
+
+        # Page 2 shows remaining 3 events
+        p2 = self.client.get(history_url + "?page=2")
+        self.assertEqual(p2.status_code, 200)
+        self.assertEqual(len(p2.context["events"]), 3)
+
+        # Filter by ?event=completion returns strictly Listener A's 2 completion rows
+        comp_resp = self.client.get(history_url + "?event=completion")
+        self.assertEqual(comp_resp.status_code, 200)
+        self.assertEqual(len(comp_resp.context["events"]), 2)
+        self.assertTrue(
+            all(ev.event_type == "completion" for ev in comp_resp.context["events"])
+        )
+
+        # Unknown event filter returns empty queryset cleanly (200)
+        unknown_resp = self.client.get(history_url + "?event=unknown_event")
+        self.assertEqual(unknown_resp.status_code, 200)
+        self.assertEqual(len(unknown_resp.context["events"]), 0)
+
+    def test_toggle_favorite_api_creates_flips_preserves_notes_and_isolates_users(self):
+        """POST /music/api/tracks/<id>/toggle-favorite/ creates/toggles is_favorite atomically for request.user."""
+        toggle_url = reverse("music:api_track_toggle_favorite", args=[self.track_fresh.pk])
+
+        # Anonymous redirects to login; GET rejected with 405
+        self.assertEqual(self.client.post(toggle_url).status_code, 302)
+        self.client.force_login(self.listener_a)
+        self.assertEqual(self.client.get(toggle_url).status_code, 405)
+        self.assertEqual(
+            self.client.post(reverse("music:api_track_toggle_favorite", args=[999999])).status_code,
+            404,
+        )
+
+        # 1st POST creates a favorite SongFeeling when none existed yet
+        first_resp = self.client.post(toggle_url)
+        self.assertEqual(first_resp.status_code, 200)
+        first_data = first_resp.json()
+        self.assertEqual(first_data["track_id"], self.track_fresh.pk)
+        self.assertTrue(first_data["is_favorite"])
+
+        feeling = SongFeeling.objects.get(listener=self.listener_a, track=self.track_fresh)
+        self.assertTrue(feeling.is_favorite)
+
+        # Attach a note & mood, then toggle off -> preserves note & mood while flipping is_favorite=False
+        feeling.note = "Keep this personal reflection safe"
+        feeling.save()
+        feeling.moods.add(self.mood_calm)
+
+        second_resp = self.client.post(toggle_url)
+        self.assertEqual(second_resp.status_code, 200)
+        self.assertFalse(second_resp.json()["is_favorite"])
+
+        feeling.refresh_from_db()
+        self.assertFalse(feeling.is_favorite)
+        self.assertEqual(feeling.note, "Keep this personal reflection safe")
+        self.assertEqual(list(feeling.moods.values_list("slug", flat=True)), ["calm"])
+        self.assertEqual(
+            SongFeeling.objects.filter(listener=self.listener_b, track=self.track_fresh).count(),
+            0,
+        )
+
+    def test_my_feelings_favorites_filter_and_inline_favorite_toggle_buttons(self):
+        """GET /music/my-feelings/?favorites=1 filters to favorites only and renders filter pills + toggle buttons."""
+        fav_feeling = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track_fav,
+            note="Starred song",
+            is_favorite=True,
+        )
+        fav_feeling.moods.add(self.mood_calm)
+
+        non_fav_feeling = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track_second,
+            note="Regular reflection",
+            is_favorite=False,
+        )
+        non_fav_feeling.moods.add(self.mood_focus)
+
+        self.client.force_login(self.listener_a)
+        resp = self.client.get(reverse("music:my_feelings_list") + "?favorites=1")
+        self.assertEqual(resp.status_code, 200)
+        feelings_list = list(resp.context["feelings"])
+        self.assertEqual(len(feelings_list), 1)
+        self.assertEqual(feelings_list[0].track_id, self.track_fav.pk)
+
+        html = resp.content.decode("utf-8")
+        self.assertIn("data-toggle-favorite", html)
+        self.assertIn("?favorites=1", html)
+        self.assertIn("Clair de Lune", html)
+        self.assertNotIn("Study Rain", html)
+
+
+
 
 

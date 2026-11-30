@@ -15,7 +15,9 @@
                     </p>
                 </div>
                 <div class="d-flex flex-wrap gap-2">
-                    <a href="{% url 'dashboard:listener' %}" class="btn btn-outline-light btn-sm">← Listener Dashboard</a>
+                    <a href="{% url 'dashboard:listener' %}" class="btn btn-outline-light btn-sm">← Dashboard</a>
+                    <a href="{% url 'music:sound_profile' %}" class="btn btn-outline-info btn-sm">Sound Profile</a>
+                    <a href="{% url 'music:listening_history' %}" class="btn btn-outline-light btn-sm">History</a>
                     <a href="{% url 'music:my_feelings_list' %}" class="btn btn-primary btn-sm">
                         My Song Meanings ({{ saved_track_ids|length }})
                     </a>

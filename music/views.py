@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.views import View
 from django.views.decorators.http import require_GET, require_POST
-from django.views.generic import CreateView, DeleteView, ListView, UpdateView
+from django.views.generic import CreateView, DeleteView, ListView, TemplateView, UpdateView
 
 from .forms import SongFeelingForm, TrackForm
 from .models import ListeningEvent, MoodTag, SongFeeling, Track
@@ -371,6 +371,234 @@ class SongFeelingDeleteView(ListenerRequiredMixin, DeleteView):
             f'Your personal meaning for "{track_title}" was removed.',
         )
         return response
+
+
+CANONICAL_MOOD_SLUG_ORDER = ("love", "sad", "calm", "focus", "happy", "energy")
+
+
+class SoundProfileInsightsView(ListenerRequiredMixin, TemplateView):
+    """
+    Listener-only personal Sound Profile Insights view (`/music/insights/`)
+    summarizing emotional mood distribution, listening time, and top resonated tracks
+    strictly for `request.user`.
+    """
+
+    template_name = "music/sound_profile.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        user = self.request.user
+
+        user_feelings = list(
+            SongFeeling.objects.filter(listener=user)
+            .select_related("track")
+            .prefetch_related("moods", "track__moods")
+        )
+        user_events = list(
+            ListeningEvent.objects.filter(listener=user)
+            .select_related("track")
+            .prefetch_related("track__moods")
+        )
+
+        total_saved_meanings = len(user_feelings)
+        favorite_count = sum(1 for f in user_feelings if f.is_favorite)
+        meaningful_listens_count = sum(
+            1 for ev in user_events if ev.event_type == ListeningEvent.EventType.MEANINGFUL_LISTEN
+        )
+        completed_listens_count = sum(
+            1 for ev in user_events if ev.event_type == ListeningEvent.EventType.COMPLETION
+        )
+        total_listened_seconds = sum(ev.listened_seconds for ev in user_events)
+        total_listening_minutes = round(total_listened_seconds / 60.0, 1)
+
+        # Order the 6 canonical MoodTag categories cleanly, followed by any extra tags
+        all_mood_tags = list(MoodTag.objects.all())
+        order_index = {slug: idx for idx, slug in enumerate(CANONICAL_MOOD_SLUG_ORDER)}
+        all_mood_tags.sort(key=lambda m: (order_index.get(m.slug, 99), m.label.lower()))
+
+        mood_counts: dict[int, int] = {m.pk: 0 for m in all_mood_tags}
+        for feeling in user_feelings:
+            for mood in feeling.moods.all():
+                mood_counts[mood.pk] = mood_counts.get(mood.pk, 0) + 1
+
+        total_mood_assignments = sum(mood_counts.values())
+        mood_distribution = []
+        dominant_mood = None
+        highest_mood_count = 0
+
+        for mood in all_mood_tags:
+            count = mood_counts.get(mood.pk, 0)
+            percentage = (
+                round((count / total_mood_assignments) * 100, 1)
+                if total_mood_assignments > 0
+                else 0.0
+            )
+            bar_width = (
+                min(100, max(4 if count > 0 else 0, round(percentage)))
+                if total_mood_assignments > 0
+                else 0
+            )
+            entry = {
+                "mood": mood,
+                "slug": mood.slug,
+                "label": mood.label,
+                "icon": mood.icon,
+                "count": count,
+                "percentage": percentage,
+                "bar_width": bar_width,
+            }
+            mood_distribution.append(entry)
+            if count > highest_mood_count:
+                highest_mood_count = count
+                dominant_mood = entry
+
+        # Rank top resonated tracks for request.user
+        feelings_by_track: dict[int, SongFeeling] = {f.track_id: f for f in user_feelings}
+        tracks_by_id: dict[int, Track] = {f.track_id: f.track for f in user_feelings}
+        event_stats_by_track: dict[int, dict[str, int]] = {}
+
+        for ev in user_events:
+            tracks_by_id.setdefault(ev.track_id, ev.track)
+            bucket = event_stats_by_track.setdefault(
+                ev.track_id,
+                {
+                    "play_start": 0,
+                    "meaningful_listen": 0,
+                    "completion": 0,
+                    "replay": 0,
+                    "early_skip": 0,
+                    "seconds": 0,
+                },
+            )
+            if ev.event_type in bucket:
+                bucket[ev.event_type] += 1
+            bucket["seconds"] += ev.listened_seconds
+
+        ranked_tracks = []
+        for track_id, track in tracks_by_id.items():
+            feeling = feelings_by_track.get(track_id)
+            stats = event_stats_by_track.get(
+                track_id,
+                {
+                    "play_start": 0,
+                    "meaningful_listen": 0,
+                    "completion": 0,
+                    "replay": 0,
+                    "early_skip": 0,
+                    "seconds": 0,
+                },
+            )
+            is_fav = bool(feeling and feeling.is_favorite)
+            has_feeling = feeling is not None
+            meaningful_c = stats["meaningful_listen"]
+            completion_c = stats["completion"]
+            replay_c = stats["replay"]
+            skip_c = stats["early_skip"]
+
+            resonance_score = (
+                (100 if is_fav else 0)
+                + (50 if has_feeling else 0)
+                + (completion_c * 20)
+                + (meaningful_c * 15)
+                + (replay_c * 15)
+                - (skip_c * 8)
+            )
+
+            # Skip tracks where the user's only interaction was skipping early without saving a feeling
+            if not has_feeling and meaningful_c == 0 and completion_c == 0 and replay_c == 0 and skip_c > 0:
+                continue
+
+            ranked_tracks.append(
+                {
+                    "track": track,
+                    "feeling": feeling,
+                    "is_favorite": is_fav,
+                    "has_feeling": has_feeling,
+                    "meaningful_count": meaningful_c,
+                    "completion_count": completion_c,
+                    "replay_count": replay_c,
+                    "listened_seconds": stats["seconds"],
+                    "resonance_score": resonance_score,
+                }
+            )
+
+        ranked_tracks.sort(
+            key=lambda item: (
+                item["resonance_score"],
+                1 if item["is_favorite"] else 0,
+                1 if item["has_feeling"] else 0,
+                item["completion_count"] + item["meaningful_count"] + item["replay_count"],
+                item["track"].pk or 0,
+            ),
+            reverse=True,
+        )
+
+        context.update(
+            {
+                "total_saved_meanings": total_saved_meanings,
+                "favorite_count": favorite_count,
+                "meaningful_listens_count": meaningful_listens_count,
+                "completed_listens_count": completed_listens_count,
+                "total_listened_seconds": total_listened_seconds,
+                "total_listening_minutes": total_listening_minutes,
+                "total_mood_assignments": total_mood_assignments,
+                "mood_distribution": mood_distribution,
+                "dominant_mood": dominant_mood,
+                "top_resonated_tracks": ranked_tracks[:10],
+            }
+        )
+        return context
+
+
+class ListeningHistoryListView(ListenerRequiredMixin, ListView):
+    """
+    Listener-only paginated listening history (`/music/history/`) scoped strictly
+    to `request.user` with optional `?event=<event_type>` filtering.
+    """
+
+    model = ListeningEvent
+    template_name = "music/listening_history.html"
+    context_object_name = "events"
+    paginate_by = 20
+
+    def get_selected_event(self) -> str:
+        return self.request.GET.get("event", "").strip()
+
+    def get_queryset(self):
+        queryset = (
+            ListeningEvent.objects.filter(listener=self.request.user)
+            .select_related("track")
+            .prefetch_related("track__moods")
+        )
+        selected_event = self.get_selected_event()
+        if selected_event:
+            if selected_event in ListeningEvent.VALID_EVENT_TYPES:
+                queryset = queryset.filter(event_type=selected_event)
+            else:
+                queryset = queryset.none()
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        page_events = list(context["events"])
+        page_track_ids = {ev.track_id for ev in page_events}
+        saved_feeling_track_ids = (
+            set(
+                SongFeeling.objects.filter(
+                    listener=self.request.user,
+                    track_id__in=page_track_ids,
+                ).values_list("track_id", flat=True)
+            )
+            if page_track_ids
+            else set()
+        )
+        context["selected_event"] = self.get_selected_event()
+        context["event_choices"] = ListeningEvent.EventType.choices
+        context["saved_feeling_track_ids"] = saved_feeling_track_ids
+        context["total_history_count"] = ListeningEvent.objects.filter(
+            listener=self.request.user
+        ).count()
+        return context
 
 
 ALLOWED_EXTERNAL_PROVIDERS = {Track.SOURCE_ITUNES}
@@ -997,6 +1225,54 @@ def mood_chat_api_view(request):
             "recommendations": recommendations,
             "feedback_recorded": bool(session_feedback),
             "session_feedback": session_feedback or None,
+        },
+        status=200,
+    )
+
+
+@login_required
+@require_POST
+def track_toggle_favorite_api_view(request, track_id: int):
+    """
+    Authenticated POST endpoint (`/music/api/tracks/<track_id>/toggle-favorite/`)
+    atomically toggling `is_favorite` on `request.user`'s `SongFeeling` (or creating
+    a favorite `SongFeeling` if none exists yet).
+    """
+    track = get_object_or_404(Track, pk=track_id)
+
+    with transaction.atomic():
+        feeling = (
+            SongFeeling.objects.select_for_update()
+            .filter(listener=request.user, track=track)
+            .first()
+        )
+        if feeling is None:
+            feeling = SongFeeling(
+                listener=request.user,
+                track=track,
+                is_favorite=True,
+            )
+            feeling.full_clean()
+            feeling.save()
+            created = True
+        else:
+            feeling.is_favorite = not feeling.is_favorite
+            feeling.full_clean()
+            feeling.save(update_fields=["is_favorite", "updated_at"])
+            created = False
+
+        favorites_count = SongFeeling.objects.filter(
+            listener=request.user,
+            is_favorite=True,
+        ).count()
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "created": created,
+            "track_id": track.pk,
+            "is_favorite": feeling.is_favorite,
+            "favorites_count": favorites_count,
         },
         status=200,
     )
