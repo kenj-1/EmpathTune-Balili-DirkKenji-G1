@@ -719,3 +719,246 @@ body.has-empath-player {
     padding-top: 0.65rem;
     border-top: 1px solid var(--empath-border);
 }
+
+/* Non-Intrusive Gentle Check-In Card (Anchored Above Player Bar) */
+.empath-checkin-card {
+    position: fixed;
+    left: 1rem;
+    bottom: 5.25rem;
+    width: min(430px, calc(100vw - 2rem));
+    z-index: 1044;
+    background-color: var(--empath-surface);
+    border: 1px solid rgba(99, 102, 241, 0.45);
+    border-radius: 0.85rem;
+    padding: 0.9rem 1rem;
+    box-shadow: 0 18px 42px rgba(2, 6, 23, 0.72);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    color: var(--empath-text);
+}
+
+.empath-checkin-card[hidden] {
+    display: none !important;
+}
+
+.empath-checkin-card__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.6rem;
+}
+
+.empath-checkin-card__prompt {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--empath-text);
+    line-height: 1.3;
+}
+
+.empath-checkin-card__track {
+    font-size: 0.76rem;
+    color: var(--empath-muted);
+    margin-top: 0.1rem;
+}
+
+.empath-checkin-card__moods {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.empath-checkin-mood {
+    background-color: var(--empath-bg-base);
+    border: 1px solid var(--empath-border);
+    color: #e2e8f0;
+    border-radius: 999px;
+    padding: 0.24rem 0.65rem;
+    font-size: 0.76rem;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.empath-checkin-mood:hover,
+.empath-checkin-mood:focus-visible {
+    background-color: var(--empath-indigo-soft);
+    border-color: var(--empath-indigo);
+    color: #ffffff;
+}
+
+.empath-checkin-mood.is-selected {
+    background-color: var(--empath-indigo);
+    border-color: #818cf8;
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.empath-checkin-card__input {
+    background-color: var(--empath-bg-base);
+    border-color: #475569;
+    color: var(--empath-text);
+    font-size: 0.8rem;
+}
+
+.empath-checkin-card__input::placeholder {
+    color: var(--empath-muted);
+}
+
+.empath-checkin-card__feedback {
+    font-size: 0.76rem;
+    color: #c7d2fe;
+}
+
+.empath-checkin-card__feedback[hidden] {
+    display: none !important;
+}
+
+.empath-checkin-card__feedback.is-error {
+    color: #fca5a5;
+}
+
+.empath-checkin-card__actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.empath-checkin-card__hint {
+    font-size: 0.72rem;
+    color: var(--empath-muted);
+}
+
+@media (max-width: 767.98px) {
+    .empath-checkin-card {
+        left: 0.65rem;
+        right: 0.65rem;
+        bottom: 8.8rem;
+        width: auto;
+    }
+}
+
+/* Conversational English/Taglish Mood Chat Panel */
+.empath-mood-chat {
+    background-color: var(--empath-surface);
+    border: 1px solid var(--empath-border);
+    border-radius: 0.75rem;
+    padding: 1.25rem;
+}
+
+.empath-mood-chat__textarea {
+    background-color: var(--empath-bg-base);
+    border: 1px solid #475569;
+    color: var(--empath-text);
+    resize: vertical;
+    min-height: 68px;
+}
+
+.empath-mood-chat__textarea:focus {
+    background-color: var(--empath-bg-base);
+    color: var(--empath-text);
+    border-color: var(--empath-indigo);
+    box-shadow: 0 0 0 0.22rem rgba(99, 102, 241, 0.25);
+}
+
+.empath-mood-chat__textarea::placeholder {
+    color: var(--empath-muted);
+}
+
+.empath-intent-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: 0.55rem;
+    background-color: var(--empath-bg-base);
+    border: 1px solid var(--empath-border);
+}
+
+.empath-intent-summary[hidden],
+.empath-clarification-box[hidden],
+.empath-mood-chat__results-wrap[hidden],
+.empath-feedback-bar[hidden] {
+    display: none !important;
+}
+
+.empath-intent-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.22rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    background-color: var(--empath-surface);
+    border: 1px solid var(--empath-border);
+    color: var(--empath-text);
+}
+
+.empath-intent-pill__label {
+    color: var(--empath-muted);
+    font-weight: 500;
+}
+
+.empath-intent-pill__value {
+    color: #e0e7ff;
+    font-weight: 600;
+}
+
+.empath-intent-pill--avoided .empath-intent-pill__value {
+    color: #fda4af;
+}
+
+.empath-clarification-box {
+    background-color: var(--empath-bg-base);
+    border: 1px solid rgba(99, 102, 241, 0.45);
+    border-radius: 0.6rem;
+    padding: 0.9rem 1rem;
+}
+
+.empath-explanation-badge {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: 0.2rem 0.58rem;
+    border-radius: 999px;
+    font-size: 0.73rem;
+    font-weight: 500;
+    background-color: rgba(99, 102, 241, 0.16);
+    border: 1px solid rgba(99, 102, 241, 0.42);
+    color: #c7d2fe;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.empath-feedback-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.65rem 0.9rem;
+    border-radius: 0.55rem;
+    background-color: var(--empath-bg-base);
+    border: 1px solid var(--empath-border);
+    font-size: 0.82rem;
+}
+
+.empath-feedback-btn {
+    background-color: var(--empath-surface);
+    border: 1px solid var(--empath-border);
+    color: #e2e8f0;
+    border-radius: 999px;
+    padding: 0.2rem 0.7rem;
+    font-size: 0.76rem;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.empath-feedback-btn:hover:not(:disabled),
+.empath-feedback-btn.is-selected {
+    background-color: var(--empath-indigo);
+    border-color: #818cf8;
+    color: #ffffff;
+}

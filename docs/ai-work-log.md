@@ -515,3 +515,55 @@
   - `git add music/models.py music/admin.py music/migrations/0006_listeningevent.py music/views.py music/urls.py dashboard/views.py static/css/player.css static/js/player.js templates/base.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/song_feeling_form.html templates/music/curator_track_list.html templates/dashboard/listener_dashboard.html music/tests.py dashboard/tests.py docs/project-context.md docs/ai-work-log.md`
   - `git commit -m "feat: add user-managed playback queue, ListeningEvent tracking, and dashboard listening activity"`
 
+
+---
+
+## Entry 15 — Phase 3: Adaptive Micro-Feedback Check-Ins & English/Taglish Mood Chat (WBS 1.3.2 & 1.4.2–1.4.3)
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/mood-chat-and-checkins` (branched from `develop` at `9659a71`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Build deterministic English/Taglish mood intent & note association parser (`music/services/mood_nlp.py`); build personal-meaning-first recommendation engine (`music/services/recommender.py`); add authenticated micro-feedback check-in status, quick-feeling upsert, and mood-chat endpoints (`music/views.py`, `music/urls.py`); integrate the non-intrusive `#gentle-check-in` card with cooldown/snooze rules into `templates/base.html`, `static/js/player.js`, and `static/css/player.css`; add the conversational **"How are you feeling?"** Mood Chat UI to `templates/dashboard/listener_dashboard.html` and `templates/music/track_discover.html`; and add automated tests in `music/tests.py` and `dashboard/tests.py`.
+
+### Deliverables Implemented
+1. **Deterministic English/Taglish Mood Intent Parser (`music/services/mood_nlp.py`):**
+   - Implemented pure-Python `interpret_listening_intent(prompt_text)` (zero external ML/neural dependencies) with clause splitting across English and Taglish contrast/desire pivots (`but`, `instead`, `however`, `yet`, `though`, `help me`, `want to feel`, `need to feel`, `make me`, `music to`, `pero`, `kaso`, `gusto kong`, `gusto ko maging`), 24-character lookbehind negation handling (`not`, `no`, `don't`, `dont`, `isn't`, `isnt`, `without`, `avoid`, `less`, `ayoko`, `huwag`, `wag`) into `avoided_moods` with later-clause positive superseding, canonical mood mapping (`love`, `sad`, `calm`, `focus`, `happy`, `energy`), `energy` (`low`/`medium`/`high`), `activity`, `confidence`, and `needs_clarification=True` + follow-up choices on empty or vague prompts.
+   - Implemented `score_note_mood_associations(note_text)` to extract positive mood associations from `SongFeeling.note` entries while ignoring negated mood words.
+2. **Personal-Meaning-First Recommendation Engine (`music/services/recommender.py`, `music/services/__init__.py`):**
+   - Implemented `recommend_tracks_for_user(user, intent, limit=15)` scoped strictly to `request.user` over `Track.objects.prefetch_related("moods")`, `SongFeeling.objects.filter(listener=user).prefetch_related("moods")`, and `ListeningEvent` history.
+   - Excluded candidate tracks whose personal feeling tags, note associations, or catalog moods intersect `avoided_moods`, and ranked candidates with explicit weights (`+100` personal `SongFeeling` mood match, `+60` personal note match, `+30` catalog `MoodTag` match, `+20` favorite boost, `+12` completion/replay boost, `-40` recent `early_skip` penalty, `+8` playable preview tie-breaker) and human-readable `explanation` badges without substituting demo audio.
+3. **Micro-Feedback & Mood Chat JSON Endpoints (`music/views.py`, `music/urls.py`):**
+   - Added `GET /music/api/tracks/<int:track_id>/check-in-status/` (`api_track_checkin_status`, `@login_required`), `POST /music/api/tracks/<int:track_id>/quick-feeling/` (`api_track_quick_feeling`, `@login_required`, `transaction.atomic()`, validating 1–3 valid `MoodTag` slugs and/or `<=240`-char note), and `POST /music/api/mood-chat/` (`api_mood_chat`, `@login_required`, supporting `prompt` and `session_feedback` ratings `yes`/`somewhat`/`no`).
+4. **Non-Intrusive `#gentle-check-in` Player Card & Conversational Mood Chat UI (`templates/base.html`, `templates/music/partials/mood_chat_card.html`, `templates/dashboard/listener_dashboard.html`, `templates/music/track_discover.html`, `static/js/player.js`, `static/js/mood_chat.js`, `static/css/player.css`):**
+   - Added Midnight Indigo `#gentle-check-in` (`role="region" aria-label="Listening check-in"`) above the bottom player bar and `"Gentle check-ins"` toggle in the queue header, enforcing numeric DB `track.id`, `actualListenedSeconds >= 10`, `/check-in-status/` deduplication, 2-minute global gap, 10-minute per-track **Later** snooze, and uninterrupted playback.
+   - Added the **"How are you feeling?"** conversational Mood Chat card on `/dashboard/listener/` and `/music/discover/` with English/Taglish textarea, 4 quick chips (*"☂ In my feelings"*, *"♡ Falling in love"*, *"◎ Need to focus"*, *"☀ Lift me up"*), interpretation pills (`Detected mood`, `Desired experience`, `Avoided`, `Confidence`), gentle clarification prompt, ranked recommendation cards with `explanation` badges, **Play Now** / **Load All into Queue** integration with `window.EmpathPlayer`, and *"Did this queue match what you wanted?"* (`Yes` / `Somewhat` / `No`) feedback bar.
+5. **Automated Phase 3 & Regression Test Suite (`music/tests.py`, `dashboard/tests.py`):**
+   - Added `MoodNLPAndRecommenderPhase3Tests` (`5` comprehensive test methods in `music/tests.py`) and `test_listener_dashboard_renders_mood_chat_and_gentle_checkin_ui` (`1` test method in `dashboard/tests.py`), bringing total automated test count from `32` to `38`.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/services/__init__.py`
+- `music/services/mood_nlp.py` (new)
+- `music/services/recommender.py` (new)
+- `music/views.py`
+- `music/urls.py`
+- `templates/base.html`
+- `templates/music/partials/mood_chat_card.html` (new)
+- `templates/dashboard/listener_dashboard.html`
+- `templates/music/track_discover.html`
+- `static/js/player.js`
+- `static/js/mood_chat.js` (new)
+- `static/css/player.css`
+- `music/tests.py`
+- `dashboard/tests.py`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `130 static files copied ... 130 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 38 tests in 11.132s — OK`** (`25` in `music.tests` + `2` in `dashboard.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/services/__init__.py music/services/mood_nlp.py music/services/recommender.py music/views.py music/urls.py templates/base.html templates/music/partials/mood_chat_card.html templates/dashboard/listener_dashboard.html templates/music/track_discover.html static/js/player.js static/js/mood_chat.js static/css/player.css music/tests.py dashboard/tests.py docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add adaptive micro-feedback check-ins, English/Taglish mood NLP, and personal-meaning mood chat"`
+

@@ -9,8 +9,11 @@ from .views import (
     TrackListView,
     TrackUpdateView,
     listening_event_api_view,
+    mood_chat_api_view,
     music_search_api_view,
+    track_checkin_status_api_view,
     track_import_api_view,
+    track_quick_feeling_api_view,
 )
 
 app_name = "music"
@@ -30,4 +33,16 @@ urlpatterns = [
     path("api/search/", music_search_api_view, name="api_search"),
     path("api/tracks/import/", track_import_api_view, name="api_track_import"),
     path("api/listening-events/", listening_event_api_view, name="api_listening_events"),
+    # Phase 3: Adaptive Micro-Feedback Check-Ins & Mood Chat API Routes
+    path(
+        "api/tracks/<int:track_id>/check-in-status/",
+        track_checkin_status_api_view,
+        name="api_track_checkin_status",
+    ),
+    path(
+        "api/tracks/<int:track_id>/quick-feeling/",
+        track_quick_feeling_api_view,
+        name="api_track_quick_feeling",
+    ),
+    path("api/mood-chat/", mood_chat_api_view, name="api_mood_chat"),
 ]
