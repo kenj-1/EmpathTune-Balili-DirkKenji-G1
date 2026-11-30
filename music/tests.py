@@ -1,3 +1,8 @@
+import io
+import json
+from unittest.mock import patch
+from urllib.error import URLError
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages import get_messages
@@ -10,6 +15,7 @@ from django.views.defaults import permission_denied, server_error
 
 from .forms import SongFeelingForm, TrackForm
 from .models import MoodTag, SongFeeling, Track
+from .services.itunes import ITUNES_ATTRIBUTION
 
 User = get_user_model()
 
@@ -492,3 +498,331 @@ class MoodCatalogAndFeelingTests(TestCase):
         self.assertEqual(dup_email_resp.status_code, 200)
         self.listener_a.refresh_from_db()
         self.assertEqual(self.listener_a.email, "listener_a@example.com")
+
+
+class _MockHTTPResponse(io.BytesIO):
+    """Minimal context-manager stream stub for mocking urllib.request.urlopen."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+        return False
+
+
+class LiveMusicSearchAndImportTests(TestCase):
+    """Mocked unit tests for Phase 1A iTunes search service, search API, and track import."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.listener_a = User.objects.create_user(
+            username="search_listener_a",
+            email="search_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="search_listener_b",
+            email="search_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.curator = User.objects.create_user(
+            username="search_curator",
+            email="search_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+
+    def test_search_api_requires_login_and_returns_normalized_itunes_json(self):
+        """GET /music/api/search/ enforces @login_required and normalizes mocked iTunes results."""
+        search_url = reverse("music:api_search")
+
+        # Unauthenticated request redirects to login
+        anon_resp = self.client.get(search_url, {"q": "Tadhana"})
+        self.assertEqual(anon_resp.status_code, 302)
+        self.assertTrue(anon_resp["Location"].startswith(reverse("login")))
+
+        mock_upstream_payload = {
+            "resultCount": 3,
+            "results": [
+                {
+                    "trackId": 1440857781,
+                    "trackName": "Tadhana",
+                    "artistName": "Up Dharma Down",
+                    "collectionName": "Capacities",
+                    "primaryGenreName": "Indie Pop",
+                    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+                    "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/sample.m4a",
+                    "trackTimeMillis": 222000,
+                    "trackViewUrl": "https://music.apple.com/ph/album/tadhana/1440857780?i=1440857781",
+                },
+                {
+                    # Missing previewUrl must stay "" (never substitute demo audio)
+                    "trackId": 1440857799,
+                    "trackName": "Indak",
+                    "artistName": "Up Dharma Down",
+                    "collectionName": "Capacities",
+                    "primaryGenreName": "Indie Pop",
+                    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+                    "trackTimeMillis": 250000,
+                    "trackViewUrl": "https://music.apple.com/ph/album/indak/1440857780?i=1440857799",
+                },
+                {
+                    # Preview without store_url must not expose unattributed previewUrl
+                    "trackId": 1440857805,
+                    "trackName": "Unattributed Sample",
+                    "artistName": "Up Dharma Down",
+                    "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/unattributed.m4a",
+                },
+            ],
+        }
+
+        self.client.force_login(self.listener_a)
+        with patch(
+            "music.services.itunes.urlopen",
+            return_value=_MockHTTPResponse(json.dumps(mock_upstream_payload).encode("utf-8")),
+        ) as mock_urlopen:
+            resp = self.client.get(search_url, {"q": "Up Dharma Down", "limit": "5"})
+
+        mock_urlopen.assert_called_once()
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["provider"], "itunes")
+        self.assertEqual(body["count"], 3)
+        self.assertEqual(len(body["results"]), 3)
+
+        first = body["results"][0]
+        self.assertEqual(first["external_id"], "1440857781")
+        self.assertEqual(first["title"], "Tadhana")
+        self.assertEqual(first["artist"], "Up Dharma Down")
+        self.assertEqual(first["album"], "Capacities")
+        self.assertEqual(
+            first["artwork_url"],
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+        )
+        self.assertEqual(
+            first["preview_url"],
+            "https://audio-ssl.itunes.apple.com/itunes-assets/sample.m4a",
+        )
+        self.assertEqual(first["duration_seconds"], 30)
+        self.assertEqual(
+            first["store_url"],
+            "https://music.apple.com/ph/album/tadhana/1440857780?i=1440857781",
+        )
+        self.assertEqual(first["source_provider"], "itunes")
+        self.assertEqual(first["attribution"], ITUNES_ATTRIBUTION)
+        self.assertIsNone(first["catalog_track_id"])
+
+        # Missing previewUrl stays empty; preview without store_url is cleared
+        self.assertEqual(body["results"][1]["preview_url"], "")
+        self.assertEqual(body["results"][2]["store_url"], "")
+        self.assertEqual(body["results"][2]["preview_url"], "")
+
+    def test_search_api_handles_empty_query_and_upstream_failures_gracefully(self):
+        """Empty queries skip HTTP calls, and upstream timeouts/errors return structured fallback JSON."""
+        search_url = reverse("music:api_search")
+        self.client.force_login(self.listener_a)
+
+        # Empty/whitespace query does not call upstream network
+        with patch("music.services.itunes.urlopen") as mock_urlopen:
+            empty_resp = self.client.get(search_url, {"q": "   "})
+        mock_urlopen.assert_not_called()
+        self.assertEqual(empty_resp.status_code, 200)
+        empty_data = empty_resp.json()
+        self.assertEqual(empty_data["status"], "empty")
+        self.assertEqual(empty_data["count"], 0)
+        self.assertEqual(empty_data["results"], [])
+        self.assertEqual(empty_data["provider"], "itunes")
+
+        # Network timeout / URLError returns structured error state without raising 500
+        for exc in (TimeoutError("Read timed out"), URLError("DNS lookup failed")):
+            with self.subTest(exc=type(exc).__name__):
+                with patch("music.services.itunes.urlopen", side_effect=exc):
+                    err_resp = self.client.get(search_url, {"q": "Debussy"})
+                self.assertEqual(err_resp.status_code, 200)
+                err_data = err_resp.json()
+                self.assertEqual(err_data["status"], "error")
+                self.assertEqual(err_data["count"], 0)
+                self.assertEqual(err_data["results"], [])
+                self.assertEqual(err_data["provider"], "itunes")
+                self.assertTrue(err_data["message"])
+
+        # Malformed upstream JSON also falls back cleanly
+        with patch(
+            "music.services.itunes.urlopen",
+            return_value=_MockHTTPResponse(b"not-valid-json"),
+        ):
+            bad_json_resp = self.client.get(search_url, {"q": "Debussy"})
+        self.assertEqual(bad_json_resp.status_code, 200)
+        self.assertEqual(bad_json_resp.json()["status"], "error")
+
+    def test_external_track_import_creates_reuses_without_duplicates_and_supports_feeling(self):
+        """POST /music/api/tracks/import/ requires login, validates URLs/attribution, and deduplicates."""
+        import_url = reverse("music:api_track_import")
+        valid_payload = {
+            "external_id": "1440857781",
+            "title": "  Tadhana  ",
+            "artist": "  Up Dharma Down  ",
+            "album": "Capacities",
+            "genre": "Indie Pop",
+            "artwork_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+            "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/sample.m4a",
+            "duration_seconds": 30,
+            "store_url": "https://music.apple.com/ph/album/tadhana/1440857780?i=1440857781",
+            "source_provider": "itunes",
+        }
+
+        # Anonymous POST redirects to login
+        anon_resp = self.client.post(
+            import_url,
+            data=json.dumps(valid_payload),
+            content_type="application/json",
+        )
+        self.assertEqual(anon_resp.status_code, 302)
+
+        self.client.force_login(self.listener_a)
+
+        # Reject iTunes preview missing store_url attribution or unsafe URL scheme
+        missing_store_payload = dict(valid_payload, store_url="")
+        bad_resp = self.client.post(
+            import_url,
+            data=json.dumps(missing_store_payload),
+            content_type="application/json",
+        )
+        self.assertEqual(bad_resp.status_code, 400)
+        self.assertIn("store_url", bad_resp.json()["errors"])
+        self.assertEqual(Track.objects.filter(external_id="1440857781").count(), 0)
+
+        # First import creates canonical Track (201)
+        create_resp = self.client.post(
+            import_url,
+            data=json.dumps(valid_payload),
+            content_type="application/json",
+        )
+        self.assertEqual(create_resp.status_code, 201)
+        create_body = create_resp.json()
+        self.assertTrue(create_body["created"])
+        track_id = create_body["track"]["id"]
+        self.assertEqual(create_body["track"]["title"], "Tadhana")
+        self.assertEqual(create_body["track"]["artist"], "Up Dharma Down")
+        self.assertEqual(create_body["track"]["source_provider"], "itunes")
+        self.assertEqual(create_body["track"]["attribution"], ITUNES_ATTRIBUTION)
+        self.assertEqual(
+            create_body["feeling_url"],
+            reverse("music:song_feeling_upsert", args=[track_id]),
+        )
+
+        # Second import by another listener reuses the exact same Track without duplicates (200)
+        self.client.force_login(self.listener_b)
+        reuse_resp = self.client.post(
+            import_url,
+            data=json.dumps(valid_payload),
+            content_type="application/json",
+        )
+        self.assertEqual(reuse_resp.status_code, 200)
+        reuse_body = reuse_resp.json()
+        self.assertFalse(reuse_body["created"])
+        self.assertEqual(reuse_body["track"]["id"], track_id)
+        self.assertEqual(
+            Track.objects.filter(source_provider="itunes", external_id="1440857781").count(),
+            1,
+        )
+
+        # Listener can immediately save a personal SongFeeling on the imported Track
+        calm_mood = MoodTag.objects.get(slug="calm")
+        feeling_resp = self.client.post(
+            reuse_body["feeling_url"],
+            {"moods": [calm_mood.pk], "note": "Late-night rainy commute song.", "is_favorite": True},
+            follow=True,
+        )
+        self.assertRedirects(feeling_resp, reverse("music:my_feelings_list"))
+        self.assertTrue(
+            SongFeeling.objects.filter(listener=self.listener_b, track_id=track_id).exists()
+        )
+
+        # Multiple Curator tracks with blank external_id remain unaffected by conditional unique index
+        Track.objects.create(title="Curator Song 1", artist="Artist 1", created_by=self.curator)
+        Track.objects.create(title="Curator Song 2", artist="Artist 2", created_by=self.curator)
+        self.assertEqual(Track.objects.filter(source_provider="curator", external_id="").count(), 2)
+
+    def test_discover_and_views_render_persistent_player_live_search_and_in_app_buttons(self):
+        """Authenticated pages render the persistent player bar, player.js, live search UI, and [data-play-track] buttons without raw preview_url redirects."""
+        preview_track = Track.objects.create(
+            title="From The Start",
+            artist="Laufey",
+            album="Bewitched",
+            genre="Jazz Pop",
+            preview_url="https://audio-ssl.itunes.apple.com/itunes-assets/from-the-start.m4a",
+            artwork_url="https://is1-ssl.mzstatic.com/image/thumb/Music/laufey.jpg",
+            store_url="https://music.apple.com/ph/album/from-the-start/1690001?i=1690002",
+            source_provider="itunes",
+            external_id="1690002",
+            created_by=self.curator,
+        )
+        silent_track = Track.objects.create(
+            title="Acoustic Sketch (No Preview)",
+            artist="Indie Studio",
+            preview_url="",
+            source_provider="curator",
+            created_by=self.curator,
+        )
+        SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=preview_track,
+            note="Warm afternoon jazz feeling.",
+            is_favorite=True,
+        )
+
+        # Unauthenticated login page does not render the authenticated player bar
+        login_resp = self.client.get(reverse("login"))
+        self.assertEqual(login_resp.status_code, 200)
+        self.assertNotContains(login_resp, 'id="empath-player-bar"')
+
+        # Authenticated /music/discover/ renders player bar, player.js, live search, chips, and in-app triggers
+        self.client.force_login(self.listener_a)
+        discover_resp = self.client.get(reverse("music:track_discover"))
+        self.assertEqual(discover_resp.status_code, 200)
+        html = discover_resp.content.decode("utf-8")
+
+        self.assertIn('class="has-empath-player"', html)
+        self.assertIn('id="empath-player-bar"', html)
+        self.assertIn('aria-label="Music preview player"', html)
+        self.assertIn('<audio id="empath-audio" preload="none"></audio>', html)
+        self.assertIn("css/player.css", html)
+        self.assertIn("js/player.js", html)
+        self.assertIn('id="live-music-search"', html)
+        self.assertIn(f'data-search-url="{reverse("music:api_search")}"', html)
+        self.assertIn(f'data-import-url="{reverse("music:api_track_import")}"', html)
+        self.assertIn('id="live-search-status"', html)
+        for chip_label in ("Taylor Swift", "The Weeknd", "Laufey", "Cup of Joe"):
+            self.assertIn(f'data-quick-search="{chip_label}"', html)
+
+        # In-app [data-play-track] button for preview_track and honest unavailable badge for silent_track
+        self.assertIn("data-play-track", html)
+        self.assertIn(f'data-preview-url="{preview_track.preview_url}"', html)
+        self.assertIn(f'data-store-url="{preview_track.store_url}"', html)
+        self.assertIn(ITUNES_ATTRIBUTION, html)
+        self.assertIn("Preview unavailable", html)
+
+        # Raw preview_url must NEVER be rendered as an external <a href="..."> redirect
+        for route in (
+            reverse("music:track_discover"),
+            reverse("music:my_feelings_list"),
+            reverse("music:song_feeling_upsert", args=[preview_track.pk]),
+            reverse("dashboard:listener"),
+        ):
+            page_html = self.client.get(route).content.decode("utf-8")
+            self.assertIn("data-play-track", page_html)
+            self.assertNotIn(f'href="{preview_track.preview_url}"', page_html)
+
+        # Curator catalog view also uses in-app [data-play-track] buttons instead of raw preview_url anchors
+        self.client.force_login(self.curator)
+        curator_html = self.client.get(reverse("music:curator_track_list")).content.decode("utf-8")
+        self.assertIn("data-play-track", curator_html)
+        self.assertIn("Preview unavailable", curator_html)
+        self.assertNotIn(f'href="{preview_track.preview_url}"', curator_html)
+
+

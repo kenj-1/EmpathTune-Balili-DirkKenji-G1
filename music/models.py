@@ -20,6 +20,9 @@ class MoodTag(models.Model):
 
 
 class Track(models.Model):
+    SOURCE_CURATOR = "curator"
+    SOURCE_ITUNES = "itunes"
+
     title = models.CharField(
         max_length=200,
         validators=[MinLengthValidator(1)],
@@ -35,8 +38,21 @@ class Track(models.Model):
         default="",
         validators=[URLValidator(schemes=["http", "https"])],
     )
+    artwork_url = models.URLField(
+        blank=True,
+        default="",
+        validators=[URLValidator(schemes=["http", "https"])],
+    )
+    duration_seconds = models.PositiveIntegerField(default=30)
+    source_provider = models.CharField(max_length=30, default=SOURCE_CURATOR)
+    external_id = models.CharField(max_length=120, blank=True, default="")
+    store_url = models.URLField(
+        blank=True,
+        default="",
+        validators=[URLValidator(schemes=["http", "https"])],
+    )
     moods = models.ManyToManyField(MoodTag, related_name="tracks", blank=True)
-    # Deleting a curator account cascades removal of tracks they created.
+    # Deleting a curator/importer account cascades removal of tracks they created.
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -51,6 +67,11 @@ class Track(models.Model):
             models.CheckConstraint(
                 condition=~models.Q(title="") & ~models.Q(artist=""),
                 name="music_track_non_empty_title_artist",
+            ),
+            models.UniqueConstraint(
+                fields=["source_provider", "external_id"],
+                condition=~models.Q(external_id=""),
+                name="music_track_unique_provider_external_id",
             ),
         ]
 
@@ -70,14 +91,17 @@ class Track(models.Model):
         self.album = (self.album or "").strip()
         self.genre = (self.genre or "").strip()
         self.preview_url = (self.preview_url or "").strip()
+        self.artwork_url = (self.artwork_url or "").strip()
+        self.store_url = (self.store_url or "").strip()
+        self.source_provider = (self.source_provider or self.SOURCE_CURATOR).strip().lower() or self.SOURCE_CURATOR
+        self.external_id = (self.external_id or "").strip()
 
         if errors:
             raise ValidationError(errors)
 
-    @property
-    def safe_preview_url(self):
-        """Return preview_url only when it passes strict http/https URL validation."""
-        url = (self.preview_url or "").strip()
+    @staticmethod
+    def _validated_http_url(raw_url: str) -> str:
+        url = (raw_url or "").strip()
         if not url:
             return ""
         try:
@@ -85,6 +109,28 @@ class Track(models.Model):
         except ValidationError:
             return ""
         return url
+
+    @property
+    def safe_preview_url(self):
+        """Return preview_url only when it passes strict http/https URL validation."""
+        return self._validated_http_url(self.preview_url)
+
+    @property
+    def safe_artwork_url(self):
+        """Return artwork_url only when it passes strict http/https URL validation."""
+        return self._validated_http_url(self.artwork_url)
+
+    @property
+    def safe_store_url(self):
+        """Return store_url only when it passes strict http/https URL validation."""
+        return self._validated_http_url(self.store_url)
+
+    @property
+    def provider_attribution(self):
+        """Return required provider attribution copy for external promotional previews."""
+        if (self.source_provider or "").strip().lower() == self.SOURCE_ITUNES:
+            return "Preview provided by Apple Music / iTunes"
+        return ""
 
     def __str__(self):
         return f"{self.title} — {self.artist}"

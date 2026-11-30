@@ -101,11 +101,22 @@
                                     </td>
                                     <td class="py-3">
                                         {% if track.safe_preview_url %}
-                                            <a href="{{ track.safe_preview_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info">
-                                                ▶ Listen
-                                            </a>
+                                            <button
+                                                type="button"
+                                                class="btn btn-sm empath-play-trigger"
+                                                data-play-track
+                                                data-title="{{ track.title }}"
+                                                data-artist="{{ track.artist }}"
+                                                data-album="{{ track.album }}"
+                                                data-artwork="{{ track.safe_artwork_url }}"
+                                                data-preview-url="{{ track.safe_preview_url }}"
+                                                data-provider="{{ track.source_provider }}"
+                                                data-store-url="{{ track.safe_store_url }}"
+                                            >
+                                                ▶ Play Preview
+                                            </button>
                                         {% else %}
-                                            <span class="text-muted small">No link</span>
+                                            <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
                                         {% endif %}
                                     </td>
                                     <td class="py-3 small text-muted">

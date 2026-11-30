@@ -1,14 +1,22 @@
+import json
+
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.views import View
+from django.views.decorators.http import require_GET, require_POST
 from django.views.generic import CreateView, DeleteView, ListView, UpdateView
 
 from .forms import SongFeelingForm, TrackForm
 from .models import MoodTag, SongFeeling, Track
+from .services.itunes import search_itunes_tracks
 
 
 class CuratorRequiredMixin(LoginRequiredMixin):
@@ -361,3 +369,228 @@ class SongFeelingDeleteView(ListenerRequiredMixin, DeleteView):
             f'Your personal meaning for "{track_title}" was removed.',
         )
         return response
+
+
+ALLOWED_EXTERNAL_PROVIDERS = {Track.SOURCE_ITUNES}
+_strict_http_url_validator = URLValidator(schemes=["http", "https"])
+
+
+def _clean_optional_url_field(raw_value, field_name: str, errors: dict[str, str]) -> str:
+    value = str(raw_value or "").strip()
+    if not value:
+        return ""
+    try:
+        _strict_http_url_validator(value)
+    except ValidationError:
+        errors[field_name] = f"Enter a valid http:// or https:// URL for {field_name}."
+        return ""
+    return value
+
+
+def serialize_track_payload(track: Track) -> dict:
+    """Serialize a Track model instance into a consistent dictionary for JSON responses."""
+    return {
+        "id": track.pk,
+        "external_id": track.external_id,
+        "title": track.title,
+        "artist": track.artist,
+        "album": track.album,
+        "genre": track.genre,
+        "artwork_url": track.safe_artwork_url,
+        "preview_url": track.safe_preview_url,
+        "duration_seconds": track.duration_seconds,
+        "store_url": track.safe_store_url,
+        "source_provider": track.source_provider,
+        "attribution": track.provider_attribution,
+    }
+
+
+def import_external_track(data: dict, user) -> tuple[Track, bool]:
+    """
+    Validate external search metadata and atomically get-or-create a canonical Track record.
+
+    Prevents duplicate external tracks via (source_provider, external_id) lookup + DB constraint,
+    never substitutes fallback audio, and requires store_url attribution for iTunes previews.
+    """
+    if not isinstance(data, dict):
+        raise ValidationError({"__all__": ["Track metadata payload must be an object."]})
+
+    errors: dict[str, str] = {}
+    source_provider = str(data.get("source_provider") or Track.SOURCE_ITUNES).strip().lower()
+    if source_provider not in ALLOWED_EXTERNAL_PROVIDERS:
+        errors["source_provider"] = "Unsupported external music provider."
+
+    external_id = str(data.get("external_id") or "").strip()[:120]
+    if not external_id:
+        errors["external_id"] = "External track identifier is required."
+
+    title = str(data.get("title") or "").strip()[:200]
+    if not title:
+        errors["title"] = "Track title is required."
+
+    artist = str(data.get("artist") or "").strip()[:200]
+    if not artist:
+        errors["artist"] = "Artist name is required."
+
+    album = str(data.get("album") or "").strip()[:200]
+    genre = str(data.get("genre") or "").strip()[:80]
+    artwork_url = _clean_optional_url_field(data.get("artwork_url"), "artwork_url", errors)
+    preview_url = _clean_optional_url_field(data.get("preview_url"), "preview_url", errors)
+    store_url = _clean_optional_url_field(data.get("store_url"), "store_url", errors)
+
+    if source_provider == Track.SOURCE_ITUNES and preview_url and not store_url and "store_url" not in errors:
+        errors["store_url"] = (
+            "An Apple Music / iTunes store_url is required for 30-second promotional previews."
+        )
+
+    raw_duration = data.get("duration_seconds", 30)
+    if raw_duration in (None, ""):
+        duration_seconds = 30
+    else:
+        try:
+            parsed_duration = int(raw_duration)
+            if parsed_duration <= 0:
+                raise ValueError
+            duration_seconds = min(30, parsed_duration) if source_provider == Track.SOURCE_ITUNES else parsed_duration
+        except (TypeError, ValueError):
+            errors["duration_seconds"] = "Duration must be a positive integer in seconds."
+            duration_seconds = 30
+
+    if errors:
+        raise ValidationError(errors)
+
+    with transaction.atomic():
+        existing_track = (
+            Track.objects.select_for_update()
+            .filter(source_provider=source_provider, external_id=external_id)
+            .first()
+        )
+        if existing_track is not None:
+            updated_fields: list[str] = []
+            for attr_name, candidate_val in (
+                ("album", album),
+                ("genre", genre),
+                ("artwork_url", artwork_url),
+                ("preview_url", preview_url),
+                ("store_url", store_url),
+            ):
+                if candidate_val and not getattr(existing_track, attr_name):
+                    setattr(existing_track, attr_name, candidate_val)
+                    updated_fields.append(attr_name)
+            if updated_fields:
+                existing_track.full_clean()
+                existing_track.save(update_fields=[*updated_fields, "updated_at"])
+            return existing_track, False
+
+        track = Track(
+            title=title,
+            artist=artist,
+            album=album,
+            genre=genre,
+            preview_url=preview_url,
+            artwork_url=artwork_url,
+            duration_seconds=duration_seconds,
+            source_provider=source_provider,
+            external_id=external_id,
+            store_url=store_url,
+            created_by=user,
+        )
+        track.full_clean()
+        try:
+            with transaction.atomic():
+                track.save()
+        except IntegrityError:
+            existing_track = Track.objects.get(
+                source_provider=source_provider,
+                external_id=external_id,
+            )
+            return existing_track, False
+
+        return track, True
+
+
+@login_required
+@require_GET
+def music_search_api_view(request):
+    """Authenticated JSON search endpoint (`/music/api/search/?q=<term>`)."""
+    query = request.GET.get("q", "")
+    limit = request.GET.get("limit", 12)
+    country = request.GET.get("country", "PH")
+
+    payload = search_itunes_tracks(query=query, limit=limit, country=country)
+    results = payload.get("results") or []
+
+    if results:
+        ext_ids = [item["external_id"] for item in results if item.get("external_id")]
+        existing_map = dict(
+            Track.objects.filter(
+                source_provider=Track.SOURCE_ITUNES,
+                external_id__in=ext_ids,
+            ).values_list("external_id", "id")
+        )
+        for item in results:
+            catalog_id = existing_map.get(item["external_id"])
+            item["catalog_track_id"] = catalog_id
+            item["feeling_url"] = (
+                reverse("music:song_feeling_upsert", args=[catalog_id])
+                if catalog_id is not None
+                else None
+            )
+
+    return JsonResponse(payload, status=200)
+
+
+@login_required
+@require_POST
+def track_import_api_view(request):
+    """Authenticated endpoint (`/music/api/tracks/import/`) to get-or-create an external Track."""
+    content_type = (request.content_type or "").lower()
+    if "application/json" in content_type:
+        try:
+            raw_data = json.loads((request.body or b"{}").decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Malformed JSON request body.",
+                    "errors": {"__all__": ["Malformed JSON request body."]},
+                },
+                status=400,
+            )
+    else:
+        raw_data = request.POST.dict()
+
+    try:
+        track, created = import_external_track(raw_data, user=request.user)
+    except ValidationError as exc:
+        error_dict = (
+            exc.message_dict
+            if hasattr(exc, "message_dict")
+            else {"__all__": list(exc.messages)}
+        )
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Please provide valid external track metadata.",
+                "errors": error_dict,
+            },
+            status=400,
+        )
+
+    feeling_url = reverse("music:song_feeling_upsert", args=[track.pk])
+    if (
+        request.POST.get("redirect_to_feeling") == "1"
+        and "application/json" not in (request.headers.get("Accept") or "").lower()
+    ):
+        return redirect(feeling_url)
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "created": created,
+            "track": serialize_track_payload(track),
+            "feeling_url": feeling_url,
+        },
+        status=201 if created else 200,
+    )
+

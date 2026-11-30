@@ -372,3 +372,92 @@
 - Confirmed `docs/ai-work-log.md` remained strictly append-only (Entries 1–10 untouched).
 - Confirmed `.env` was never read, printed, logged, or modified, and no `git add`, `git commit`, or `git push` commands were executed.
 
+
+---
+
+## Entry 12 — Phase 1A: Track Metadata Upgrade & Live Music Search Service
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/audio-player-and-search` (branched from `develop` at `ea3440f`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Extend `music.models.Track` with backward-compatible optional metadata fields (`artwork_url`, `duration_seconds`, `source_provider`, `external_id`, `store_url`) and generate migration `music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py`; implement timeout-protected stdlib iTunes Search API service (`music/services/itunes.py`) with normalized 30-second preview & store attribution metadata; add authenticated `/music/api/search/` GET JSON endpoint and atomic `/music/api/tracks/import/` POST endpoint (`music/views.py`, `music/urls.py`); and add mocked unit tests in `music/tests.py`.
+
+### Deliverables Implemented
+1. **Backward-Compatible `Track` Metadata & Migration (`music/models.py`, `music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py`):**
+   - Added `artwork_url` (`URLField` with `http`/`https` validator), `duration_seconds` (`PositiveIntegerField(default=30)`), `source_provider` (`CharField(max_length=30, default="curator")`), `external_id` (`CharField(max_length=120, blank=True, default="")`), and `store_url` (`URLField` with `http`/`https` validator).
+   - Added conditional `UniqueConstraint` (`music_track_unique_provider_external_id`) on `("source_provider", "external_id")` when `external_id != ""` so external tracks never duplicate while Curator tracks with empty `external_id` remain unrestricted.
+   - Added `safe_artwork_url`, `safe_store_url`, and `provider_attribution` helpers enforcing strict `http`/`https` schemes and Apple Music / iTunes attribution copy.
+2. **Stdlib Apple iTunes Search Service (`music/services/__init__.py`, `music/services/itunes.py`):**
+   - Implemented timeout-protected `search_itunes_tracks(query, limit=12, country="PH")` using `urllib.request`, `urllib.parse`, and `json` with zero external package dependencies.
+   - Normalized track items to `external_id`, `title`, `artist`, `album`, `genre`, `artwork_url`, `preview_url`, `duration_seconds` (30s promotional preview cap), `store_url`, `source_provider="itunes"`, and `attribution="Preview provided by Apple Music / iTunes"`.
+   - Enforced provider capability guardrails: never substitutes demo audio when `previewUrl` is absent, requires a valid `store_url` before exposing `preview_url`, skips HTTP calls on empty queries, and returns graceful structured error envelopes on network timeouts or invalid upstream responses.
+3. **Authenticated Search & Atomic Track Import Endpoints (`music/views.py`, `music/urls.py`):**
+   - Added `@login_required` GET `/music/api/search/?q=<term>` returning normalized JSON (`results`, `count`, `provider`, `status`, `message`) enriched with `catalog_track_id` and `feeling_url` when already in the local catalog.
+   - Added `import_external_track()` and `@login_required` POST `/music/api/tracks/import/` wrapped in `transaction.atomic()` (`select_for_update` + savepoint `IntegrityError` fallback) to validate URLs/attribution and get-or-create a single canonical `Track` so Listeners can attach `SongFeeling` entries to searched tracks seamlessly.
+4. **Mocked Unit Tests (`music/tests.py`) & Context Update (`docs/project-context.md`):**
+   - Added `LiveMusicSearchAndImportTests` (`3` mocked `TestCase` methods; zero live external HTTP calls) covering login enforcement, normalized iTunes JSON & attribution rules, empty query & upstream timeout/error handling, and duplicate-free external track import + `SongFeeling` attachment.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/models.py`
+- `music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py` (new)
+- `music/services/__init__.py` (new)
+- `music/services/itunes.py` (new)
+- `music/views.py`
+- `music/urls.py`
+- `music/tests.py`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 27 tests in 11.071s — OK`** (`16` in `music.tests` + `11` in `config.tests`; `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/models.py music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py music/services/__init__.py music/services/itunes.py music/views.py music/urls.py music/tests.py docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add Track external metadata fields, iTunes search service, and search/import API endpoints"`
+
+
+---
+
+## Entry 13 — Phase 1B: Persistent Midnight Indigo Audio Player & Live Search UI
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/audio-player-and-search` (at `1c5daaf`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Create Midnight Indigo persistent bottom player stylesheet (`static/css/player.css`) and coordinated single-element browser audio controller (`static/js/player.js`); wire the authenticated persistent player bar into `templates/base.html`; replace raw external `preview_url` redirects with in-app `[data-play-track]` buttons or `Preview unavailable` badges across `templates/music/*.html` and `templates/dashboard/listener_dashboard.html`; add Live Music Search & one-click external track import + `SongFeeling` redirection to `templates/music/track_discover.html`; and add automated template/view tests in `music/tests.py`.
+
+### Deliverables Implemented
+1. **Midnight Indigo Persistent Player Stylesheet (`static/css/player.css`):**
+   - Styled fixed bottom player bar (`#101522` base / `#182034` surface, `rgba(148, 163, 184, 0.2)` top border, `#6366f1` indigo controls and range sliders, responsive desktop/mobile layout) with `body.has-empath-player` safe bottom padding (`6.5rem` desktop / `9.25rem` mobile).
+   - Added styles for `[data-play-track]` active highlights, `.empath-preview-unavailable` badges, quick-search chips, accessible live-search status banner, and result cards.
+2. **Coordinated Single-Element Audio Controller (`static/js/player.js`):**
+   - Implemented `window.EmpathPlayer` managing a single shared `<audio id="empath-audio" preload="none">` element with monotonic `selectionId` protection, `loadedmetadata` duration gating, Play/Pause, Replay from `0:00`, Seek scrubbing, Mute toggle, Volume slider, `navigator.mediaSession` integration, and `sessionStorage` state persistence across Django page navigations.
+   - Enforced provider capability guardrails: never substitutes demo audio on missing/broken `preview_url`, handles `NotAllowedError`/`AbortError`/`error` cleanly, and displays `"Preview provided by Apple Music / iTunes"` + `"Open in Apple Music ↗"` (`target="_blank" rel="noopener noreferrer"`) when `provider === "itunes"` or `storeUrl` is set.
+3. **Persistent Player Bar & In-App Playback Wiring (`templates/base.html`, `templates/music/*.html`, `templates/dashboard/listener_dashboard.html`):**
+   - Wired `{% load static %}`, `static/css/player.css`, `body.has-empath-player`, `<section id="empath-player-bar" role="region" aria-label="Music preview player">`, and `<script src="{% static 'js/player.js' %}" defer></script>` for authenticated users in `templates/base.html`.
+   - Replaced raw external `preview_url` redirects with inline `type="button"` `[data-play-track]` controls (or `Preview unavailable` badges when `preview_url` is blank) across `track_discover.html`, `my_feelings_list.html`, `song_feeling_form.html`, `curator_track_list.html`, and `listener_dashboard.html`.
+   - Added the **Live Music Search** section to `templates/music/track_discover.html` (`GET /music/api/search/?q=`, quick-search chips `Taylor Swift`, `The Weeknd`, `Laufey`, `Cup of Joe`, `role="status"` banner, in-app `▶ Play Preview`, and CSRF-protected `POST /music/api/tracks/import/` `+ Add Feeling` flow redirecting directly to `song_feeling_upsert`).
+4. **Automated Template & View Tests (`music/tests.py`) & Context Update (`docs/project-context.md`):**
+   - Added `test_discover_and_views_render_persistent_player_live_search_and_in_app_buttons` verifying the player bar, `player.js`, live search container & chips, `[data-play-track]` buttons, `Preview unavailable` badges, and zero raw external `preview_url` anchor redirects across Listener and Curator views.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `static/css/player.css` (new)
+- `static/js/player.js` (new)
+- `templates/base.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/song_feeling_form.html`
+- `templates/music/curator_track_list.html`
+- `templates/dashboard/listener_dashboard.html`
+- `music/tests.py`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `129 static files copied ... 129 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 28 tests in 8.972s — OK`** (`17` in `music.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add static/css/player.css static/js/player.js templates/base.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/song_feeling_form.html templates/music/curator_track_list.html templates/dashboard/listener_dashboard.html music/tests.py docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add persistent Midnight Indigo audio player and live music search UI"`
+

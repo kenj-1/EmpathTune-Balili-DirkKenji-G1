@@ -91,9 +91,29 @@
                             </div>
                             <div class="d-flex flex-column align-items-end gap-1 ms-2">
                                 <span class="text-muted small">{{ feeling.updated_at|date:"M d" }}</span>
-                                <div class="btn-group btn-group-sm">
-                                    <a href="{% url 'music:song_feeling_upsert' feeling.track.pk %}" class="btn btn-outline-light btn-sm">Edit</a>
-                                    <a href="{% url 'music:song_feeling_delete' feeling.pk %}" class="btn btn-outline-danger btn-sm">Delete</a>
+                                <div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
+                                    {% if feeling.track.safe_preview_url %}
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm empath-play-trigger"
+                                            data-play-track
+                                            data-title="{{ feeling.track.title }}"
+                                            data-artist="{{ feeling.track.artist }}"
+                                            data-album="{{ feeling.track.album }}"
+                                            data-artwork="{{ feeling.track.safe_artwork_url }}"
+                                            data-preview-url="{{ feeling.track.safe_preview_url }}"
+                                            data-provider="{{ feeling.track.source_provider }}"
+                                            data-store-url="{{ feeling.track.safe_store_url }}"
+                                        >
+                                            ▶ Play
+                                        </button>
+                                    {% else %}
+                                        <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
+                                    {% endif %}
+                                    <div class="btn-group btn-group-sm">
+                                        <a href="{% url 'music:song_feeling_upsert' feeling.track.pk %}" class="btn btn-outline-light btn-sm">Edit</a>
+                                        <a href="{% url 'music:song_feeling_delete' feeling.pk %}" class="btn btn-outline-danger btn-sm">Delete</a>
+                                    </div>
                                 </div>
                             </div>
                         </li>
