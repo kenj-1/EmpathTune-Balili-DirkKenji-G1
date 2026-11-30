@@ -1,0 +1,169 @@
+{% extends 'base.html' %}
+
+{% block title %}Listening History | EmpathTune{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <!-- Header Banner -->
+    <div class="col-12">
+        <div class="p-4 rounded-3 border" style="background-color: #182034; border-color: rgba(148, 163, 184, 0.2);">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div>
+                    <span class="badge bg-primary mb-2">Private Listening Log</span>
+                    <h2 class="h3 mb-1">Your Listening History</h2>
+                    <p class="text-muted mb-0">
+                        {{ total_history_count }} tracked listening event{{ total_history_count|pluralize }} across your in-app 30-second song previews
+                    </p>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="{% url 'dashboard:listener' %}" class="btn btn-outline-light btn-sm">← Dashboard</a>
+                    <a href="{% url 'music:sound_profile' %}" class="btn btn-outline-info btn-sm">Sound Profile Insights</a>
+                    <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm">Discover Tracks</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Event Type Filter Pills -->
+    <div class="col-12">
+        <div class="card p-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="small text-muted me-1">Filter by milestone:</span>
+                    <a href="{% url 'music:listening_history' %}"
+                       class="badge rounded-pill text-decoration-none px-3 py-2 {% if not selected_event %}bg-primary text-light{% else %}bg-dark border border-secondary text-light{% endif %}">
+                        All Events
+                    </a>
+                    {% for ev_value, ev_label in event_choices %}
+                        <a href="{% url 'music:listening_history' %}?event={{ ev_value }}"
+                           class="badge rounded-pill text-decoration-none px-3 py-2 {% if selected_event == ev_value %}bg-primary text-light{% else %}bg-dark border border-secondary text-light{% endif %}">
+                            {{ ev_label }}
+                        </a>
+                    {% endfor %}
+                </div>
+                {% if selected_event %}
+                    <a href="{% url 'music:listening_history' %}" class="btn btn-outline-secondary btn-sm">Reset Filter</a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Paginated History Rows -->
+    <div class="col-12">
+        <div class="card p-4">
+            {% if events %}
+                <ul class="list-group list-group-flush">
+                    {% for event in events %}
+                        <li class="list-group-item bg-transparent text-light border-secondary d-flex flex-wrap justify-content-between align-items-center gap-3 px-0 py-3 min-w-0">
+                            <div class="d-flex align-items-start gap-3 min-w-0 flex-grow-1">
+                                <div class="empath-result-card__art flex-shrink-0">
+                                    {% if event.track.safe_artwork_url %}
+                                        <img src="{{ event.track.safe_artwork_url }}" alt="{{ event.track.title }} artwork" loading="lazy">
+                                    {% else %}
+                                        ♪
+                                    {% endif %}
+                                </div>
+                                <div class="min-w-0 flex-grow-1">
+                                    <div class="d-flex flex-wrap align-items-center gap-2 min-w-0">
+                                        <span class="fw-semibold empath-truncate-1" title="{{ event.track.title }}">{{ event.track.title }}</span>
+                                        <span class="text-muted small empath-truncate-1">— {{ event.track.artist }}</span>
+                                        <span class="badge rounded-pill px-2 py-1" style="background-color: #312e81; color: #e0e7ff; border: 1px solid #4f46e5;">
+                                            {{ event.get_event_type_display }}
+                                        </span>
+                                        <span class="badge bg-dark border border-secondary text-muted">
+                                            {{ event.listened_seconds }}s listened
+                                        </span>
+                                    </div>
+                                    {% if event.track.provider_attribution %}
+                                        <div class="empath-result-card__attribution">
+                                            <span class="empath-result-card__attribution-copy">{{ event.track.provider_attribution }}</span>
+                                            {% if event.track.safe_store_url %}
+                                                <span aria-hidden="true">·</span>
+                                                <a href="{{ event.track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Apple Music ↗</a>
+                                            {% endif %}
+                                        </div>
+                                    {% endif %}
+                                    <div class="small text-muted mt-1">{{ event.created_at|date:"M d, Y · h:i A" }}</div>
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-wrap align-items-center gap-2 flex-shrink-0">
+                                {% if event.track.safe_preview_url %}
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm empath-play-trigger"
+                                        data-play-track
+                                        data-track-id="{{ event.track.id }}"
+                                        data-title="{{ event.track.title }}"
+                                        data-artist="{{ event.track.artist }}"
+                                        data-album="{{ event.track.album }}"
+                                        data-artwork="{{ event.track.safe_artwork_url }}"
+                                        data-preview-url="{{ event.track.safe_preview_url }}"
+                                        data-provider="{{ event.track.source_provider }}"
+                                        data-store-url="{{ event.track.safe_store_url }}"
+                                    >
+                                        ▶ Play Preview
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm empath-queue-trigger"
+                                        data-queue-track
+                                        data-track-id="{{ event.track.id }}"
+                                        data-title="{{ event.track.title }}"
+                                        data-artist="{{ event.track.artist }}"
+                                        data-album="{{ event.track.album }}"
+                                        data-artwork="{{ event.track.safe_artwork_url }}"
+                                        data-preview-url="{{ event.track.safe_preview_url }}"
+                                        data-provider="{{ event.track.source_provider }}"
+                                        data-store-url="{{ event.track.safe_store_url }}"
+                                    >
+                                        + Queue
+                                    </button>
+                                {% else %}
+                                    <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
+                                {% endif %}
+                                <a href="{% url 'music:song_feeling_upsert' event.track.pk %}" class="btn btn-outline-light btn-sm">
+                                    {% if event.track_id in saved_feeling_track_ids %}Edit Feeling{% else %}+ Add Feeling{% endif %}
+                                </a>
+                            </div>
+                        </li>
+                    {% endfor %}
+                </ul>
+
+                <!-- Pagination Controls -->
+                {% if is_paginated %}
+                    <nav class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-4 pt-3 border-top border-secondary" aria-label="Listening history pagination">
+                        <span class="small text-muted">
+                            Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+                        </span>
+                        <div class="btn-group btn-group-sm">
+                            {% if page_obj.has_previous %}
+                                <a href="?page={{ page_obj.previous_page_number }}{% if selected_event %}&amp;event={{ selected_event }}{% endif %}" class="btn btn-outline-light">← Previous</a>
+                            {% else %}
+                                <button type="button" class="btn btn-outline-secondary" disabled>← Previous</button>
+                            {% endif %}
+
+                            {% if page_obj.has_next %}
+                                <a href="?page={{ page_obj.next_page_number }}{% if selected_event %}&amp;event={{ selected_event }}{% endif %}" class="btn btn-outline-light">Next →</a>
+                            {% else %}
+                                <button type="button" class="btn btn-outline-secondary" disabled>Next →</button>
+                            {% endif %}
+                        </div>
+                    </nav>
+                {% endif %}
+            {% else %}
+                <div class="text-center py-4">
+                    <h5 class="mb-2">No listening events found</h5>
+                    {% if selected_event %}
+                        <p class="text-muted mb-3">No events matched the selected milestone filter.</p>
+                        <a href="{% url 'music:listening_history' %}" class="btn btn-outline-light btn-sm">Show All Events</a>
+                    {% else %}
+                        <p class="text-muted mb-3">Play any 30-second preview in Discover or your Dashboard to start building your listening history.</p>
+                        <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm">Discover Tracks</a>
+                    {% endif %}
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

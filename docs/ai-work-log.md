@@ -567,3 +567,55 @@
   - `git add music/services/__init__.py music/services/mood_nlp.py music/services/recommender.py music/views.py music/urls.py templates/base.html templates/music/partials/mood_chat_card.html templates/dashboard/listener_dashboard.html templates/music/track_discover.html static/js/player.js static/js/mood_chat.js static/css/player.css music/tests.py dashboard/tests.py docs/project-context.md docs/ai-work-log.md`
   - `git commit -m "feat: add adaptive micro-feedback check-ins, English/Taglish mood NLP, and personal-meaning mood chat"`
 
+
+
+---
+
+## Entry 16 — Phase 4: Sound Profile Insights, Listening History & UI Polish (WBS 1.5)
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/sound-profile-insights` (fast-forwarded onto `origin/develop` at `629bcd7`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Add `SoundProfileInsightsView` (`/music/insights/`, `music:sound_profile`) and `templates/music/sound_profile.html`; add `ListeningHistoryListView` (`/music/history/`, `music:listening_history`) with `?event=` filtering and pagination (`paginate_by = 20`) and `templates/music/listening_history.html`; add atomic `POST /music/api/tracks/<int:track_id>/toggle-favorite/` endpoint and quick filter pills + inline favorite toggle buttons in `templates/music/my_feelings_list.html`; wire Sound Profile and History links into `templates/base.html` and `templates/dashboard/listener_dashboard.html`; refine 3-zone bottom player bar & card truncation (`static/css/player.css`, `templates/base.html`, `templates/music/track_discover.html`) preserving `#gentle-check-in` and the Up Next queue panel; and add automated Phase 4 tests in `music/tests.py` plus update `README.md` and `docs/project-context.md`.
+
+### Deliverables Implemented
+1. **Personal Sound Profile Insights (`music/views.py`, `music/urls.py`, `templates/music/sound_profile.html`):**
+   - Added `SoundProfileInsightsView` (`ListenerRequiredMixin`, `TemplateView`) at `/music/insights/` (`music:sound_profile`) scoped strictly to `request.user`'s `SongFeeling` (`select_related("track").prefetch_related("moods", "track__moods")`) and `ListeningEvent` (`select_related("track").prefetch_related("track__moods")`) records.
+   - Computed saved meanings count, favorites count, meaningful listens, completed listens, total listening minutes, pure-CSS 6-mood distribution progress bars (`count` + `percentage` across `love`, `sad`, `calm`, `focus`, `happy`, `energy`), and top resonated tracks with **▶ Play Preview**, **+ Queue**, one-click **★ Favorite** toggle, and **Edit Feeling** actions.
+2. **Paginated Listening History (`music/views.py`, `music/urls.py`, `templates/music/listening_history.html`):**
+   - Added `ListeningHistoryListView` (`ListenerRequiredMixin`, `ListView`, `paginate_by = 20`) at `/music/history/` (`music:listening_history`) scoped strictly to `ListeningEvent.objects.filter(listener=request.user).select_related("track").prefetch_related("track__moods")` with `?event=` milestone filtering (`play_start`, `meaningful_listen`, `completion`, `early_skip`, `replay`).
+3. **One-Click Favorite Toggle & Favorites/Mood Filter Pills (`music/views.py`, `music/urls.py`, `templates/music/my_feelings_list.html`, `static/js/player.js`):**
+   - Added `POST /music/api/tracks/<int:track_id>/toggle-favorite/` (`api_track_toggle_favorite`, `@login_required`, `transaction.atomic()`) creating or flipping `SongFeeling.is_favorite` for `request.user` and returning JSON (`track_id`, `is_favorite`, `favorites_count`).
+   - Added `?favorites=1` and `?mood=<slug>` quick filter pills and inline `[data-toggle-favorite]` buttons in `templates/music/my_feelings_list.html` with delegated live state updates in `static/js/player.js`.
+4. **Navigation Wiring & Conflict-Free 3-Zone Player / Card Polish (`templates/base.html`, `dashboard/views.py`, `templates/dashboard/listener_dashboard.html`, `templates/music/track_discover.html`, `static/css/player.css`):**
+   - Wired **Sound Profile** (`/music/insights/`) and **History** (`/music/history/`) links into the Listener navbar in `templates/base.html`, `templates/dashboard/listener_dashboard.html`, and `templates/music/track_discover.html`.
+   - Polished the balanced 3-zone Midnight Indigo player bar (`Previous` / `Replay` / `Play-Pause` / `Next` + status pill above `0:00` — Seek — `0:30`, `min-width: 0` card truncation, equal-height card footers) while preserving `#gentle-check-in` and `#empath-queue-panel` intact.
+5. **Automated Phase 4 Tests & Documentation (`music/tests.py`, `README.md`, `docs/project-context.md`):**
+   - Added `SoundProfileAndHistoryPhase4Tests` (`4` comprehensive test methods in `music/tests.py`), bringing the automated test suite from `38` to `42` passing tests, and updated `README.md` and `docs/project-context.md`.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/views.py`
+- `music/urls.py`
+- `dashboard/views.py`
+- `templates/base.html`
+- `templates/dashboard/listener_dashboard.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/sound_profile.html` (new)
+- `templates/music/listening_history.html` (new)
+- `static/js/player.js`
+- `static/css/player.css`
+- `music/tests.py`
+- `README.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `130 static files copied ... 130 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 42 tests in 12.526s — OK`** (`29` in `music.tests` + `2` in `dashboard.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/views.py music/urls.py dashboard/views.py templates/base.html templates/dashboard/listener_dashboard.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/sound_profile.html templates/music/listening_history.html static/js/player.js static/css/player.css music/tests.py README.md docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add personal Sound Profile insights, paginated listening history, and favorite toggle"`
+

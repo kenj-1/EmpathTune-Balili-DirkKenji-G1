@@ -38,6 +38,7 @@ def listener_dashboard(request):
     meaningful_listens_count = user_events_qs.filter(
         event_type=ListeningEvent.EventType.MEANINGFUL_LISTEN
     ).count()
+    total_events_count = user_events_qs.count()
     available_tracks_count = Track.objects.count()
     recent_feelings = user_feelings_qs[:5]
     recent_listening_events = user_events_qs[:6]
@@ -49,6 +50,7 @@ def listener_dashboard(request):
             "saved_meanings_count": saved_meanings_count,
             "favorites_count": favorites_count,
             "meaningful_listens_count": meaningful_listens_count,
+            "total_events_count": total_events_count,
             "available_tracks_count": available_tracks_count,
         },
         "saved_meanings_count": saved_meanings_count,

@@ -537,7 +537,7 @@
             currentTimeEl.textContent = "0:00";
         }
         if (durationEl) {
-            durationEl.textContent = "--:--";
+            durationEl.textContent = "0:30";
         }
         if (seekEl) {
             seekEl.value = "0";
@@ -1412,6 +1412,64 @@
             event.preventDefault();
             var playNextOpt = queueTrigger.getAttribute("data-queue-next") === "1";
             enqueueTrack(readDatasetTrack(queueTrigger), { next: playNextOpt });
+            return;
+        }
+
+        var favTrigger = event.target.closest("[data-toggle-favorite]");
+        if (favTrigger && !favTrigger.disabled) {
+            event.preventDefault();
+            var favUrl = favTrigger.getAttribute("data-favorite-url") || "";
+            var favTrackId = favTrigger.getAttribute("data-track-id") || "";
+            if (!favUrl) {
+                return;
+            }
+            favTrigger.disabled = true;
+            fetch(favUrl, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    Accept: "application/json",
+                    "X-CSRFToken": getCsrfToken(),
+                },
+            })
+                .then(function (resp) {
+                    if (!resp.ok) {
+                        throw new Error("HTTP " + resp.status);
+                    }
+                    return resp.json();
+                })
+                .then(function (data) {
+                    var isFav = Boolean(data && data.is_favorite);
+                    var selector = favTrackId
+                        ? '[data-toggle-favorite][data-track-id="' + favTrackId + '"]'
+                        : null;
+                    var buttons = selector ? document.querySelectorAll(selector) : [favTrigger];
+                    for (var i = 0; i < buttons.length; i += 1) {
+                        buttons[i].classList.toggle("is-favorite", isFav);
+                        buttons[i].setAttribute("aria-pressed", isFav ? "true" : "false");
+                        buttons[i].textContent = isFav ? "★ Favorited" : "☆ Favorite";
+                    }
+                    if (favTrackId) {
+                        var badges = document.querySelectorAll(
+                            '[data-favorite-badge="' + favTrackId + '"]'
+                        );
+                        for (var bIdx = 0; bIdx < badges.length; bIdx += 1) {
+                            badges[bIdx].hidden = !isFav;
+                        }
+                    }
+                    if (data && typeof data.favorites_count === "number") {
+                        var totals = document.querySelectorAll("[data-favorites-total]");
+                        for (var tIdx = 0; tIdx < totals.length; tIdx += 1) {
+                            totals[tIdx].textContent = String(data.favorites_count);
+                        }
+                    }
+                })
+                .catch(function () {
+                    setStatus("Could not update favorite status", true);
+                })
+                .finally(function () {
+                    favTrigger.disabled = false;
+                });
         }
     });
 
