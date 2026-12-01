@@ -265,6 +265,26 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - Added `EndToEndLifecycleAndSecurityPhase5Tests` (`2` integration/security test methods in `music/tests.py`) and `test_cold_start_new_listener_zero_state_and_curator_rbac_on_dashboard` (`1` test method in `dashboard/tests.py`), bringing the total automated suite to **`45/45` passing tests**.
   - Created `docs/RELEASE_QA_CHECKLIST.md` with stack verification, complete PD1–PD3 + Phases 1–5 feature matrix, Curator & Listener live demo walkthrough, and pre-release Gitflow/security checklist.
 
+---
+
+## 11. Feature Branch: `feature/db-auto-fallback-and-bootstrap-admin` (Branched from `develop`)
+
+### Automatic Database Fallback (`network` Supabase → `local` SQLite) & Superuser Bootstrap (Complete)
+
+- **Automatic Database Fallback & Backend Diagnostics (`config/database.py`, `config/settings.py`):**
+  - Updated `resolve_db_mode()` and `resolve_database_configuration()` (`DatabaseResolution` dataclass) to support case-insensitive `EMPATH_DB_MODE`:
+    - `"auto"` (new default when unset, blank, or `"auto"`): Attempts **Supabase PostgreSQL** first (supporting `EMPATH_DB_HOST`/`PORT`/`NAME`/`USER`/`PASSWORD` or `DATABASE_URL` on Session Pooler port `5432`, strictly rejecting Transaction Pooler port `6543`) via `check_postgres_reachability()` (`EMPATH_DB_FALLBACK_TIMEOUT`, default `3` seconds). When configured and reachable, uses `django.db.backends.postgresql` (`CONN_HEALTH_CHECKS=True`, `sslmode="require"`); when credentials are missing/placeholders or the TCP/PostgreSQL handshake fails/times out, prints a non-secret warning and automatically falls back to `django.db.backends.sqlite3` (`BASE_DIR / "db.sqlite3"`).
+    - `"postgres"` / `"postgresql"` / `"supabase"`: Strict Supabase PostgreSQL mode with fail-fast `ImproperlyConfigured` validation and no silent fallback.
+    - `"local"` / `"sqlite"` / `"sqlite3"`: Immediate offline SQLite mode without network connection probes.
+  - Exposed `DB_MODE`, `ACTIVE_DB_BACKEND` (`"postgresql"` vs `"sqlite3"`), `DB_FALLBACK_ACTIVE`, and `DB_FALLBACK_REASON` on `config/settings.py` alongside `get_active_database_summary()`.
+- **Environment-Driven Superuser Bootstrap & Retrieval (`accounts/management/commands/bootstrap_superuser.py`, `accounts/apps.py`):**
+  - Added `py manage.py bootstrap_superuser` reading `EMPATH_BOOTSTRAP_ADMIN_USERNAME` (`BOOTSTRAP_ADMIN_USERNAME`, default `"admin"`), `EMPATH_BOOTSTRAP_ADMIN_EMAIL` (`BOOTSTRAP_ADMIN_EMAIL`, default `"admin@empathtune.local"`), and `EMPATH_BOOTSTRAP_ADMIN_PASSWORD` (`BOOTSTRAP_ADMIN_PASSWORD`).
+  - Idempotently creates or syncs the `accounts.User` superuser (`role="curator"`, `is_superuser=True`, `is_staff=True`, `is_active=True`) inside `transaction.atomic()` and prints a secret-free status summary (active DB engine, fallback state, username, email, role, `is_superuser`, and stored `User` / `MoodTag` / `Track` counts).
+  - Connected a `post_migrate` signal in `AccountsConfig.ready()` (skipping `test` runs automatically) so `py manage.py migrate` runs the idempotent superuser bootstrap whenever `EMPATH_BOOTSTRAP_ADMIN_PASSWORD` (or `BOOTSTRAP_ADMIN_PASSWORD`) is configured.
+- **Documentation & Automated Tests (`.env.example`, `README.md`, `config/tests.py`, `accounts/tests.py`):**
+  - Documented `EMPATH_DB_MODE=auto`, `EMPATH_DB_FALLBACK_TIMEOUT=3`, and blank `EMPATH_BOOTSTRAP_ADMIN_*` placeholders in `.env.example` and `README.md`.
+  - Expanded automated unit tests to **`50/50` passing tests** (`14` in `config/tests.py` + `2` in `accounts/tests.py` + `3` in `dashboard/tests.py` + `31` in `music/tests.py`).
+
 
 
 

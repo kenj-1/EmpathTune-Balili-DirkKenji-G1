@@ -1,3 +1,4 @@
+import io
 import os
 from pathlib import Path
 import runpy
@@ -11,7 +12,10 @@ from django.test import SimpleTestCase
 from config.database import (
     DEFAULT_CONNECT_TIMEOUT,
     build_databases,
+    check_postgres_reachability,
+    resolve_database_configuration,
     resolve_db_mode,
+    resolve_fallback_timeout,
 )
 from config.settings import (
     build_allowed_hosts,
@@ -21,11 +25,12 @@ from config.settings import (
 
 
 class DatabaseConfigValidationTests(SimpleTestCase):
-    """Unit tests for EMPATH_DB_MODE resolution and fail-fast Supabase config checks."""
+    """Unit tests for EMPATH_DB_MODE ('auto', 'postgres', 'local'), fallback, and Supabase checks."""
 
     @staticmethod
     def _valid_postgres_env(**overrides: str) -> dict[str, str]:
         env = {
+            "EMPATH_DB_MODE": "postgres",
             "EMPATH_DB_HOST": "aws-0-ap-southeast-1.pooler.supabase.com",
             "EMPATH_DB_PORT": "5432",
             "EMPATH_DB_NAME": "postgres",
@@ -35,24 +40,40 @@ class DatabaseConfigValidationTests(SimpleTestCase):
         env.update(overrides)
         return env
 
-    def test_db_mode_defaults_to_postgres_when_unset_or_blank(self):
-        """Unset, blank, and postgres-alias EMPATH_DB_MODE values resolve to PostgreSQL."""
-        base_dir = Path("/tmp/empathtune-test")
+    def test_db_mode_defaults_to_auto_and_selects_postgres_when_reachable(self):
+        """Unset, blank, and 'auto' EMPATH_DB_MODE resolve to 'auto' and use PostgreSQL when reachable."""
+        base_dir = Path("/tmp/empathtune-auto-pg")
 
         for mode_env in (
             {},
             {"EMPATH_DB_MODE": ""},
             {"EMPATH_DB_MODE": "   "},
-            {"EMPATH_DB_MODE": "postgres"},
-            {"EMPATH_DB_MODE": "POSTGRESQL"},
-            {"EMPATH_DB_MODE": "supabase"},
+            {"EMPATH_DB_MODE": "auto"},
+            {"EMPATH_DB_MODE": "AUTO"},
         ):
             with self.subTest(mode_env=mode_env):
                 env = self._valid_postgres_env(**mode_env)
-                self.assertEqual(resolve_db_mode(env), "postgres")
+                if "EMPATH_DB_MODE" not in mode_env:
+                    env.pop("EMPATH_DB_MODE", None)
 
-                databases = build_databases(env, base_dir=base_dir)
-                default_db = databases["default"]
+                self.assertEqual(resolve_db_mode(env), "auto")
+                with patch(
+                    "config.database.check_postgres_reachability",
+                    return_value=(True, ""),
+                ) as mock_probe:
+                    resolution = resolve_database_configuration(
+                        env,
+                        base_dir=base_dir,
+                        emit_warning=False,
+                    )
+
+                mock_probe.assert_called_once()
+                self.assertEqual(resolution.requested_mode, "auto")
+                self.assertEqual(resolution.active_backend, "postgresql")
+                self.assertFalse(resolution.used_fallback)
+                self.assertEqual(resolution.fallback_reason, "")
+
+                default_db = resolution.databases["default"]
                 self.assertEqual(default_db["ENGINE"], "django.db.backends.postgresql")
                 self.assertEqual(default_db["PORT"], "5432")
                 self.assertTrue(default_db["CONN_HEALTH_CHECKS"])
@@ -62,6 +83,122 @@ class DatabaseConfigValidationTests(SimpleTestCase):
                     DEFAULT_CONNECT_TIMEOUT,
                 )
 
+        # Verify DATABASE_URL is also supported cleanly in auto/postgres modes
+        url_env = {
+            "EMPATH_DB_MODE": "auto",
+            "DATABASE_URL": (
+                "postgresql://postgres.demoexample12345:url-only-secret"
+                "@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres"
+            ),
+        }
+        with patch(
+            "config.database.check_postgres_reachability",
+            return_value=(True, ""),
+        ):
+            url_res = resolve_database_configuration(url_env, base_dir=base_dir, emit_warning=False)
+        self.assertEqual(url_res.active_backend, "postgresql")
+        self.assertEqual(url_res.databases["default"]["USER"], "postgres.demoexample12345")
+        self.assertEqual(url_res.databases["default"]["PORT"], "5432")
+
+    def test_auto_mode_falls_back_to_sqlite_when_unconfigured_or_placeholder(self):
+        """EMPATH_DB_MODE=auto falls back to local SQLite with a secret-free warning when unconfigured."""
+        base_dir = Path("/tmp/empathtune-auto-unconfigured")
+        cases = [
+            {"EMPATH_DB_MODE": "auto"},
+            {
+                "EMPATH_DB_MODE": "auto",
+                "EMPATH_DB_HOST": "aws-0-ap-southeast-1.pooler.supabase.com",
+                "EMPATH_DB_PORT": "5432",
+                "EMPATH_DB_NAME": "postgres",
+                "EMPATH_DB_USER": "postgres.your-project-ref",
+                "EMPATH_DB_PASSWORD": "my-hidden-your-database-password-token",
+            },
+        ]
+
+        for env in cases:
+            with self.subTest(env_keys=sorted(env.keys())):
+                stderr_buf = io.StringIO()
+                with patch("sys.stderr", stderr_buf):
+                    resolution = resolve_database_configuration(
+                        env,
+                        base_dir=base_dir,
+                        emit_warning=True,
+                    )
+
+                warning_text = stderr_buf.getvalue()
+                self.assertEqual(resolution.requested_mode, "auto")
+                self.assertEqual(resolution.active_backend, "sqlite3")
+                self.assertTrue(resolution.used_fallback)
+                self.assertEqual(
+                    resolution.databases["default"]["ENGINE"],
+                    "django.db.backends.sqlite3",
+                )
+                self.assertEqual(
+                    resolution.databases["default"]["NAME"],
+                    base_dir / "db.sqlite3",
+                )
+                self.assertIn("WARNING", warning_text)
+                self.assertIn("falling back to local SQLite", warning_text)
+                self.assertNotIn("my-hidden-your-database-password-token", warning_text)
+                self.assertNotIn(
+                    "my-hidden-your-database-password-token",
+                    resolution.fallback_reason,
+                )
+
+    def test_auto_mode_falls_back_to_sqlite_when_network_unreachable(self):
+        """EMPATH_DB_MODE=auto falls back to SQLite when socket/handshake reachability fails."""
+        base_dir = Path("/tmp/empathtune-auto-offline")
+        env = self._valid_postgres_env(
+            EMPATH_DB_MODE="auto",
+            EMPATH_DB_FALLBACK_TIMEOUT="2",
+            EMPATH_DB_PASSWORD="super-secret-live-password-999",
+        )
+        self.assertEqual(resolve_fallback_timeout(env), 2.0)
+
+        # Verify check_postgres_reachability catches socket TimeoutError without leaking secrets
+        with patch("socket.create_connection", side_effect=TimeoutError("timed out")):
+            ok, reason = check_postgres_reachability(
+                {
+                    "host": env["EMPATH_DB_HOST"],
+                    "port": "5432",
+                    "name": "postgres",
+                    "user": env["EMPATH_DB_USER"],
+                    "password": env["EMPATH_DB_PASSWORD"],
+                },
+                timeout_seconds=2.0,
+            )
+        self.assertFalse(ok)
+        self.assertIn("timed out", reason)
+        self.assertNotIn("super-secret-live-password-999", reason)
+
+        stderr_buf = io.StringIO()
+        with (
+            patch("socket.create_connection", side_effect=OSError("Network unreachable")),
+            patch("sys.stderr", stderr_buf),
+        ):
+            resolution = resolve_database_configuration(env, base_dir=base_dir, emit_warning=True)
+
+        self.assertEqual(resolution.active_backend, "sqlite3")
+        self.assertTrue(resolution.used_fallback)
+        self.assertIn("OSError", resolution.fallback_reason)
+        self.assertNotIn("super-secret-live-password-999", stderr_buf.getvalue())
+
+    def test_strict_postgres_mode_requires_valid_config_without_fallback(self):
+        """EMPATH_DB_MODE=postgres/postgresql/supabase enforces PostgreSQL without silent SQLite fallback."""
+        base_dir = Path("/tmp/empathtune-strict-pg")
+
+        for pg_alias in ("postgres", "POSTGRESQL", "supabase"):
+            with self.subTest(pg_alias=pg_alias):
+                env = self._valid_postgres_env(EMPATH_DB_MODE=pg_alias)
+                self.assertEqual(resolve_db_mode(env), "postgres")
+                with patch("config.database.check_postgres_reachability") as mock_probe:
+                    databases = build_databases(env, base_dir=base_dir)
+                mock_probe.assert_not_called()
+                self.assertEqual(
+                    databases["default"]["ENGINE"],
+                    "django.db.backends.postgresql",
+                )
+
     def test_postgres_port_defaults_to_5432_when_blank(self):
         """When EMPATH_DB_PORT is omitted or blank, PostgreSQL defaults to Session Pooler 5432."""
         env = self._valid_postgres_env(EMPATH_DB_PORT="")
@@ -69,10 +206,10 @@ class DatabaseConfigValidationTests(SimpleTestCase):
         self.assertEqual(default_db["PORT"], "5432")
 
     def test_local_mode_uses_sqlite_without_requiring_supabase_credentials(self):
-        """EMPATH_DB_MODE=local switches to SQLite even if Supabase credentials are absent."""
+        """EMPATH_DB_MODE=local/sqlite/sqlite3 switches immediately to SQLite without network probes."""
         base_dir = Path("/tmp/empathtune-local")
 
-        for local_value in ("local", "LOCAL", "sqlite"):
+        for local_value in ("local", "LOCAL", "sqlite", "sqlite3"):
             with self.subTest(local_value=local_value):
                 env = {
                     "EMPATH_DB_MODE": local_value,
@@ -80,7 +217,9 @@ class DatabaseConfigValidationTests(SimpleTestCase):
                     "EMPATH_DB_PASSWORD": "your-database-password",
                 }
                 self.assertEqual(resolve_db_mode(env), "local")
-                default_db = build_databases(env, base_dir=base_dir)["default"]
+                with patch("config.database.check_postgres_reachability") as mock_probe:
+                    default_db = build_databases(env, base_dir=base_dir)["default"]
+                mock_probe.assert_not_called()
                 self.assertEqual(default_db["ENGINE"], "django.db.backends.sqlite3")
                 self.assertEqual(default_db["NAME"], base_dir / "db.sqlite3")
 
@@ -93,15 +232,17 @@ class DatabaseConfigValidationTests(SimpleTestCase):
             build_databases(self._valid_postgres_env(EMPATH_DB_MODE="mysql"))
 
     def test_transaction_pooler_port_6543_is_rejected(self):
-        """Supabase transaction pooler port 6543 is rejected in favor of Session Pooler 5432."""
-        env = self._valid_postgres_env(EMPATH_DB_PORT="6543")
-        with self.assertRaises(ImproperlyConfigured) as ctx:
-            build_databases(env)
+        """Supabase transaction pooler port 6543 is rejected in both postgres and auto modes."""
+        for mode in ("postgres", "auto"):
+            with self.subTest(mode=mode):
+                env = self._valid_postgres_env(EMPATH_DB_MODE=mode, EMPATH_DB_PORT="6543")
+                with self.assertRaises(ImproperlyConfigured) as ctx:
+                    build_databases(env)
 
-        message = str(ctx.exception)
-        self.assertIn("6543", message)
-        self.assertIn("Session Pooler", message)
-        self.assertIn("5432", message)
+                message = str(ctx.exception)
+                self.assertIn("6543", message)
+                self.assertIn("Session Pooler", message)
+                self.assertIn("5432", message)
 
     def test_invalid_non_numeric_port_is_rejected(self):
         """Non-numeric or out-of-range EMPATH_DB_PORT values raise ImproperlyConfigured."""
@@ -113,8 +254,8 @@ class DatabaseConfigValidationTests(SimpleTestCase):
                 ):
                     build_databases(self._valid_postgres_env(EMPATH_DB_PORT=bad_port))
 
-    def test_missing_required_supabase_env_vars_fail_fast(self):
-        """Missing or blank EMPATH_DB_* variables raise ImproperlyConfigured naming the missing keys."""
+    def test_missing_required_supabase_env_vars_fail_fast_in_strict_postgres_mode(self):
+        """Missing or blank EMPATH_DB_* variables raise ImproperlyConfigured in strict postgres mode."""
         with self.assertRaises(ImproperlyConfigured) as ctx:
             build_databases({"EMPATH_DB_MODE": "postgres", "EMPATH_DB_HOST": "   "})
 
@@ -127,8 +268,8 @@ class DatabaseConfigValidationTests(SimpleTestCase):
         ):
             self.assertIn(required_key, message)
 
-    def test_placeholder_supabase_credentials_fail_fast(self):
-        """Template placeholders (your-project-ref, YOUR_ACTUAL_PROJECT_REF, your-database-password) fail fast."""
+    def test_placeholder_supabase_credentials_fail_fast_in_strict_postgres_mode(self):
+        """Template placeholders fail fast in strict postgres mode without echoing secret values."""
         cases = [
             (
                 "EMPATH_DB_USER",
@@ -185,7 +326,7 @@ class RenderProductionSettingsTests(SimpleTestCase):
             ],
         )
 
-        # Verify end-to-end execution of config/settings.py under Render production env vars
+        # Verify end-to-end execution of config/settings.py exposing ACTIVE_DB_BACKEND
         settings_path = Path(settings.BASE_DIR) / "config" / "settings.py"
         isolated_env = {
             "EMPATH_SECRET_KEY": "unit-test-only-secret-key",
@@ -197,6 +338,8 @@ class RenderProductionSettingsTests(SimpleTestCase):
             loaded_settings = runpy.run_path(str(settings_path))
 
         self.assertFalse(loaded_settings["DEBUG"])
+        self.assertEqual(loaded_settings["ACTIVE_DB_BACKEND"], "sqlite3")
+        self.assertFalse(loaded_settings["DB_FALLBACK_ACTIVE"])
         self.assertIn("empathtune-live.onrender.com", loaded_settings["ALLOWED_HOSTS"])
         self.assertIn(
             "https://empathtune-live.onrender.com",
@@ -231,11 +374,8 @@ class RenderProductionSettingsTests(SimpleTestCase):
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_base = Path(tmp_dir)
-            # Clean build without static/ folder does not fail or include nonexistent path
             self.assertEqual(build_staticfiles_dirs(tmp_base), [])
 
-            # When static/ exists, it is automatically included
             static_dir = tmp_base / "static"
             static_dir.mkdir()
             self.assertEqual(build_staticfiles_dirs(tmp_base), [static_dir])
-

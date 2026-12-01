@@ -3,7 +3,11 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-from config.database import build_databases, resolve_db_mode
+from config.database import (
+    build_databases,
+    resolve_database_configuration,
+    resolve_db_mode,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -105,9 +109,13 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-# Database Configuration (Supabase PostgreSQL Default, Optional Local Mode via EMPATH_DB_MODE)
-DB_MODE = resolve_db_mode(os.environ)
-DATABASES = build_databases(os.environ, BASE_DIR)
+# Database Configuration ('auto' tries Supabase PostgreSQL 5432 first, falls back to local SQLite)
+_DB_RESOLUTION = resolve_database_configuration(os.environ, BASE_DIR)
+DB_MODE = _DB_RESOLUTION.requested_mode
+DATABASES = _DB_RESOLUTION.databases
+ACTIVE_DB_BACKEND = _DB_RESOLUTION.active_backend
+DB_FALLBACK_ACTIVE = _DB_RESOLUTION.used_fallback
+DB_FALLBACK_REASON = _DB_RESOLUTION.fallback_reason
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
