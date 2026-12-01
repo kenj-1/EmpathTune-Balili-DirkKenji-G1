@@ -1,28 +1,25 @@
 {% extends 'base.html' %}
 
-{% block title %}{% if is_update %}Edit Personal Meaning{% else %}Log Personal Meaning{% endif %} | EmpathTune{% endblock %}
-{% block topbar_heading %}{% if is_update %}Edit Personal Meaning{% else %}Log Personal Meaning{% endif %}{% endblock %}
+{% block title %}{% if is_update %}Edit Song Meaning{% else %}Log Song Meaning{% endif %} | EmpathTune{% endblock %}
+{% block topbar_heading %}{% if is_update %}Edit Meaning{% else %}Log Meaning{% endif %}{% endblock %}
 
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-md-9 col-lg-8">
-        <div class="card p-4 p-md-5">
-            <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4 pb-3 border-bottom border-secondary">
+        <div class="card">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 pb-3 border-bottom border-secondary">
                 <div>
-                    <span class="empath-badge-eyebrow mb-2">♡ Personal Song Journal</span>
-                    <h1 class="h4 fw-bold mb-1">
-                        {% if is_update %}Update Your Meaning{% else %}How Does This Song Feel to You?{% endif %}
+                    <span class="empath-badge-eyebrow mb-2">♡ Song Meaning</span>
+                    <h1 class="h4 fw-bold mb-0">
+                        {% if is_update %}Edit Song Meaning{% else %}Log Song Meaning{% endif %}
                     </h1>
-                    <p class="text-muted small mb-0">
-                        Your personal mood tags and reflection note are private to your Listener account
-                    </p>
                 </div>
                 <a href="{% url 'music:track_discover' %}" class="btn btn-outline-light btn-sm btn-pill px-3">
-                    ← Back to Discover
+                    ← Discover
                 </a>
             </div>
 
-            <!-- Target Track Summary Card -->
+            <!-- Target Track Summary -->
             <div class="empath-inset-box mb-4">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                     <div class="d-flex align-items-center gap-3 min-w-0">
@@ -34,20 +31,20 @@
                             {% endif %}
                         </div>
                         <div class="min-w-0">
-                            <div class="fw-bold fs-5 text-light empath-truncate-1" title="{{ track.title }}">{{ track.title }}</div>
-                            <div class="text-muted small empath-truncate-1">{{ track.artist }}{% if track.album %} — {{ track.album }}{% endif %}</div>
+                            <div class="fw-bold text-light empath-truncate-1" title="{{ track.title }}">{{ track.title }}</div>
+                            <div class="text-muted small empath-truncate-1">{{ track.artist }}{% if track.album %} · {{ track.album }}{% endif %}</div>
                             {% if track.provider_attribution %}
                                 <div class="empath-result-card__attribution mt-1">
                                     <span class="empath-result-card__attribution-copy">{{ track.provider_attribution }}</span>
                                     {% if track.safe_store_url %}
                                         <span aria-hidden="true">·</span>
-                                        <a href="{{ track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Open in Apple Music ↗</a>
+                                        <a href="{{ track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Apple Music ↗</a>
                                     {% endif %}
                                 </div>
                             {% endif %}
                         </div>
                     </div>
-                    <div class="d-flex flex-wrap align-items-center gap-2">
+                    <div class="d-flex flex-wrap align-items-center gap-1">
                         {% if track.safe_preview_url %}
                             <button
                                 type="button"
@@ -62,7 +59,7 @@
                                 data-provider="{{ track.source_provider }}"
                                 data-store-url="{{ track.safe_store_url }}"
                             >
-                                ▶ Play Preview
+                                ▶ Play
                             </button>
                             <button
                                 type="button"
@@ -86,7 +83,6 @@
                 </div>
                 {% if track.moods.all %}
                     <div class="mt-3 pt-2 border-top border-secondary d-flex flex-wrap align-items-center gap-1">
-                        <span class="text-muted small me-1">Curator Moods:</span>
                         {% for mood in track.moods.all %}
                             <span class="empath-mood-tag">
                                 {{ mood.icon }} {{ mood.label }}
@@ -109,7 +105,7 @@
 
                 <div class="mb-4">
                     <label class="form-label d-block mb-2">
-                        Personal Mood Tags <span class="text-muted small fw-normal">(Select up to 3)</span>
+                        Mood Tags <span class="text-muted small fw-normal">(up to 3)</span>
                     </label>
                     <div class="row g-2">
                         {% for checkbox in form.moods %}
@@ -121,7 +117,6 @@
                             </div>
                         {% endfor %}
                     </div>
-                    <div class="form-text small mt-2">{{ form.moods.help_text }}</div>
                     {% for error in form.moods.errors %}
                         <div class="empath-field-error">{{ error }}</div>
                     {% endfor %}
@@ -129,12 +124,9 @@
 
                 <div class="mb-4">
                     <label class="form-label" for="{{ form.note.id_for_label }}">
-                        Personal Reflection / Memory Note
+                        Reflection Note <span class="text-muted small fw-normal">(max 240 chars)</span>
                     </label>
                     {{ form.note }}
-                    <div class="form-text small">
-                        Provide at least 1 mood tag above or write a reflection note here (max 240 characters).
-                    </div>
                     {% for error in form.note.errors %}
                         <div class="empath-field-error">{{ error }}</div>
                     {% endfor %}
@@ -143,7 +135,7 @@
                 <div class="mb-4">
                     <label class="empath-check-tile d-inline-flex px-3">
                         {{ form.is_favorite }}
-                        <span class="form-check-label fw-semibold small" style="color: var(--warning-soft);">★ Mark as a Personal Favorite Track</span>
+                        <span class="form-check-label fw-semibold small" style="color: var(--warning-soft);">★ Favorite Track</span>
                     </label>
                     {% for error in form.is_favorite.errors %}
                         <div class="empath-field-error">{{ error }}</div>
@@ -155,13 +147,11 @@
                         <a href="{% url 'music:my_feelings_list' %}" class="btn btn-outline-secondary btn-pill px-4">Cancel</a>
                         {% if is_update and feeling %}
                             <a href="{% url 'music:song_feeling_delete' feeling.pk %}" class="btn btn-outline-danger btn-pill px-3">
-                                Delete Meaning
+                                Delete
                             </a>
                         {% endif %}
                     </div>
-                    <button type="submit" class="btn btn-primary btn-pill px-4">
-                        {% if is_update %}Save Changes{% else %}Save Personal Meaning{% endif %}
-                    </button>
+                    <button type="submit" class="btn btn-primary btn-pill px-4">Save</button>
                 </div>
             </form>
         </div>

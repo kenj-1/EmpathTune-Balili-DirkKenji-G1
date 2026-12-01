@@ -5,19 +5,17 @@
 
 {% block content %}
 <div class="row g-4">
-    <!-- Editorial Curator Hero -->
+    <!-- Curator Hero -->
     <div class="col-12">
         <div class="empath-hero-card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div class="min-w-0">
-                    <span class="empath-badge-eyebrow empath-badge-eyebrow--curator mb-2">✦ Curator &amp; Catalog Studio</span>
-                    <h1 class="h3 fw-bold mb-1 text-light">Catalog Overview — {{ user.username }}</h1>
-                    <p class="text-muted mb-0">Platform metadata curation, mood taxonomy tags, and 30-second audio previews</p>
+                    <span class="empath-badge-eyebrow empath-badge-eyebrow--curator mb-2">✦ Curator</span>
+                    <h1 class="h3 fw-bold mb-0 text-light">Catalog Overview</h1>
                 </div>
                 <div class="d-flex flex-wrap gap-2">
-                    <a href="{% url 'music:curator_track_list' %}" class="btn btn-primary btn-sm btn-pill px-3">Manage Track Catalog</a>
-                    <a href="{% url 'music:curator_track_create' %}" class="btn btn-outline-light btn-sm btn-pill px-3">+ Add New Track</a>
-                    <a href="{% url 'dashboard:profile' %}" class="btn btn-outline-secondary btn-sm btn-pill px-3">Edit Profile</a>
+                    <a href="{% url 'music:curator_track_list' %}" class="btn btn-primary btn-sm btn-pill px-3">Manage Catalog</a>
+                    <a href="{% url 'music:curator_track_create' %}" class="btn btn-outline-light btn-sm btn-pill px-3">+ Add Track</a>
                 </div>
             </div>
         </div>
@@ -26,31 +24,31 @@
     <!-- Curator Stat Cards -->
     <div class="col-md-4">
         <div class="empath-stat-card">
-            <div class="empath-stat-card__label">Total Curated Tracks</div>
+            <div class="empath-stat-card__label">Curated Tracks</div>
             <div class="empath-stat-card__value empath-stat-card__value--indigo">{{ catalog_stats.total_recordings }}</div>
         </div>
     </div>
 
     <div class="col-md-4">
         <div class="empath-stat-card">
-            <div class="empath-stat-card__label">Core Mood Tags</div>
+            <div class="empath-stat-card__label">Mood Tags</div>
             <div class="empath-stat-card__value empath-stat-card__value--amber">{{ catalog_stats.mood_tags_count }}</div>
         </div>
     </div>
 
     <div class="col-md-4">
         <div class="empath-stat-card">
-            <div class="empath-stat-card__label">Registered Listeners</div>
+            <div class="empath-stat-card__label">Listeners</div>
             <div class="empath-stat-card__value empath-stat-card__value--sky">{{ catalog_stats.active_listeners }}</div>
         </div>
     </div>
 
-    <!-- Recent Curated Tracks Table -->
+    <!-- Recent Curated Tracks -->
     <div class="col-12">
-        <div class="card p-4">
+        <div class="card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <h2 class="h5 fw-bold mb-0 text-light">Recent Curated Tracks</h2>
-                <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-light btn-sm btn-pill px-3">View Full Catalog →</a>
+                <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-light btn-sm btn-pill px-3">All Tracks →</a>
             </div>
             {% if recent_tracks %}
                 <div class="table-responsive">
@@ -80,9 +78,9 @@
                                         </div>
                                     </td>
                                     <td class="text-end">
-                                        <div class="btn-group btn-group-sm">
-                                            <a href="{% url 'music:curator_track_update' track.pk %}" class="btn btn-outline-light">Edit</a>
-                                            <a href="{% url 'music:curator_track_delete' track.pk %}" class="btn btn-outline-danger">Delete</a>
+                                        <div class="d-inline-flex gap-1">
+                                            <a href="{% url 'music:curator_track_update' track.pk %}" class="btn btn-outline-light btn-sm">Edit</a>
+                                            <a href="{% url 'music:curator_track_delete' track.pk %}" class="btn btn-outline-danger btn-sm">Delete</a>
                                         </div>
                                     </td>
                                 </tr>
@@ -92,9 +90,8 @@
                 </div>
             {% else %}
                 <div class="empath-empty-state">
-                    <h3 class="h6 fw-bold text-light mb-2">No catalog tracks curated yet</h3>
-                    <p class="text-muted small mb-3">Add your first mood-tagged recording to populate the EmpathTune catalog.</p>
-                    <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-sm btn-pill px-4">+ Add First Track</a>
+                    <h3 class="h6 fw-bold text-light mb-3">No curated tracks yet</h3>
+                    <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-sm btn-pill px-4">+ Add Track</a>
                 </div>
             {% endif %}
         </div>

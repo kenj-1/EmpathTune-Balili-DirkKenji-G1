@@ -727,3 +727,49 @@
 - Explicit manual staging & commit commands:
   - `git add static/css/theme.css static/js/player.js static/js/mood_chat.js templates/base.html templates/registration/login.html templates/registration/signup.html templates/dashboard/listener_dashboard.html templates/dashboard/curator_dashboard.html templates/dashboard/profile.html templates/music/partials/mood_chat_card.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/sound_profile.html templates/music/listening_history.html templates/music/song_feeling_form.html templates/music/song_feeling_confirm_delete.html templates/music/curator_track_list.html templates/music/curator_track_form.html templates/music/curator_track_confirm_delete.html templates/403.html templates/404.html templates/500.html docs/project-context.md docs/ai-work-log.md`
   - `git commit -m "feat: unify Midnight Indigo streaming UI system and flow polish"`
+
+
+---
+
+## Entry 20 — UI Refinement: Declutter Copy, Selective Glassmorphism & 8pt Responsive Scaling
+
+- **Date:** 2026-12-01
+- **Branch:** `feature/midnight-indigo-ui-overhaul` (following commit `f13779c`)
+- **Status:** `Complete`
+- **Summary of Completed Work:**
+  - **Copy Decluttering Across All 19 Templates (`templates/base.html`, `templates/registration/*.html`, `templates/dashboard/*.html`, `templates/music/*.html`, `templates/403.html`, `templates/404.html`, `templates/500.html`):** Removed verbose helper paragraphs, redundant card/header sub-descriptions, and wordy captions; shortened headings to `2–5` words; tightened action labels (`▶ Play`, `Play Next`, `+ Queue`, `+ Feeling`, `♡`, `Edit`, `Delete`); and preserved every accessibility `aria-label`, existing test-asserted prompt/heading, and mandatory `Preview provided by Apple Music / iTunes` + `target="_blank" rel="noopener noreferrer"` store attribution.
+  - **Selective Floating-Chrome Glassmorphism (`static/css/theme.css`, `static/css/player.css`):** Applied `background: rgba(24, 32, 52, 0.78); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(148, 163, 184, 0.14);` exclusively to floating/chrome layers (`.empath-topbar`, `.empath-guest-header`, `.empath-player`, `#empath-queue-panel` / `#up-next-drawer`, `#quick-feeling-popover`, and `#gentle-check-in`) while rendering all standard content cards, auth cards, forms, and tables in solid Midnight Indigo `#182034` with crisp `1px solid rgba(148, 163, 184, 0.12)` borders and `backdrop-filter: none`.
+  - **8pt Spacing Scale & Fluid Responsive Scaling (`static/css/theme.css`, `static/css/player.css`, `templates/music/*.html`):** Added `--space-1: 4px` through `--space-6: 32px`, standardized card padding (`20px–24px`), grid gaps (`16px–20px`), and vertical `.empath-stack` spacing (`24px–32px`), constrained `.empath-content` and `.empath-player__inner` to `max-width: 1360px`, scaled `h1`/`h2` headings via `clamp()`, and applied `.empath-track-grid` (`repeat(auto-fill, minmax(220px, 1fr))`) with `min-width: 0` truncation across discovery, mood chat, and personal meanings grids.
+
+### Changed Files on `feature/midnight-indigo-ui-overhaul` (Unstaged for Manual Commit)
+- `static/css/theme.css`
+- `static/css/player.css`
+- `templates/base.html`
+- `templates/registration/login.html`
+- `templates/registration/signup.html`
+- `templates/dashboard/listener_dashboard.html`
+- `templates/dashboard/curator_dashboard.html`
+- `templates/dashboard/profile.html`
+- `templates/music/partials/mood_chat_card.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/sound_profile.html`
+- `templates/music/listening_history.html`
+- `templates/music/song_feeling_form.html`
+- `templates/music/song_feeling_confirm_delete.html`
+- `templates/music/curator_track_list.html`
+- `templates/music/curator_track_form.html`
+- `templates/music/curator_track_confirm_delete.html`
+- `templates/403.html`
+- `templates/404.html`
+- `templates/500.html`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `131 static files copied ... 131 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 45 tests in 25.163s — OK`** (`31` in `music.tests` + `3` in `dashboard.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add static/css/theme.css static/css/player.css templates/base.html templates/registration/login.html templates/registration/signup.html templates/dashboard/listener_dashboard.html templates/dashboard/curator_dashboard.html templates/dashboard/profile.html templates/music/partials/mood_chat_card.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/sound_profile.html templates/music/listening_history.html templates/music/song_feeling_form.html templates/music/song_feeling_confirm_delete.html templates/music/curator_track_list.html templates/music/curator_track_form.html templates/music/curator_track_confirm_delete.html templates/403.html templates/404.html templates/500.html docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "style: declutter UI copy, scope glassmorphism to floating chrome, and enforce 8pt scaling"`

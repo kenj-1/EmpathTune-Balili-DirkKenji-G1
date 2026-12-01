@@ -1,24 +1,21 @@
 {% extends 'base.html' %}
 
-{% block title %}{% if object %}Edit Track{% else %}Add New Track{% endif %} | EmpathTune{% endblock %}
-{% block topbar_heading %}{% if object %}Edit Catalog Track{% else %}Add New Track{% endif %}{% endblock %}
+{% block title %}{% if object %}Edit Track{% else %}Add Track{% endif %} | EmpathTune{% endblock %}
+{% block topbar_heading %}{% if object %}Edit Track{% else %}Add Track{% endif %}{% endblock %}
 
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-md-9 col-lg-8">
-        <div class="card p-4 p-md-5">
-            <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4 pb-3 border-bottom border-secondary">
+        <div class="card">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 pb-3 border-bottom border-secondary">
                 <div>
-                    <span class="empath-badge-eyebrow empath-badge-eyebrow--curator mb-2">＋ Curator Studio</span>
-                    <h1 class="h4 fw-bold mb-1">
-                        {% if object %}Edit Track: {{ object.title }}{% else %}Add New Track to Catalog{% endif %}
+                    <span class="empath-badge-eyebrow empath-badge-eyebrow--curator mb-2">＋ Curator</span>
+                    <h1 class="h4 fw-bold mb-0">
+                        {% if object %}Edit Track{% else %}Add New Track{% endif %}
                     </h1>
-                    <p class="text-muted small mb-0">
-                        Enter recording metadata and tag with EmpathTune mood contexts
-                    </p>
                 </div>
                 <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-light btn-sm btn-pill px-3">
-                    ← Back to Catalog
+                    ← Catalog
                 </a>
             </div>
 
@@ -36,7 +33,7 @@
                 <div class="row g-3 mb-3">
                     <div class="col-md-6">
                         <label class="form-label" for="{{ form.title.id_for_label }}">
-                            Track Title <span style="color: var(--danger-soft);">*</span>
+                            Title <span style="color: var(--danger-soft);">*</span>
                         </label>
                         {{ form.title }}
                         {% for error in form.title.errors %}
@@ -73,19 +70,16 @@
 
                 <div class="mb-4">
                     <label class="form-label" for="{{ form.preview_url.id_for_label }}">
-                        External Preview / Streaming URL
+                        Preview URL <span class="text-muted small fw-normal">(http:// or https://)</span>
                     </label>
                     {{ form.preview_url }}
-                    <div class="form-text small">
-                        Optional external link to Spotify, YouTube, SoundCloud, or audio preview starting with http:// or https://
-                    </div>
                     {% for error in form.preview_url.errors %}
                         <div class="empath-field-error">{{ error }}</div>
                     {% endfor %}
                 </div>
 
                 <div class="mb-4">
-                    <label class="form-label d-block mb-2">Mood Taxonomy Tags</label>
+                    <label class="form-label d-block mb-2">Mood Tags</label>
                     <div class="row g-2">
                         {% for checkbox in form.moods %}
                             <div class="col-sm-6 col-md-4">
@@ -96,7 +90,6 @@
                             </div>
                         {% endfor %}
                     </div>
-                    <div class="form-text small mt-2">{{ form.moods.help_text }}</div>
                     {% for error in form.moods.errors %}
                         <div class="empath-field-error">{{ error }}</div>
                     {% endfor %}
@@ -104,9 +97,7 @@
 
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-3 border-top border-secondary">
                     <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-secondary btn-pill px-4">Cancel</a>
-                    <button type="submit" class="btn btn-primary btn-pill px-4">
-                        {% if object %}Save Changes{% else %}Add Track to Catalog{% endif %}
-                    </button>
+                    <button type="submit" class="btn btn-primary btn-pill px-4">Save Track</button>
                 </div>
             </form>
         </div>

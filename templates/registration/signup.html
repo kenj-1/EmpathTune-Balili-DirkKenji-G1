@@ -5,7 +5,7 @@
 {% block content %}
 <div class="empath-auth-card empath-auth-card--wide mx-auto">
     <div class="text-center mb-4">
-        <div class="d-inline-flex justify-content-center mb-3">
+        <div class="d-inline-flex justify-content-center mb-2">
             <span class="empath-brand">
                 <span class="empath-eq-bars" aria-hidden="true">
                     <span></span><span></span><span></span><span></span>
@@ -13,8 +13,7 @@
                 <span>EmpathTune<span class="empath-brand__dot">.</span></span>
             </span>
         </div>
-        <h1 class="h4 fw-bold text-light mb-1">Create Your Account</h1>
-        <p class="text-muted small mb-0">Join EmpathTune as a Listener or Music Curator</p>
+        <h1 class="h4 fw-bold text-light mb-0">Create Account</h1>
     </div>
 
     <form method="post" novalidate>
@@ -32,21 +31,18 @@
             <div class="mb-3">
                 <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
                 {{ field }}
-                {% if field.help_text %}
-                    <div class="form-text small mt-1">{{ field.help_text }}</div>
-                {% endif %}
                 {% for error in field.errors %}
                     <div class="empath-field-error">{{ error }}</div>
                 {% endfor %}
             </div>
         {% endfor %}
 
-        <button type="submit" class="btn btn-primary btn-pill w-100 py-2 mt-2">Create Account</button>
+        <button type="submit" class="btn btn-primary btn-pill w-100 py-2 mt-2">Sign Up</button>
     </form>
 
     <div class="text-center mt-4 pt-3 border-top border-secondary small text-muted">
-        Already have an account?
-        <a href="{% url 'login' %}" class="fw-semibold text-decoration-none ms-1">Log in here →</a>
+        Have an account?
+        <a href="{% url 'login' %}" class="fw-semibold text-decoration-none ms-1">Log in →</a>
     </div>
 </div>
 {% endblock %}

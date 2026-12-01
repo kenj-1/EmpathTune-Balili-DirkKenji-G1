@@ -1,48 +1,42 @@
 {% extends 'base.html' %}
 
 {% block title %}Listener Dashboard | EmpathTune{% endblock %}
-{% block topbar_heading %}Listener Dashboard{% endblock %}
+{% block topbar_heading %}Dashboard{% endblock %}
 
 {% block content %}
 <div class="row g-4">
-    <!-- Editorial Midnight Indigo Welcome Hero -->
+    <!-- Welcome Hero -->
     <div class="col-12">
         <div class="empath-hero-card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div class="min-w-0">
-                    <span class="empath-badge-eyebrow mb-2">◈ Listener Sanctuary</span>
-                    <h1 class="h3 fw-bold mb-1 text-light">Welcome back, {{ user.username }}</h1>
-                    <p class="text-muted mb-0">
-                        Your private mood-tuned listening sanctuary, Up Next queue, and personal song journal
-                    </p>
+                    <span class="empath-badge-eyebrow mb-2">◈ Listener</span>
+                    <h1 class="h3 fw-bold mb-0 text-light">Welcome back, {{ user.username }}</h1>
                 </div>
                 <div class="d-flex flex-wrap gap-2">
                     <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm btn-pill px-3">Explore Music</a>
-                    <a href="{% url 'music:my_feelings_list' %}" class="btn btn-outline-light btn-sm btn-pill px-3">My Meanings</a>
                     <a href="{% url 'music:sound_profile' %}" class="btn btn-outline-light btn-sm btn-pill px-3">Sound Profile</a>
-                    <a href="{% url 'music:listening_history' %}" class="btn btn-outline-light btn-sm btn-pill px-3">History</a>
-                    <a href="{% url 'dashboard:profile' %}" class="btn btn-outline-secondary btn-sm btn-pill px-3">Profile</a>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- Conversational English/Taglish Mood Chat -->
+    <!-- Conversational Mood Chat -->
     <div class="col-12">
         {% include 'music/partials/mood_chat_card.html' %}
     </div>
 
-    <!-- 4 Aligned Live Listener Stat Cards -->
+    <!-- 4 Aligned Listener Stat Cards -->
     <div class="col-6 col-lg-3">
         <div class="empath-stat-card">
-            <div class="empath-stat-card__label">Saved Song Meanings</div>
+            <div class="empath-stat-card__label">Saved Meanings</div>
             <div class="empath-stat-card__value empath-stat-card__value--indigo">{{ listener_stats.saved_meanings_count }}</div>
         </div>
     </div>
 
     <div class="col-6 col-lg-3">
         <div class="empath-stat-card">
-            <div class="empath-stat-card__label">Favorite Tracks</div>
+            <div class="empath-stat-card__label">Favorites</div>
             <div class="empath-stat-card__value empath-stat-card__value--amber" data-favorites-total>{{ listener_stats.favorites_count }}</div>
         </div>
     </div>
@@ -61,14 +55,11 @@
         </div>
     </div>
 
-    <!-- Browse by Mood Context -->
+    <!-- Browse by Mood -->
     <div class="col-lg-5 d-flex">
-        <div class="card p-4 w-100 d-flex flex-column justify-content-between">
+        <div class="card w-100 d-flex flex-column justify-content-between">
             <div>
-                <h2 class="h5 fw-bold mb-1 text-light">Browse by Mood Context</h2>
-                <p class="small text-muted mb-3">
-                    Filter the catalog by emotional context and log what each song personally means to you.
-                </p>
+                <h2 class="h5 fw-bold mb-3 text-light">Browse by Mood</h2>
                 <div class="d-flex flex-wrap gap-2">
                     {% for mood in mood_tags %}
                         <a href="{% url 'music:track_discover' %}?mood={{ mood.slug }}" class="empath-pill">
@@ -76,22 +67,22 @@
                             <span>{{ mood.label }}</span>
                         </a>
                     {% empty %}
-                        <span class="text-muted small">No mood tags seeded yet.</span>
+                        <span class="text-muted small">No mood tags yet.</span>
                     {% endfor %}
                 </div>
             </div>
             <div class="d-flex flex-wrap gap-2 mt-4 pt-3 border-top border-secondary">
-                <a href="{% url 'music:sound_profile' %}" class="btn btn-outline-light btn-sm btn-pill px-3">View Sound Profile →</a>
-                <a href="{% url 'music:listening_history' %}" class="btn btn-outline-secondary btn-sm btn-pill px-3">Listening History</a>
+                <a href="{% url 'music:sound_profile' %}" class="btn btn-outline-light btn-sm btn-pill px-3">Sound Profile →</a>
+                <a href="{% url 'music:listening_history' %}" class="btn btn-outline-secondary btn-sm btn-pill px-3">History</a>
             </div>
         </div>
     </div>
 
-    <!-- Recent Personal Song Meanings -->
+    <!-- Recent Song Meanings -->
     <div class="col-lg-7 d-flex">
-        <div class="card p-4 w-100">
+        <div class="card w-100">
             <div class="d-flex justify-content-between align-items-center mb-3">
-                <h2 class="h5 fw-bold mb-0 text-light">Recent Personal Song Meanings</h2>
+                <h2 class="h5 fw-bold mb-0 text-light">Recent Song Meanings</h2>
                 <a href="{% url 'music:my_feelings_list' %}" class="btn btn-outline-light btn-sm btn-pill px-3">View All →</a>
             </div>
             {% if recent_feelings %}
@@ -154,10 +145,8 @@
                                     {% else %}
                                         <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
                                     {% endif %}
-                                    <div class="btn-group btn-group-sm">
-                                        <a href="{% url 'music:song_feeling_upsert' feeling.track.pk %}" class="btn btn-outline-light btn-sm">Edit</a>
-                                        <a href="{% url 'music:song_feeling_delete' feeling.pk %}" class="btn btn-outline-danger btn-sm">Delete</a>
-                                    </div>
+                                    <a href="{% url 'music:song_feeling_upsert' feeling.track.pk %}" class="btn btn-outline-light btn-sm">Edit</a>
+                                    <a href="{% url 'music:song_feeling_delete' feeling.pk %}" class="btn btn-outline-danger btn-sm">Delete</a>
                                 </div>
                             </div>
                         </li>
@@ -165,30 +154,22 @@
                 </ul>
             {% else %}
                 <div class="empath-inset-box text-center py-4">
-                    <p class="text-muted mb-3">
-                        You haven't logged any personal song meanings yet. Listen for 10 seconds or explore the catalog to save your first song meaning!
-                    </p>
+                    <p class="text-muted small mb-3">You haven't logged any personal song meanings yet.</p>
                     <div class="d-flex flex-wrap justify-content-center gap-2">
                         <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm btn-pill px-3">Explore Music</a>
-                        <a href="#mood-chat" class="btn btn-outline-light btn-sm btn-pill px-3">Tune Your Mood</a>
+                        <a href="#mood-chat" class="btn btn-outline-light btn-sm btn-pill px-3">Tune Mood</a>
                     </div>
                 </div>
             {% endif %}
         </div>
     </div>
 
-    <!-- Recent Listening Activity Card -->
+    <!-- Recent Listening Activity -->
     <div class="col-12">
-        <div id="recent-listening-activity" class="card p-4">
+        <div id="recent-listening-activity" class="card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                <div>
-                    <h2 class="h5 fw-bold mb-0 text-light">Recent Listening Activity</h2>
-                    <p class="small text-muted mb-0">Your latest in-app preview sessions and actual listening milestones</p>
-                </div>
-                <div class="d-flex flex-wrap gap-2">
-                    <a href="{% url 'music:listening_history' %}" class="btn btn-outline-light btn-sm btn-pill px-3">Full History →</a>
-                    <a href="{% url 'music:track_discover' %}" class="btn btn-outline-secondary btn-sm btn-pill px-3">Open Discover &amp; Queue →</a>
-                </div>
+                <h2 class="h5 fw-bold mb-0 text-light">Recent Listening Activity</h2>
+                <a href="{% url 'music:listening_history' %}" class="btn btn-outline-light btn-sm btn-pill px-3">History →</a>
             </div>
             {% if recent_listening_events %}
                 <ul class="list-group list-group-flush">
@@ -207,7 +188,7 @@
                                 </div>
                                 <div class="small text-muted mt-1">{{ event.created_at|date:"M d, Y · h:i A" }}</div>
                             </div>
-                            <div class="d-flex flex-wrap align-items-center gap-2 flex-shrink-0">
+                            <div class="d-flex flex-wrap align-items-center gap-1 flex-shrink-0">
                                 {% if event.track.safe_preview_url %}
                                     <button
                                         type="button"
@@ -222,7 +203,7 @@
                                         data-provider="{{ event.track.source_provider }}"
                                         data-store-url="{{ event.track.safe_store_url }}"
                                     >
-                                        ▶ Play Preview
+                                        ▶ Play
                                     </button>
                                     <button
                                         type="button"
@@ -249,11 +230,12 @@
                                     data-track-id="{{ event.track.id }}"
                                     data-title="{{ event.track.title }}"
                                     data-artist="{{ event.track.artist }}"
+                                    aria-label="Tag song feeling"
                                 >
-                                    Tag Feeling
+                                    + Feeling
                                 </button>
                                 <a href="{% url 'music:song_feeling_upsert' event.track.pk %}" class="btn btn-outline-secondary btn-sm">
-                                    Meaning
+                                    Edit
                                 </a>
                             </div>
                         </li>
@@ -261,9 +243,7 @@
                 </ul>
             {% else %}
                 <div class="empath-inset-box text-center py-4">
-                    <p class="text-muted small mb-3">
-                        No listening activity recorded yet. Press <strong>▶ Play Preview</strong> on any track to start tracking your sessions!
-                    </p>
+                    <p class="text-muted small mb-3">No listening activity recorded yet.</p>
                     <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm btn-pill px-3">Explore Music</a>
                 </div>
             {% endif %}

@@ -1,21 +1,18 @@
 {% extends 'base.html' %}
 
 {% block title %}My Profile | EmpathTune{% endblock %}
-{% block topbar_heading %}Account Profile{% endblock %}
+{% block topbar_heading %}Profile{% endblock %}
 
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-md-9 col-lg-7">
-        <div class="card p-4 p-md-5">
+        <div class="card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 pb-3 border-bottom border-secondary">
                 <div class="d-flex align-items-center gap-3">
-                    <span class="empath-user-avatar" style="width: 48px; height: 48px; font-size: 1.1rem;" aria-hidden="true">
+                    <span class="empath-user-avatar" style="width: 44px; height: 44px; font-size: 1.05rem;" aria-hidden="true">
                         {{ user.username|slice:":1" }}
                     </span>
-                    <div>
-                        <h1 class="h4 fw-bold mb-1">Your Account Profile</h1>
-                        <p class="text-muted small mb-0">View and update your personal EmpathTune account details</p>
-                    </div>
+                    <h1 class="h4 fw-bold mb-0">Account Profile</h1>
                 </div>
                 <span class="empath-badge-eyebrow {% if user.role == 'curator' %}empath-badge-eyebrow--curator{% endif %}">
                     {{ user.get_role_display }}
@@ -36,7 +33,6 @@
                 <div class="mb-3">
                     <label class="form-label text-muted small">Username</label>
                     <input type="text" class="form-control" value="{{ user.username }}" disabled readonly>
-                    <div class="form-text small">Username cannot be changed.</div>
                 </div>
 
                 <div class="row g-3 mb-3">
@@ -54,7 +50,7 @@
 
                 <div class="row g-3 mb-3">
                     <div class="col-md-6">
-                        <label class="form-label" for="{{ form.email.id_for_label }}">Email Address</label>
+                        <label class="form-label" for="{{ form.email.id_for_label }}">Email</label>
                         {{ form.email }}
                         {% for error in form.email.errors %}<div class="empath-field-error">{{ error }}</div>{% endfor %}
                     </div>
@@ -66,15 +62,14 @@
                 </div>
 
                 <div class="mb-4">
-                    <label class="form-label" for="{{ form.bio.id_for_label }}">Personal Bio / Musical Associations</label>
+                    <label class="form-label" for="{{ form.bio.id_for_label }}">Bio</label>
                     {{ form.bio }}
-                    <div class="form-text small">What kinds of songs bring you calm, focus, or cherished memories?</div>
                     {% for error in form.bio.errors %}<div class="empath-field-error">{{ error }}</div>{% endfor %}
                 </div>
 
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-3 border-top border-secondary">
-                    <a href="{% url 'dashboard:router' %}" class="btn btn-outline-light btn-pill px-4">← Back to Dashboard</a>
-                    <button type="submit" class="btn btn-primary btn-pill px-4">Save Changes</button>
+                    <a href="{% url 'dashboard:router' %}" class="btn btn-outline-light btn-pill px-4">← Dashboard</a>
+                    <button type="submit" class="btn btn-primary btn-pill px-4">Save</button>
                 </div>
             </form>
         </div>

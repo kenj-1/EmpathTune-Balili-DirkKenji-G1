@@ -1,101 +1,85 @@
 {% extends 'base.html' %}
 
-{% block title %}Discover Music by Mood | EmpathTune{% endblock %}
-{% block topbar_heading %}Discover &amp; Live Search{% endblock %}
+{% block title %}Discover Music | EmpathTune{% endblock %}
+{% block topbar_heading %}Discover{% endblock %}
 
 {% block content %}
-<div class="row g-4">
+<div class="empath-stack">
     <!-- Hero Header -->
-    <div class="col-12">
-        <div class="empath-hero-card">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
-                <div class="min-w-0">
-                    <span class="empath-badge-eyebrow mb-2">♪ Listener Discovery Sanctuary</span>
-                    <h1 class="h3 fw-bold mb-1 text-light">Explore the Mood Catalog &amp; Live Search</h1>
-                    <p class="text-muted mb-0">
-                        Browse {{ total_catalog_count }} curated track{{ total_catalog_count|pluralize }} or search 30-second song previews, line up your Up Next queue, and save personal meanings
-                    </p>
-                </div>
-                <div class="d-flex flex-wrap gap-2">
-                    <a href="{% url 'music:sound_profile' %}" class="btn btn-outline-light btn-sm btn-pill px-3">Sound Profile</a>
-                    <a href="{% url 'music:listening_history' %}" class="btn btn-outline-light btn-sm btn-pill px-3">History</a>
-                    <a href="{% url 'music:my_feelings_list' %}" class="btn btn-primary btn-sm btn-pill px-3">
-                        My Song Meanings ({{ saved_track_ids|length }})
-                    </a>
-                </div>
+    <div class="empath-hero-card">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div class="min-w-0">
+                <span class="empath-badge-eyebrow mb-2">♪ Discover</span>
+                <h1 class="h3 fw-bold mb-0 text-light">Discover &amp; Search</h1>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <a href="{% url 'music:my_feelings_list' %}" class="btn btn-primary btn-sm btn-pill px-3">
+                    My Meanings ({{ saved_track_ids|length }})
+                </a>
+                <a href="{% url 'music:sound_profile' %}" class="btn btn-outline-light btn-sm btn-pill px-3">Sound Profile</a>
             </div>
         </div>
     </div>
 
-    <!-- Conversational English/Taglish Mood Chat -->
-    <div class="col-12">
-        {% include 'music/partials/mood_chat_card.html' %}
-    </div>
+    <!-- Conversational Mood Chat -->
+    {% include 'music/partials/mood_chat_card.html' %}
 
-    <!-- Live Music Search Section (Apple Music / iTunes 30s Previews) -->
-    <div class="col-12">
-        <section
-            id="live-music-search"
-            class="empath-search-panel"
-            aria-labelledby="live-music-search-heading"
-            data-search-url="{% url 'music:api_search' %}"
-            data-import-url="{% url 'music:api_track_import' %}"
-            data-feeling-url-template="{% url 'music:song_feeling_upsert' 0 %}"
-        >
-            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-                <div>
-                    <h2 id="live-music-search-heading" class="h5 fw-bold mb-1 text-light">Live Music Search</h2>
-                    <p class="text-muted small mb-0">
-                        Search songs across Apple Music / iTunes, preview 30-second samples, queue tracks into Up Next, or tag your personal feeling.
-                    </p>
-                </div>
-                <span class="empath-badge-eyebrow">30s Promotional Previews</span>
+    <!-- Live Music Search (Apple Music / iTunes 30s Previews) -->
+    <section
+        id="live-music-search"
+        class="empath-search-panel"
+        aria-labelledby="live-music-search-heading"
+        data-search-url="{% url 'music:api_search' %}"
+        data-import-url="{% url 'music:api_track_import' %}"
+        data-feeling-url-template="{% url 'music:song_feeling_upsert' 0 %}"
+    >
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <h2 id="live-music-search-heading" class="h5 fw-bold mb-0 text-light">Live Music Search</h2>
+            <span class="empath-badge-eyebrow">Apple Music · 30s</span>
+        </div>
+
+        <form id="live-search-form" class="mb-3" novalidate>
+            {% csrf_token %}
+            <div class="empath-search-pill-bar">
+                <span class="empath-search-pill-bar__icon" aria-hidden="true">⌕</span>
+                <label for="live-search-input" class="visually-hidden">Search songs, artists, or albums</label>
+                <input
+                    id="live-search-input"
+                    type="search"
+                    value="{{ search_query }}"
+                    class="empath-search-pill-bar__input"
+                    placeholder="Search songs, artists, or albums…"
+                    autocomplete="off"
+                >
+                <button id="live-search-submit" type="submit" class="btn btn-primary btn-sm btn-pill px-4">
+                    Search
+                </button>
             </div>
+        </form>
 
-            <form id="live-search-form" class="mb-3" novalidate>
-                {% csrf_token %}
-                <div class="empath-search-pill-bar">
-                    <span class="empath-search-pill-bar__icon" aria-hidden="true">⌕</span>
-                    <label for="live-search-input" class="visually-hidden">Search songs, artists, or albums</label>
-                    <input
-                        id="live-search-input"
-                        type="search"
-                        value="{{ search_query }}"
-                        class="empath-search-pill-bar__input"
-                        placeholder="Search any song, artist, or album (e.g., Laufey, Tadhana, Blinding Lights)…"
-                        autocomplete="off"
-                    >
-                    <button id="live-search-submit" type="submit" class="btn btn-primary btn-sm btn-pill px-4">
-                        Search Songs
-                    </button>
-                </div>
-            </form>
+        <!-- Quick Search Chips -->
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <button type="button" class="empath-chip" data-quick-search="Taylor Swift">Taylor Swift</button>
+            <button type="button" class="empath-chip" data-quick-search="The Weeknd">The Weeknd</button>
+            <button type="button" class="empath-chip" data-quick-search="Laufey">Laufey</button>
+            <button type="button" class="empath-chip" data-quick-search="Cup of Joe">Cup of Joe</button>
+        </div>
 
-            <!-- Quick Search Chips -->
-            <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-                <span class="text-muted small">Quick search:</span>
-                <button type="button" class="empath-chip" data-quick-search="Taylor Swift">Taylor Swift</button>
-                <button type="button" class="empath-chip" data-quick-search="The Weeknd">The Weeknd</button>
-                <button type="button" class="empath-chip" data-quick-search="Laufey">Laufey</button>
-                <button type="button" class="empath-chip" data-quick-search="Cup of Joe">Cup of Joe</button>
-            </div>
+        <!-- Accessible Live Search Status Banner -->
+        <div id="live-search-status" class="empath-search-status" role="status" aria-live="polite">
+            Search above or pick an artist chip.
+        </div>
 
-            <!-- Accessible Live Search Status Banner -->
-            <div id="live-search-status" class="empath-search-status" role="status" aria-live="polite">
-                Enter an artist or song title above—or pick a quick-search chip—to preview tracks, queue songs, and log personal meanings.
-            </div>
+        <!-- Responsive Live Search Result Grid -->
+        <div id="live-search-results" class="empath-track-grid mt-3"></div>
+    </section>
 
-            <!-- Live Search Result Cards Grid -->
-            <div id="live-search-results" class="row g-3 mt-1"></div>
-        </section>
-    </div>
-
-    <!-- Curated Catalog Filter Bar -->
-    <div class="col-12">
-        <div class="card p-4">
+    <!-- Curated Catalog Filter & Grid -->
+    <section aria-labelledby="curated-catalog-heading">
+        <div class="card mb-4">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                <h2 class="h5 fw-bold mb-0 text-light">Curated Mood Catalog</h2>
-                <span class="text-muted small">{{ tracks|length }} matching track{{ tracks|length|pluralize }}</span>
+                <h2 id="curated-catalog-heading" class="h5 fw-bold mb-0 text-light">Curated Catalog</h2>
+                <span class="text-muted small">{{ tracks|length }} track{{ tracks|length|pluralize }}</span>
             </div>
             <form method="get" class="row g-2 align-items-center">
                 <div class="col-md-6">
@@ -104,12 +88,12 @@
                         name="q"
                         value="{{ search_query }}"
                         class="form-control"
-                        placeholder="Filter curated catalog by title, artist, album, or genre…"
+                        placeholder="Filter by title, artist, album, or genre…"
                     >
                 </div>
                 <div class="col-md-4">
                     <select name="mood" class="form-select">
-                        <option value="">All Mood Contexts</option>
+                        <option value="">All Moods</option>
                         {% for mood in mood_tags %}
                             <option value="{{ mood.slug }}" {% if selected_mood == mood.slug %}selected{% endif %}>
                                 {{ mood.icon }} {{ mood.label }}
@@ -129,7 +113,7 @@
             <div class="d-flex flex-wrap gap-2 mt-3 pt-3 border-top border-secondary">
                 <a href="{% url 'music:track_discover' %}{% if search_query %}?q={{ search_query }}{% endif %}"
                    class="empath-pill {% if not selected_mood %}is-active{% endif %}">
-                    All Moods
+                    All
                 </a>
                 {% for mood in mood_tags %}
                     <a href="{% url 'music:track_discover' %}?mood={{ mood.slug }}{% if search_query %}&amp;q={{ search_query }}{% endif %}"
@@ -140,16 +124,13 @@
                 {% endfor %}
             </div>
         </div>
-    </div>
 
-    <!-- Curated Catalog Track Cards Grid -->
-    {% if tracks %}
-        {% for track in tracks %}
-            <div class="col-md-6 d-flex">
-                <div class="card p-4 h-100 w-100 min-w-0 overflow-hidden d-flex flex-column justify-content-between">
-                    <div class="min-w-0">
-                        <div class="d-flex justify-content-between align-items-start gap-3 mb-2 min-w-0">
-                            <div class="d-flex align-items-start gap-3 min-w-0 flex-grow-1">
+        {% if tracks %}
+            <div class="empath-track-grid">
+                {% for track in tracks %}
+                    <div class="card h-100 w-100 min-w-0 overflow-hidden d-flex flex-column justify-content-between">
+                        <div class="min-w-0">
+                            <div class="d-flex align-items-start gap-3 mb-3 min-w-0">
                                 <div class="empath-result-card__art">
                                     {% if track.safe_artwork_url %}
                                         <img src="{{ track.safe_artwork_url }}" alt="{{ track.title }} artwork" loading="lazy">
@@ -158,9 +139,16 @@
                                     {% endif %}
                                 </div>
                                 <div class="min-w-0 flex-grow-1">
-                                    <h3 class="h5 mb-1 text-light empath-truncate-1" title="{{ track.title }}">{{ track.title }}</h3>
-                                    <div class="text-muted empath-truncate-1" title="{{ track.artist }}{% if track.album %} · {{ track.album }}{% endif %}">
-                                        {{ track.artist }}{% if track.album %} · <span class="small">{{ track.album }}</span>{% endif %}
+                                    <div class="d-flex align-items-center justify-content-between gap-2 min-w-0">
+                                        <h3 class="h6 fw-bold mb-0 text-light empath-truncate-1" title="{{ track.title }}">{{ track.title }}</h3>
+                                        {% if track.user_feeling %}
+                                            <span class="badge bg-success rounded-pill flex-shrink-0">
+                                                {% if track.user_feeling.is_favorite %}★{% else %}✓{% endif %}
+                                            </span>
+                                        {% endif %}
+                                    </div>
+                                    <div class="text-muted small empath-truncate-1" title="{{ track.artist }}{% if track.album %} · {{ track.album }}{% endif %}">
+                                        {{ track.artist }}{% if track.album %} · {{ track.album }}{% endif %}
                                     </div>
                                     {% if track.provider_attribution %}
                                         <div class="empath-result-card__attribution">
@@ -173,133 +161,109 @@
                                     {% endif %}
                                 </div>
                             </div>
-                            <div class="d-flex flex-column align-items-end gap-1 flex-shrink-0">
-                                {% if track.genre %}
-                                    <span class="badge bg-dark border border-secondary text-muted">{{ track.genre }}</span>
-                                {% endif %}
-                                {% if track.user_feeling %}
-                                    <span class="badge bg-success">
-                                        {% if track.user_feeling.is_favorite %}★ {% endif %}Saved Meaning
-                                    </span>
-                                {% endif %}
-                            </div>
-                        </div>
 
-                        <div class="mb-3">
-                            <span class="text-muted small d-block mb-1">Curator Moods:</span>
-                            <div class="d-flex flex-wrap gap-1">
+                            <div class="d-flex flex-wrap gap-1 mb-2">
                                 {% for mood in track.moods.all %}
                                     <span class="empath-mood-tag">
                                         {{ mood.icon }} {{ mood.label }}
                                     </span>
-                                {% empty %}
-                                    <span class="text-muted small fst-italic">No curator mood tags</span>
                                 {% endfor %}
-                            </div>
-                        </div>
-
-                        {% if track.user_feeling %}
-                            <div class="empath-inset-box mb-3">
-                                <div class="small text-info fw-semibold mb-1">Your Personal Association:</div>
-                                {% if track.user_feeling.moods.all %}
-                                    <div class="d-flex flex-wrap gap-1 mb-2">
-                                        {% for pmood in track.user_feeling.moods.all %}
-                                            <span class="empath-mood-tag">{{ pmood.icon }} {{ pmood.label }}</span>
-                                        {% endfor %}
-                                    </div>
-                                {% endif %}
-                                {% if track.user_feeling.note %}
-                                    <p class="small text-light fst-italic mb-0">"{{ track.user_feeling.note }}"</p>
+                                {% if track.genre %}
+                                    <span class="empath-pill py-0 px-2">{{ track.genre }}</span>
                                 {% endif %}
                             </div>
-                        {% endif %}
-                    </div>
 
-                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-auto pt-3 border-top border-secondary">
-                        <div class="d-flex flex-wrap align-items-center gap-1">
-                            {% if track.safe_preview_url %}
-                                <button
-                                    type="button"
-                                    class="btn btn-sm empath-play-trigger"
-                                    data-play-track
-                                    data-track-id="{{ track.id }}"
-                                    data-title="{{ track.title }}"
-                                    data-artist="{{ track.artist }}"
-                                    data-album="{{ track.album }}"
-                                    data-artwork="{{ track.safe_artwork_url }}"
-                                    data-preview-url="{{ track.safe_preview_url }}"
-                                    data-provider="{{ track.source_provider }}"
-                                    data-store-url="{{ track.safe_store_url }}"
-                                >
-                                    ▶ Play Preview
-                                </button>
-                                <button
-                                    type="button"
-                                    class="btn btn-sm empath-queue-trigger"
-                                    data-queue-track
-                                    data-queue-next="1"
-                                    data-track-id="{{ track.id }}"
-                                    data-title="{{ track.title }}"
-                                    data-artist="{{ track.artist }}"
-                                    data-album="{{ track.album }}"
-                                    data-artwork="{{ track.safe_artwork_url }}"
-                                    data-preview-url="{{ track.safe_preview_url }}"
-                                    data-provider="{{ track.source_provider }}"
-                                    data-store-url="{{ track.safe_store_url }}"
-                                >
-                                    Play Next
-                                </button>
-                                <button
-                                    type="button"
-                                    class="btn btn-sm empath-queue-trigger"
-                                    data-queue-track
-                                    data-track-id="{{ track.id }}"
-                                    data-title="{{ track.title }}"
-                                    data-artist="{{ track.artist }}"
-                                    data-album="{{ track.album }}"
-                                    data-artwork="{{ track.safe_artwork_url }}"
-                                    data-preview-url="{{ track.safe_preview_url }}"
-                                    data-provider="{{ track.source_provider }}"
-                                    data-store-url="{{ track.safe_store_url }}"
-                                >
-                                    + Queue
-                                </button>
-                            {% else %}
-                                <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
+                            {% if track.user_feeling and track.user_feeling.note %}
+                                <div class="empath-inset-box mb-2 py-2 px-3">
+                                    <p class="small text-light fst-italic mb-0 empath-truncate-2">"{{ track.user_feeling.note }}"</p>
+                                </div>
                             {% endif %}
                         </div>
-                        <div class="d-flex flex-wrap align-items-center gap-1">
-                            <button
-                                type="button"
-                                class="btn btn-outline-secondary btn-sm"
-                                data-open-quick-feeling
-                                data-track-id="{{ track.id }}"
-                                data-title="{{ track.title }}"
-                                data-artist="{{ track.artist }}"
-                            >
-                                Tag Feeling
-                            </button>
-                            <a href="{% url 'music:song_feeling_upsert' track.pk %}"
-                               class="btn {% if track.user_feeling %}btn-outline-light{% else %}btn-primary{% endif %} btn-sm">
-                                {% if track.user_feeling %}Edit My Meaning{% else %}+ Add Feeling{% endif %}
-                            </a>
+
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mt-auto pt-3 border-top border-secondary">
+                            <div class="d-flex flex-wrap align-items-center gap-1">
+                                {% if track.safe_preview_url %}
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm empath-play-trigger"
+                                        data-play-track
+                                        data-track-id="{{ track.id }}"
+                                        data-title="{{ track.title }}"
+                                        data-artist="{{ track.artist }}"
+                                        data-album="{{ track.album }}"
+                                        data-artwork="{{ track.safe_artwork_url }}"
+                                        data-preview-url="{{ track.safe_preview_url }}"
+                                        data-provider="{{ track.source_provider }}"
+                                        data-store-url="{{ track.safe_store_url }}"
+                                    >
+                                        ▶ Play
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm empath-queue-trigger"
+                                        data-queue-track
+                                        data-queue-next="1"
+                                        data-track-id="{{ track.id }}"
+                                        data-title="{{ track.title }}"
+                                        data-artist="{{ track.artist }}"
+                                        data-album="{{ track.album }}"
+                                        data-artwork="{{ track.safe_artwork_url }}"
+                                        data-preview-url="{{ track.safe_preview_url }}"
+                                        data-provider="{{ track.source_provider }}"
+                                        data-store-url="{{ track.safe_store_url }}"
+                                    >
+                                        Play Next
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm empath-queue-trigger"
+                                        data-queue-track
+                                        data-track-id="{{ track.id }}"
+                                        data-title="{{ track.title }}"
+                                        data-artist="{{ track.artist }}"
+                                        data-album="{{ track.album }}"
+                                        data-artwork="{{ track.safe_artwork_url }}"
+                                        data-preview-url="{{ track.safe_preview_url }}"
+                                        data-provider="{{ track.source_provider }}"
+                                        data-store-url="{{ track.safe_store_url }}"
+                                    >
+                                        + Queue
+                                    </button>
+                                {% else %}
+                                    <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
+                                {% endif %}
+                            </div>
+                            <div class="d-flex flex-wrap align-items-center gap-1">
+                                <button
+                                    type="button"
+                                    class="btn btn-outline-secondary btn-sm"
+                                    data-open-quick-feeling
+                                    data-track-id="{{ track.id }}"
+                                    data-title="{{ track.title }}"
+                                    data-artist="{{ track.artist }}"
+                                    aria-label="Quick tag feeling"
+                                >
+                                    ♡
+                                </button>
+                                <a href="{% url 'music:song_feeling_upsert' track.pk %}"
+                                   class="btn {% if track.user_feeling %}btn-outline-light{% else %}btn-primary{% endif %} btn-sm">
+                                    {% if track.user_feeling %}Edit{% else %}+ Feeling{% endif %}
+                                </a>
+                            </div>
                         </div>
                     </div>
-                </div>
+                {% endfor %}
             </div>
-        {% endfor %}
-    {% else %}
-        <div class="col-12">
+        {% else %}
             <div class="empath-empty-state">
-                <h3 class="h5 fw-bold text-light mb-2">No curated tracks matched your filter</h3>
-                <p class="text-muted mb-3">Try resetting your catalog filter or search live 30-second song previews above.</p>
+                <h3 class="h6 fw-bold text-light mb-3">No matching tracks</h3>
                 <div class="d-flex flex-wrap justify-content-center gap-2">
-                    <a href="{% url 'music:track_discover' %}" class="btn btn-outline-light btn-sm btn-pill px-3">Show All Catalog Tracks</a>
-                    <a href="#mood-chat" class="btn btn-primary btn-sm btn-pill px-3">Tune Your Mood</a>
+                    <a href="{% url 'music:track_discover' %}" class="btn btn-outline-light btn-sm btn-pill px-3">Reset</a>
+                    <a href="#mood-chat" class="btn btn-primary btn-sm btn-pill px-3">Tune Mood</a>
                 </div>
             </div>
-        </div>
-    {% endif %}
+        {% endif %}
+    </section>
 </div>
 {% endblock %}
 
@@ -373,9 +337,6 @@
         }
         resultsGrid.textContent = "";
         for (var i = 0; i < 4; i += 1) {
-            var col = document.createElement("div");
-            col.className = "col-md-6 col-lg-3 d-flex";
-
             var skel = document.createElement("div");
             skel.className = "empath-skeleton-card";
             skel.setAttribute("aria-hidden", "true");
@@ -424,8 +385,7 @@
 
             skel.appendChild(top);
             skel.appendChild(bottom);
-            col.appendChild(skel);
-            resultsGrid.appendChild(col);
+            resultsGrid.appendChild(skel);
         }
     }
 
@@ -467,12 +427,12 @@
         }
         var originalText = buttonEl.textContent;
         buttonEl.disabled = true;
-        buttonEl.textContent = "Opening...";
+        buttonEl.textContent = "Opening…";
 
         importTrackMetadata(item)
             .then(function (result) {
                 if (!result.ok || !result.data || result.data.status !== "ok") {
-                    var msg = (result.data && result.data.message) || "Could not prepare this track for journaling.";
+                    var msg = (result.data && result.data.message) || "Could not prepare track.";
                     setBanner(msg, "error");
                     buttonEl.disabled = false;
                     buttonEl.textContent = originalText;
@@ -487,7 +447,7 @@
                 buttonEl.textContent = originalText;
             })
             .catch(function () {
-                setBanner("Network error while importing track. Please try again.", "error");
+                setBanner("Network error while importing track.", "error");
                 buttonEl.disabled = false;
                 buttonEl.textContent = originalText;
             });
@@ -499,12 +459,12 @@
         }
         var originalText = buttonEl.textContent;
         buttonEl.disabled = true;
-        buttonEl.textContent = "Queueing...";
+        buttonEl.textContent = "…";
 
         importTrackMetadata(item)
             .then(function (result) {
                 if (!result.ok || !result.data || result.data.status !== "ok" || !result.data.track) {
-                    var msg = (result.data && result.data.message) || "Could not import track into Up Next.";
+                    var msg = (result.data && result.data.message) || "Could not queue track.";
                     setBanner(msg, "error");
                     buttonEl.disabled = false;
                     buttonEl.textContent = originalText;
@@ -515,23 +475,20 @@
                 if (window.EmpathPlayer && typeof window.EmpathPlayer.enqueueTrack === "function") {
                     window.EmpathPlayer.enqueueTrack(imported, { next: Boolean(playNextFlag) });
                 }
-                buttonEl.textContent = "✓ Queued";
+                buttonEl.textContent = "✓";
                 window.setTimeout(function () {
                     buttonEl.disabled = false;
                     buttonEl.textContent = originalText;
-                }, 1200);
+                }, 1100);
             })
             .catch(function () {
-                setBanner("Network error while queueing track. Please try again.", "error");
+                setBanner("Network error while queueing track.", "error");
                 buttonEl.disabled = false;
                 buttonEl.textContent = originalText;
             });
     }
 
     function createResultCard(item) {
-        var col = document.createElement("div");
-        col.className = "col-md-6 col-lg-4 d-flex";
-
         var card = document.createElement("article");
         card.className = "empath-result-card";
 
@@ -629,7 +586,7 @@
             playBtn.setAttribute("data-preview-url", safePreview);
             playBtn.setAttribute("data-provider", item.source_provider || "itunes");
             playBtn.setAttribute("data-store-url", safeStore);
-            playBtn.textContent = "▶ Play Preview";
+            playBtn.textContent = "▶ Play";
             playBtn.addEventListener("click", function (ev) {
                 ev.preventDefault();
                 ev.stopPropagation();
@@ -672,8 +629,8 @@
         var quickTagBtn = document.createElement("button");
         quickTagBtn.type = "button";
         quickTagBtn.className = "btn btn-outline-light btn-sm";
-        quickTagBtn.textContent = "♡ Tag";
-        quickTagBtn.title = "Tag quick feeling without leaving this page";
+        quickTagBtn.textContent = "♡";
+        quickTagBtn.setAttribute("aria-label", "Quick tag feeling");
         quickTagBtn.addEventListener("click", function () {
             if (window.EmpathPlayer && typeof window.EmpathPlayer.openFeelingPopover === "function") {
                 window.EmpathPlayer.openFeelingPopover({
@@ -696,7 +653,7 @@
         var addFeelingBtn = document.createElement("button");
         addFeelingBtn.type = "button";
         addFeelingBtn.className = "btn btn-primary btn-sm";
-        addFeelingBtn.textContent = "+ Add Feeling";
+        addFeelingBtn.textContent = "+ Feeling";
         addFeelingBtn.addEventListener("click", function () {
             handleImportAndRedirect(item, addFeelingBtn);
         });
@@ -709,15 +666,14 @@
 
         card.appendChild(topRow);
         card.appendChild(actionsRow);
-        col.appendChild(card);
-        return col;
+        return card;
     }
 
     function executeSearch(rawQuery) {
         var query = (rawQuery || "").trim();
         if (!query) {
             resultsGrid.textContent = "";
-            setBanner("Enter a song title, artist, or album to search.", "idle");
+            setBanner("Enter a song, artist, or album to search.", "idle");
             return;
         }
 
@@ -731,9 +687,9 @@
 
         if (submitBtn) {
             submitBtn.disabled = true;
-            submitBtn.textContent = "Searching...";
+            submitBtn.textContent = "Searching…";
         }
-        setBanner('Searching Apple Music / iTunes for "' + query + '"...', "idle");
+        setBanner('Searching "' + query + '"…', "idle");
         renderSkeletonCards();
 
         var url = searchUrl + "?q=" + encodeURIComponent(query);
@@ -760,11 +716,11 @@
                 resultsGrid.textContent = "";
                 var items = Array.isArray(payload.results) ? payload.results : [];
                 if (payload.status === "error") {
-                    setBanner(payload.message || "Live music search is temporarily unavailable.", "error");
+                    setBanner(payload.message || "Search temporarily unavailable.", "error");
                     return;
                 }
                 if (items.length === 0) {
-                    setBanner(payload.message || ('No matching tracks found for "' + query + '".'), "idle");
+                    setBanner(payload.message || ('No matches for "' + query + '".'), "idle");
                     return;
                 }
                 for (var i = 0; i < items.length; i += 1) {
@@ -773,7 +729,7 @@
                 if (window.EmpathPlayer && typeof window.EmpathPlayer.syncHighlights === "function") {
                     window.EmpathPlayer.syncHighlights();
                 }
-                setBanner(payload.message || ("Found " + items.length + " track(s)."), "ok");
+                setBanner(payload.message || (items.length + " results"), "ok");
             })
             .catch(function (err) {
                 if (err && err.name === "AbortError") {
@@ -783,12 +739,12 @@
                     return;
                 }
                 resultsGrid.textContent = "";
-                setBanner("Live music search is temporarily unavailable. You can still browse the curated catalog below.", "error");
+                setBanner("Live search unavailable right now.", "error");
             })
             .finally(function () {
                 if (seq === activeSearchSeq && submitBtn) {
                     submitBtn.disabled = false;
-                    submitBtn.textContent = "Search Songs";
+                    submitBtn.textContent = "Search";
                 }
             });
     }
@@ -802,26 +758,21 @@
 
     for (var i = 0; i < chips.length; i += 1) {
         chips[i].addEventListener("click", function () {
-            var term = this.getAttribute("data-quick-search") || "";
+            var q = this.getAttribute("data-quick-search") || "";
             if (input) {
-                input.value = term;
+                input.value = q;
             }
-            executeSearch(term);
+            executeSearch(q);
         });
     }
 
-    // Auto-trigger live search when landing on /music/discover/?q=<term> from Global Quick Search
-    try {
-        var params = new URLSearchParams(window.location.search);
-        var initialQ = (params.get("q") || "").trim();
-        if (initialQ) {
-            if (input) {
-                input.value = initialQ;
-            }
-            executeSearch(initialQ);
+    var params = new URLSearchParams(window.location.search);
+    var urlQuery = (params.get("q") || "").trim();
+    if (urlQuery) {
+        if (input) {
+            input.value = urlQuery;
         }
-    } catch (_urlErr) {
-        /* Ignore URLSearchParams absence */
+        executeSearch(urlQuery);
     }
 })();
 </script>

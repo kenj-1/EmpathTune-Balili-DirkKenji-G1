@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 
 {% block title %}Sound Profile Insights | EmpathTune{% endblock %}
-{% block topbar_heading %}Sound Profile Insights{% endblock %}
+{% block topbar_heading %}Sound Profile{% endblock %}
 
 {% block content %}
 <div class="row g-4">
@@ -10,21 +10,17 @@
         <div class="empath-hero-card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div>
-                    <span class="empath-badge-eyebrow mb-2">◎ Personal Sound Profile · WBS 1.5</span>
-                    <h1 class="h3 fw-bold mb-1">Your Sound Profile &amp; Emotional Insights</h1>
-                    <p class="text-muted mb-0">
-                        {% if dominant_mood %}
-                            Your strongest emotional association right now is <strong class="text-light">{{ dominant_mood.icon }} {{ dominant_mood.label }}</strong> ({{ dominant_mood.percentage }}% of your tagged meanings).
-                        {% else %}
-                            Explore how your personal song meanings, favorites, and listening sessions shape your private musical identity.
-                        {% endif %}
-                    </p>
+                    <span class="empath-badge-eyebrow mb-2">◎ Insights</span>
+                    <h1 class="h3 fw-bold mb-0">Sound Profile Insights</h1>
+                    {% if dominant_mood %}
+                        <p class="text-muted small mb-0 mt-1">
+                            Top mood: <strong class="text-light">{{ dominant_mood.icon }} {{ dominant_mood.label }}</strong> ({{ dominant_mood.percentage }}%)
+                        </p>
+                    {% endif %}
                 </div>
                 <div class="d-flex flex-wrap gap-2">
-                    <a href="{% url 'dashboard:listener' %}" class="btn btn-outline-light btn-sm btn-pill px-3">← Dashboard</a>
-                    <a href="{% url 'music:listening_history' %}" class="btn btn-outline-info btn-sm btn-pill px-3">Listening History</a>
-                    <a href="{% url 'music:my_feelings_list' %}" class="btn btn-outline-light btn-sm btn-pill px-3">My Meanings</a>
-                    <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm btn-pill px-3">Discover Tracks</a>
+                    <a href="{% url 'music:listening_history' %}" class="btn btn-outline-light btn-sm btn-pill px-3">History</a>
+                    <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm btn-pill px-3">Explore Music</a>
                 </div>
             </div>
         </div>
@@ -63,18 +59,15 @@
         <div class="empath-stat-card">
             <div class="empath-stat-card__label">Listening Minutes</div>
             <div class="empath-stat-card__value empath-stat-card__value--sky">{{ total_listening_minutes }}</div>
-            <div class="small text-muted mt-1">{{ total_listened_seconds }}s tracked</div>
+            <div class="small text-muted mt-1">{{ total_listened_seconds }}s</div>
         </div>
     </div>
 
-    <!-- 6-Core Mood Distribution (Pure CSS Bars) -->
+    <!-- 6-Core Mood Distribution -->
     <div class="col-lg-5">
-        <div class="card p-4 h-100">
+        <div class="card h-100">
             <div class="d-flex justify-content-between align-items-center mb-3">
-                <div>
-                    <h2 class="h5 fw-bold mb-0 text-light">Mood Meaning Distribution</h2>
-                    <span class="small text-muted">Across all 6 core emotional categories</span>
-                </div>
+                <h2 class="h5 fw-bold mb-0 text-light">Mood Distribution</h2>
                 <span class="empath-pill">
                     {{ total_mood_assignments }} tag{{ total_mood_assignments|pluralize }}
                 </span>
@@ -100,25 +93,18 @@
             </div>
 
             {% if total_mood_assignments == 0 %}
-                <div class="empath-inset-box mt-3">
-                    <p class="small text-muted mb-0">
-                        No mood tags logged yet. Save personal song meanings or answer a 10-second gentle check-in while listening to illuminate your emotional soundbars.
-                    </p>
-                </div>
+                <p class="small text-muted mt-3 mb-0">Tag song meanings to populate your mood bars.</p>
             {% endif %}
         </div>
     </div>
 
     <!-- Top Resonated Tracks -->
     <div class="col-lg-7">
-        <div class="card p-4 h-100">
+        <div class="card h-100">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                <div>
-                    <h2 class="h5 fw-bold mb-0 text-light">Top Resonated Tracks</h2>
-                    <span class="small text-muted">Ranked by favorites, personal meanings, and meaningful/completed listens</span>
-                </div>
+                <h2 class="h5 fw-bold mb-0 text-light">Top Resonated Tracks</h2>
                 <a href="{% url 'music:my_feelings_list' %}?favorites=1" class="btn btn-outline-warning btn-sm btn-pill px-3">
-                    ★ View Favorites
+                    ★ Favorites
                 </a>
             </div>
 
@@ -145,7 +131,7 @@
                                                 data-favorite-badge="{{ item.track.id }}"
                                                 {% if not item.is_favorite %}hidden{% endif %}
                                             >
-                                                ★ Favorite
+                                                ★
                                             </span>
                                         </div>
                                         <div class="small text-muted empath-truncate-1" title="{{ item.track.artist }}">
@@ -169,10 +155,10 @@
                                                 {% endfor %}
                                             {% endif %}
                                             {% if item.meaningful_count %}
-                                                <span class="empath-pill py-1 px-2">{{ item.meaningful_count }} meaningful</span>
+                                                <span class="empath-pill py-0 px-2">{{ item.meaningful_count }} meaningful</span>
                                             {% endif %}
                                             {% if item.completion_count %}
-                                                <span class="empath-pill py-1 px-2" style="color: #7dd3fc;">{{ item.completion_count }} completed</span>
+                                                <span class="empath-pill py-0 px-2" style="color: #7dd3fc;">{{ item.completion_count }} completed</span>
                                             {% endif %}
                                         </div>
 
@@ -201,7 +187,7 @@
                                             data-provider="{{ item.track.source_provider }}"
                                             data-store-url="{{ item.track.safe_store_url }}"
                                         >
-                                            ▶ Play Preview
+                                            ▶ Play
                                         </button>
                                         <button
                                             type="button"
@@ -230,9 +216,10 @@
                                         data-toggle-favorite
                                         data-track-id="{{ item.track.id }}"
                                         data-favorite-url="{% url 'music:api_track_toggle_favorite' item.track.pk %}"
+                                        aria-label="Toggle favorite"
                                         aria-pressed="{{ item.is_favorite|yesno:'true,false' }}"
                                     >
-                                        {% if item.is_favorite %}★ Favorited{% else %}☆ Favorite{% endif %}
+                                        {% if item.is_favorite %}★{% else %}☆{% endif %}
                                     </button>
                                     <button
                                         type="button"
@@ -241,12 +228,12 @@
                                         data-track-id="{{ item.track.id }}"
                                         data-title="{{ item.track.title }}"
                                         data-artist="{{ item.track.artist }}"
-                                        title="Quickly tag how this track feels"
+                                        aria-label="Quick tag feeling"
                                     >
-                                        ♡ Tag Feeling
+                                        ♡
                                     </button>
                                     <a href="{% url 'music:song_feeling_upsert' item.track.pk %}" class="btn btn-outline-light btn-sm">
-                                        {% if item.has_feeling %}Edit Feeling{% else %}+ Add Feeling{% endif %}
+                                        {% if item.has_feeling %}Edit Feeling{% else %}+ Feeling{% endif %}
                                     </a>
                                 </div>
                             </div>
@@ -255,14 +242,11 @@
                 </div>
             {% else %}
                 <div class="empath-empty-state my-2">
-                    <div class="mb-2" style="font-size: 1.75rem;" aria-hidden="true">◎</div>
-                    <h3 class="h6 fw-bold mb-2">Your Sound Profile is warming up</h3>
-                    <p class="text-muted small mx-auto mb-4" style="max-width: 460px;">
-                        Listen to 30-second song previews for at least 10 seconds or save your personal mood associations—your resonated tracks and emotional insights will appear right here.
-                    </p>
+                    <h3 class="h6 fw-bold mb-2">No resonated tracks yet</h3>
+                    <p class="text-muted small mb-3">Listen for 10s or tag song meanings to unlock insights.</p>
                     <div class="d-flex flex-wrap justify-content-center gap-2">
                         <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm btn-pill px-4">Explore Music</a>
-                        <a href="{% url 'music:track_discover' %}#mood-chat" class="btn btn-outline-light btn-sm btn-pill px-4">Tune Your Mood</a>
+                        <a href="{% url 'music:track_discover' %}#mood-chat" class="btn btn-outline-light btn-sm btn-pill px-4">Tune Mood</a>
                     </div>
                 </div>
             {% endif %}

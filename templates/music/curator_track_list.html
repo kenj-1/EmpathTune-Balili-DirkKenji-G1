@@ -1,209 +1,197 @@
 {% extends 'base.html' %}
 
-{% block title %}Manage Track Catalog | EmpathTune{% endblock %}
-{% block topbar_heading %}Music &amp; Mood Catalog{% endblock %}
+{% block title %}Track Catalog | EmpathTune{% endblock %}
+{% block topbar_heading %}Catalog{% endblock %}
 
 {% block content %}
-<div class="row g-4">
-    <div class="col-12">
-        <div class="empath-hero-card">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
-                <div>
-                    <span class="empath-badge-eyebrow empath-badge-eyebrow--curator mb-2">☰ Curator Catalog Management</span>
-                    <h1 class="h3 fw-bold mb-1">Music &amp; Mood Catalog</h1>
-                    <p class="text-muted mb-0">
-                        Curate tracks and assign emotional taxonomy tags ({{ total_catalog_count }} total track{{ total_catalog_count|pluralize }})
-                    </p>
-                </div>
-                <div class="d-flex flex-wrap gap-2">
-                    <a href="{% url 'dashboard:curator' %}" class="btn btn-outline-light btn-sm btn-pill px-3">
-                        ← Curator Dashboard
-                    </a>
-                    <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-sm btn-pill px-3">
-                        + Add New Track
-                    </a>
-                </div>
+<div class="empath-stack">
+    <div class="empath-hero-card">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <span class="empath-badge-eyebrow empath-badge-eyebrow--curator mb-2">☰ Curator</span>
+                <h1 class="h3 fw-bold mb-1">Track Catalog</h1>
+                <p class="text-muted small mb-0">
+                    {{ total_catalog_count }} track{{ total_catalog_count|pluralize }}
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-sm btn-pill px-3">
+                    + Add Track
+                </a>
             </div>
         </div>
     </div>
 
     <!-- Search & Mood Filter Bar -->
-    <div class="col-12">
-        <div class="card p-3 p-md-4">
-            <form method="get" class="row g-2 align-items-center">
-                <div class="col-md-6">
-                    <input
-                        type="text"
-                        name="q"
-                        value="{{ search_query }}"
-                        class="form-control"
-                        placeholder="Search by title, artist, album, or genre..."
-                    >
-                </div>
-                <div class="col-md-4">
-                    <select name="mood" class="form-select">
-                        <option value="">All Mood Tags</option>
-                        {% for mood in mood_tags %}
-                            <option value="{{ mood.slug }}" {% if selected_mood == mood.slug %}selected{% endif %}>
-                                {{ mood.icon }} {{ mood.label }}
-                            </option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="col-md-2 d-flex gap-2">
-                    <button type="submit" class="btn btn-primary w-100">Filter</button>
-                    {% if search_query or selected_mood %}
-                        <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-secondary">Reset</a>
-                    {% endif %}
-                </div>
-            </form>
-
-            {% if mood_tags %}
-                <div class="d-flex flex-wrap align-items-center gap-2 mt-3 pt-3 border-top border-secondary">
-                    <a href="{% url 'music:curator_track_list' %}{% if search_query %}?q={{ search_query }}{% endif %}"
-                       class="empath-pill {% if not selected_mood %}is-active{% endif %}">
-                        All Moods
-                    </a>
+    <div class="card">
+        <form method="get" class="row g-2 align-items-center">
+            <div class="col-md-6">
+                <input
+                    type="text"
+                    name="q"
+                    value="{{ search_query }}"
+                    class="form-control"
+                    placeholder="Search title, artist, album, or genre…"
+                >
+            </div>
+            <div class="col-md-4">
+                <select name="mood" class="form-select">
+                    <option value="">All Moods</option>
                     {% for mood in mood_tags %}
-                        <a href="{% url 'music:curator_track_list' %}?mood={{ mood.slug }}{% if search_query %}&amp;q={{ search_query }}{% endif %}"
-                           class="empath-pill {% if selected_mood == mood.slug %}is-active{% endif %}">
+                        <option value="{{ mood.slug }}" {% if selected_mood == mood.slug %}selected{% endif %}>
                             {{ mood.icon }} {{ mood.label }}
-                        </a>
+                        </option>
                     {% endfor %}
-                </div>
-            {% endif %}
-        </div>
+                </select>
+            </div>
+            <div class="col-md-2 d-flex gap-2">
+                <button type="submit" class="btn btn-primary w-100">Filter</button>
+                {% if search_query or selected_mood %}
+                    <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-secondary">Reset</a>
+                {% endif %}
+            </div>
+        </form>
+
+        {% if mood_tags %}
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-3 pt-3 border-top border-secondary">
+                <a href="{% url 'music:curator_track_list' %}{% if search_query %}?q={{ search_query }}{% endif %}"
+                   class="empath-pill {% if not selected_mood %}is-active{% endif %}">
+                    All
+                </a>
+                {% for mood in mood_tags %}
+                    <a href="{% url 'music:curator_track_list' %}?mood={{ mood.slug }}{% if search_query %}&amp;q={{ search_query }}{% endif %}"
+                       class="empath-pill {% if selected_mood == mood.slug %}is-active{% endif %}">
+                        {{ mood.icon }} {{ mood.label }}
+                    </a>
+                {% endfor %}
+            </div>
+        {% endif %}
     </div>
 
-    <!-- Track Table / List -->
-    <div class="col-12">
-        <div class="card p-0 overflow-hidden">
-            {% if tracks %}
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle empath-table">
-                        <thead>
+    <!-- Track Table -->
+    <div class="card p-0 overflow-hidden">
+        {% if tracks %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle empath-table">
+                    <thead>
+                        <tr>
+                            <th class="ps-4 py-3">Track</th>
+                            <th class="py-3">Album / Genre</th>
+                            <th class="py-3">Moods</th>
+                            <th class="py-3">Preview</th>
+                            <th class="py-3">Curator</th>
+                            <th class="pe-4 py-3 text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for track in tracks %}
                             <tr>
-                                <th class="ps-4 py-3">Track &amp; Artist</th>
-                                <th class="py-3">Album / Genre</th>
-                                <th class="py-3">Mood Tags</th>
-                                <th class="py-3">Preview</th>
-                                <th class="py-3">Curated By</th>
-                                <th class="pe-4 py-3 text-end">Actions</th>
+                                <td class="ps-4 py-3">
+                                    <div class="d-flex align-items-center gap-3 min-w-0">
+                                        <div class="empath-result-card__art flex-shrink-0" style="width: 42px; height: 42px;">
+                                            {% if track.safe_artwork_url %}
+                                                <img src="{{ track.safe_artwork_url }}" alt="{{ track.title }} artwork" loading="lazy">
+                                            {% else %}
+                                                ♪
+                                            {% endif %}
+                                        </div>
+                                        <div class="min-w-0">
+                                            <div class="fw-semibold text-light empath-truncate-1" title="{{ track.title }}">{{ track.title }}</div>
+                                            <div class="small text-muted empath-truncate-1">{{ track.artist }}</div>
+                                            {% if track.provider_attribution %}
+                                                <div class="empath-result-card__attribution">
+                                                    <span class="empath-result-card__attribution-copy">{{ track.provider_attribution }}</span>
+                                                    {% if track.safe_store_url %}
+                                                        <span aria-hidden="true">·</span>
+                                                        <a href="{{ track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Apple Music ↗</a>
+                                                    {% endif %}
+                                                </div>
+                                            {% endif %}
+                                        </div>
+                                    </div>
+                                </td>
+                                <td class="py-3">
+                                    <div class="small text-light">{{ track.album|default:"—" }}</div>
+                                    {% if track.genre %}
+                                        <span class="empath-pill py-0 px-2 mt-1">{{ track.genre }}</span>
+                                    {% endif %}
+                                </td>
+                                <td class="py-3">
+                                    <div class="d-flex flex-wrap gap-1">
+                                        {% for mood in track.moods.all %}
+                                            <span class="empath-mood-tag">
+                                                {{ mood.icon }} {{ mood.label }}
+                                            </span>
+                                        {% empty %}
+                                            <span class="text-muted small fst-italic">Untagged</span>
+                                        {% endfor %}
+                                    </div>
+                                </td>
+                                <td class="py-3">
+                                    {% if track.safe_preview_url %}
+                                        <div class="d-flex flex-wrap align-items-center gap-1">
+                                            <button
+                                                type="button"
+                                                class="btn btn-sm empath-play-trigger"
+                                                data-play-track
+                                                data-track-id="{{ track.id }}"
+                                                data-title="{{ track.title }}"
+                                                data-artist="{{ track.artist }}"
+                                                data-album="{{ track.album }}"
+                                                data-artwork="{{ track.safe_artwork_url }}"
+                                                data-preview-url="{{ track.safe_preview_url }}"
+                                                data-provider="{{ track.source_provider }}"
+                                                data-store-url="{{ track.safe_store_url }}"
+                                            >
+                                                ▶ Play
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="btn btn-sm empath-queue-trigger"
+                                                data-queue-track
+                                                data-track-id="{{ track.id }}"
+                                                data-title="{{ track.title }}"
+                                                data-artist="{{ track.artist }}"
+                                                data-album="{{ track.album }}"
+                                                data-artwork="{{ track.safe_artwork_url }}"
+                                                data-preview-url="{{ track.safe_preview_url }}"
+                                                data-provider="{{ track.source_provider }}"
+                                                data-store-url="{{ track.safe_store_url }}"
+                                            >
+                                                + Queue
+                                            </button>
+                                        </div>
+                                    {% else %}
+                                        <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
+                                    {% endif %}
+                                </td>
+                                <td class="py-3 small text-muted">
+                                    <div class="text-light">{{ track.created_by.username }}</div>
+                                    <div>{{ track.created_at|date:"M d, Y" }}</div>
+                                </td>
+                                <td class="pe-4 py-3 text-end">
+                                    <div class="d-inline-flex gap-1">
+                                        <a href="{% url 'music:curator_track_update' track.pk %}" class="btn btn-outline-light btn-sm">Edit</a>
+                                        <a href="{% url 'music:curator_track_delete' track.pk %}" class="btn btn-outline-danger btn-sm">Delete</a>
+                                    </div>
+                                </td>
                             </tr>
-                        </thead>
-                        <tbody>
-                            {% for track in tracks %}
-                                <tr>
-                                    <td class="ps-4 py-3">
-                                        <div class="d-flex align-items-center gap-3 min-w-0">
-                                            <div class="empath-result-card__art flex-shrink-0" style="width: 42px; height: 42px;">
-                                                {% if track.safe_artwork_url %}
-                                                    <img src="{{ track.safe_artwork_url }}" alt="{{ track.title }} artwork" loading="lazy">
-                                                {% else %}
-                                                    ♪
-                                                {% endif %}
-                                            </div>
-                                            <div class="min-w-0">
-                                                <div class="fw-semibold text-light empath-truncate-1" title="{{ track.title }}">{{ track.title }}</div>
-                                                <div class="small text-muted empath-truncate-1">{{ track.artist }}</div>
-                                                {% if track.provider_attribution %}
-                                                    <div class="empath-result-card__attribution">
-                                                        <span class="empath-result-card__attribution-copy">{{ track.provider_attribution }}</span>
-                                                        {% if track.safe_store_url %}
-                                                            <span aria-hidden="true">·</span>
-                                                            <a href="{{ track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Apple Music ↗</a>
-                                                        {% endif %}
-                                                    </div>
-                                                {% endif %}
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td class="py-3">
-                                        <div class="small text-light">{{ track.album|default:"—" }}</div>
-                                        {% if track.genre %}
-                                            <span class="empath-pill py-1 px-2 mt-1">{{ track.genre }}</span>
-                                        {% endif %}
-                                    </td>
-                                    <td class="py-3">
-                                        <div class="d-flex flex-wrap gap-1">
-                                            {% for mood in track.moods.all %}
-                                                <span class="empath-mood-tag">
-                                                    {{ mood.icon }} {{ mood.label }}
-                                                </span>
-                                            {% empty %}
-                                                <span class="text-muted small fst-italic">Untagged</span>
-                                            {% endfor %}
-                                        </div>
-                                    </td>
-                                    <td class="py-3">
-                                        {% if track.safe_preview_url %}
-                                            <div class="d-flex flex-wrap align-items-center gap-1">
-                                                <button
-                                                    type="button"
-                                                    class="btn btn-sm empath-play-trigger"
-                                                    data-play-track
-                                                    data-track-id="{{ track.id }}"
-                                                    data-title="{{ track.title }}"
-                                                    data-artist="{{ track.artist }}"
-                                                    data-album="{{ track.album }}"
-                                                    data-artwork="{{ track.safe_artwork_url }}"
-                                                    data-preview-url="{{ track.safe_preview_url }}"
-                                                    data-provider="{{ track.source_provider }}"
-                                                    data-store-url="{{ track.safe_store_url }}"
-                                                >
-                                                    ▶ Play Preview
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    class="btn btn-sm empath-queue-trigger"
-                                                    data-queue-track
-                                                    data-track-id="{{ track.id }}"
-                                                    data-title="{{ track.title }}"
-                                                    data-artist="{{ track.artist }}"
-                                                    data-album="{{ track.album }}"
-                                                    data-artwork="{{ track.safe_artwork_url }}"
-                                                    data-preview-url="{{ track.safe_preview_url }}"
-                                                    data-provider="{{ track.source_provider }}"
-                                                    data-store-url="{{ track.safe_store_url }}"
-                                                >
-                                                    + Queue
-                                                </button>
-                                            </div>
-                                        {% else %}
-                                            <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
-                                        {% endif %}
-                                    </td>
-                                    <td class="py-3 small text-muted">
-                                        <div class="text-light">{{ track.created_by.username }}</div>
-                                        <div>{{ track.created_at|date:"M d, Y" }}</div>
-                                    </td>
-                                    <td class="pe-4 py-3 text-end">
-                                        <div class="d-inline-flex gap-1">
-                                            <a href="{% url 'music:curator_track_update' track.pk %}" class="btn btn-outline-light btn-sm">Edit</a>
-                                            <a href="{% url 'music:curator_track_delete' track.pk %}" class="btn btn-outline-danger btn-sm">Delete</a>
-                                        </div>
-                                    </td>
-                                </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-4">
+                <div class="empath-empty-state">
+                    <h3 class="h6 fw-bold mb-3">No tracks found</h3>
+                    {% if search_query or selected_mood %}
+                        <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-light btn-sm btn-pill px-4">Reset</a>
+                    {% else %}
+                        <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-sm btn-pill px-4">+ Add Track</a>
+                    {% endif %}
                 </div>
-            {% else %}
-                <div class="p-4">
-                    <div class="empath-empty-state">
-                        <div class="mb-2" style="font-size: 1.75rem;" aria-hidden="true">☰</div>
-                        <h5 class="fw-bold mb-2">No tracks found</h5>
-                        {% if search_query or selected_mood %}
-                            <p class="text-muted mb-3">No catalog entries matched your current search or mood filter.</p>
-                            <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-light btn-sm btn-pill px-4">Clear Filters</a>
-                        {% else %}
-                            <p class="text-muted mb-4">The EmpathTune catalog has no tracks yet. Start building the mood-tagged library!</p>
-                            <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-pill px-4">+ Add First Track</a>
-                        {% endif %}
-                    </div>
-                </div>
-            {% endif %}
-        </div>
+            </div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

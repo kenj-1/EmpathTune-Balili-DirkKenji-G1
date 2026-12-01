@@ -14,24 +14,26 @@
             display: flex;
             flex-direction: column;
             background:
-                radial-gradient(circle at 50% -10%, rgba(99, 102, 241, 0.22) 0%, rgba(16, 21, 34, 0) 58%),
+                radial-gradient(circle at 50% -10%, rgba(99, 102, 241, 0.2) 0%, rgba(16, 21, 34, 0) 56%),
                 #101522;
             color: #F8FAFC;
             font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
             line-height: 1.5;
         }
         header {
-            background-color: rgba(24, 32, 52, 0.78);
+            background: rgba(24, 32, 52, 0.78);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
             border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-            padding: 1rem 1.5rem;
+            padding: 12px 24px;
         }
         .brand-fallback {
             display: inline-flex;
             align-items: center;
-            gap: 0.65rem;
+            gap: 8px;
             color: #F8FAFC;
             font-weight: 800;
-            font-size: 1.18rem;
+            font-size: 1.15rem;
             letter-spacing: -0.02em;
             text-decoration: none;
         }
@@ -56,47 +58,47 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 2.25rem 1rem;
+            padding: 32px 16px;
         }
         .error-card {
             width: 100%;
-            max-width: 540px;
-            background: linear-gradient(180deg, #182034 0%, #141b2d 100%);
-            border: 1px solid rgba(148, 163, 184, 0.26);
+            max-width: 500px;
+            background-color: #182034;
+            border: 1px solid rgba(148, 163, 184, 0.12);
             border-radius: 16px;
-            padding: 2.75rem 2.25rem;
+            padding: 32px 24px;
             text-align: center;
-            box-shadow: 0 22px 48px rgba(2, 6, 23, 0.55);
+            box-shadow: 0 20px 44px rgba(2, 6, 23, 0.48);
         }
         .status-pill {
             display: inline-flex;
             align-items: center;
-            padding: 0.38rem 0.95rem;
+            padding: 5px 14px;
             border-radius: 9999px;
-            font-size: 0.82rem;
+            font-size: 0.78rem;
             font-weight: 700;
             letter-spacing: 0.04em;
             background-color: rgba(239, 68, 68, 0.16);
             border: 1px solid rgba(248, 113, 113, 0.36);
             color: #FCA5A5;
-            margin-bottom: 1.15rem;
+            margin-bottom: 16px;
         }
         h1 {
-            margin: 0 0 0.65rem;
-            font-size: 1.65rem;
+            margin: 0 0 8px;
+            font-size: clamp(1.32rem, 1.08rem + 0.9vw, 1.75rem);
             font-weight: 700;
             color: #F8FAFC;
         }
         p {
-            margin: 0 0 1.75rem;
+            margin: 0 0 24px;
             color: #94A3B8;
-            font-size: 0.95rem;
+            font-size: 0.9rem;
         }
         .actions {
             display: flex;
             flex-wrap: wrap;
             justify-content: center;
-            gap: 0.65rem;
+            gap: 8px;
         }
         .btn-primary-pill {
             display: inline-block;
@@ -104,20 +106,19 @@
             color: #ffffff;
             text-decoration: none;
             font-weight: 600;
-            font-size: 0.9rem;
-            padding: 0.62rem 1.45rem;
+            font-size: 0.88rem;
+            padding: 9px 22px;
             border-radius: 9999px;
-            box-shadow: 0 4px 14px rgba(99, 102, 241, 0.28);
         }
         .btn-secondary-pill {
             display: inline-block;
-            background-color: rgba(30, 41, 59, 0.6);
-            border: 1px solid rgba(148, 163, 184, 0.26);
+            background-color: rgba(30, 41, 59, 0.55);
+            border: 1px solid rgba(148, 163, 184, 0.24);
             color: #F8FAFC;
             text-decoration: none;
             font-weight: 600;
-            font-size: 0.9rem;
-            padding: 0.62rem 1.35rem;
+            font-size: 0.88rem;
+            padding: 9px 20px;
             border-radius: 9999px;
         }
     </style>
@@ -134,13 +135,10 @@
     <main>
         <div class="empath-error-card error-card">
             <span class="empath-status-pill empath-status-pill--danger status-pill">Error 500</span>
-            <h1>Something Went Wrong</h1>
-            <p>
-                An unexpected server error occurred while processing your request.
-                Please try again in a moment or return to your EmpathTune workspace.
-            </p>
+            <h1>Server Error</h1>
+            <p>Something went wrong. Please try again shortly.</p>
             <div class="actions">
-                <a href="/" class="btn-primary-pill">← Back to Dashboard</a>
+                <a href="/" class="btn-primary-pill">← Dashboard</a>
                 <a href="/accounts/login/" class="btn-secondary-pill">Log In</a>
             </div>
         </div>
