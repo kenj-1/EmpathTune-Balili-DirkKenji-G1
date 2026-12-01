@@ -536,6 +536,9 @@
                 if (input) {
                     input.value = chipPrompt;
                 }
+                if (window.EmpathPlayer && typeof window.EmpathPlayer.showToast === "function") {
+                    window.EmpathPlayer.showToast("Tuning mood: " + chipPrompt, false);
+                }
                 submitMoodPrompt(chipPrompt);
             });
         }
@@ -579,8 +582,15 @@
                     for (var i = 1; i < playable.length; i += 1) {
                         window.EmpathPlayer.enqueueTrack(toPlayerTrack(playable[i]), {
                             next: false,
+                            silentToast: true,
                         });
                     }
+                }
+                if (typeof window.EmpathPlayer.showToast === "function") {
+                    window.EmpathPlayer.showToast(
+                        "Loaded " + playable.length + " track" + (playable.length === 1 ? "" : "s") + " into Up Next ✓",
+                        false
+                    );
                 }
                 setStatusBanner(
                     "Loaded " +

@@ -1,24 +1,25 @@
 {% extends 'base.html' %}
 
 {% block title %}Manage Track Catalog | EmpathTune{% endblock %}
+{% block topbar_heading %}Music &amp; Mood Catalog{% endblock %}
 
 {% block content %}
 <div class="row g-4">
     <div class="col-12">
-        <div class="p-4 rounded-3 border" style="background-color: #1e293b; border-color: #475569;">
+        <div class="empath-hero-card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div>
-                    <span class="badge bg-warning text-dark mb-2">Curator Catalog Management</span>
-                    <h2 class="h3 mb-1">Music &amp; Mood Catalog</h2>
+                    <span class="empath-badge-eyebrow empath-badge-eyebrow--curator mb-2">☰ Curator Catalog Management</span>
+                    <h1 class="h3 fw-bold mb-1">Music &amp; Mood Catalog</h1>
                     <p class="text-muted mb-0">
                         Curate tracks and assign emotional taxonomy tags ({{ total_catalog_count }} total track{{ total_catalog_count|pluralize }})
                     </p>
                 </div>
-                <div class="d-flex gap-2">
-                    <a href="{% url 'dashboard:curator' %}" class="btn btn-outline-light btn-sm">
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="{% url 'dashboard:curator' %}" class="btn btn-outline-light btn-sm btn-pill px-3">
                         ← Curator Dashboard
                     </a>
-                    <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-sm px-3">
+                    <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-sm btn-pill px-3">
                         + Add New Track
                     </a>
                 </div>
@@ -28,7 +29,7 @@
 
     <!-- Search & Mood Filter Bar -->
     <div class="col-12">
-        <div class="card p-3">
+        <div class="card p-3 p-md-4">
             <form method="get" class="row g-2 align-items-center">
                 <div class="col-md-6">
                     <input
@@ -56,6 +57,21 @@
                     {% endif %}
                 </div>
             </form>
+
+            {% if mood_tags %}
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-3 pt-3 border-top border-secondary">
+                    <a href="{% url 'music:curator_track_list' %}{% if search_query %}?q={{ search_query }}{% endif %}"
+                       class="empath-pill {% if not selected_mood %}is-active{% endif %}">
+                        All Moods
+                    </a>
+                    {% for mood in mood_tags %}
+                        <a href="{% url 'music:curator_track_list' %}?mood={{ mood.slug }}{% if search_query %}&amp;q={{ search_query }}{% endif %}"
+                           class="empath-pill {% if selected_mood == mood.slug %}is-active{% endif %}">
+                            {{ mood.icon }} {{ mood.label }}
+                        </a>
+                    {% endfor %}
+                </div>
+            {% endif %}
         </div>
     </div>
 
@@ -64,9 +80,9 @@
         <div class="card p-0 overflow-hidden">
             {% if tracks %}
                 <div class="table-responsive">
-                    <table class="table table-dark table-hover align-middle mb-0" style="--bs-table-bg: #1e293b; --bs-table-border-color: #334155;">
+                    <table class="table table-hover align-middle empath-table">
                         <thead>
-                            <tr class="text-muted small text-uppercase">
+                            <tr>
                                 <th class="ps-4 py-3">Track &amp; Artist</th>
                                 <th class="py-3">Album / Genre</th>
                                 <th class="py-3">Mood Tags</th>
@@ -79,28 +95,39 @@
                             {% for track in tracks %}
                                 <tr>
                                     <td class="ps-4 py-3">
-                                        <div class="fw-semibold text-light">{{ track.title }}</div>
-                                        <div class="small text-muted">{{ track.artist }}</div>
-                                        {% if track.provider_attribution %}
-                                            <div class="empath-result-card__attribution">
-                                                <span class="empath-result-card__attribution-copy">{{ track.provider_attribution }}</span>
-                                                {% if track.safe_store_url %}
-                                                    <span aria-hidden="true">·</span>
-                                                    <a href="{{ track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Apple Music ↗</a>
+                                        <div class="d-flex align-items-center gap-3 min-w-0">
+                                            <div class="empath-result-card__art flex-shrink-0" style="width: 42px; height: 42px;">
+                                                {% if track.safe_artwork_url %}
+                                                    <img src="{{ track.safe_artwork_url }}" alt="{{ track.title }} artwork" loading="lazy">
+                                                {% else %}
+                                                    ♪
                                                 {% endif %}
                                             </div>
-                                        {% endif %}
+                                            <div class="min-w-0">
+                                                <div class="fw-semibold text-light empath-truncate-1" title="{{ track.title }}">{{ track.title }}</div>
+                                                <div class="small text-muted empath-truncate-1">{{ track.artist }}</div>
+                                                {% if track.provider_attribution %}
+                                                    <div class="empath-result-card__attribution">
+                                                        <span class="empath-result-card__attribution-copy">{{ track.provider_attribution }}</span>
+                                                        {% if track.safe_store_url %}
+                                                            <span aria-hidden="true">·</span>
+                                                            <a href="{{ track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="empath-result-card__store-link">Apple Music ↗</a>
+                                                        {% endif %}
+                                                    </div>
+                                                {% endif %}
+                                            </div>
+                                        </div>
                                     </td>
                                     <td class="py-3">
-                                        <div>{{ track.album|default:"—" }}</div>
+                                        <div class="small text-light">{{ track.album|default:"—" }}</div>
                                         {% if track.genre %}
-                                            <span class="badge bg-dark border border-secondary text-muted small mt-1">{{ track.genre }}</span>
+                                            <span class="empath-pill py-1 px-2 mt-1">{{ track.genre }}</span>
                                         {% endif %}
                                     </td>
                                     <td class="py-3">
                                         <div class="d-flex flex-wrap gap-1">
                                             {% for mood in track.moods.all %}
-                                                <span class="badge rounded-pill px-2 py-1" style="background-color: #312e81; color: #e0e7ff; border: 1px solid #4f46e5;">
+                                                <span class="empath-mood-tag">
                                                     {{ mood.icon }} {{ mood.label }}
                                                 </span>
                                             {% empty %}
@@ -147,13 +174,13 @@
                                         {% endif %}
                                     </td>
                                     <td class="py-3 small text-muted">
-                                        <div>{{ track.created_by.username }}</div>
+                                        <div class="text-light">{{ track.created_by.username }}</div>
                                         <div>{{ track.created_at|date:"M d, Y" }}</div>
                                     </td>
                                     <td class="pe-4 py-3 text-end">
-                                        <div class="btn-group btn-group-sm">
-                                            <a href="{% url 'music:curator_track_update' track.pk %}" class="btn btn-outline-light">Edit</a>
-                                            <a href="{% url 'music:curator_track_delete' track.pk %}" class="btn btn-outline-danger">Delete</a>
+                                        <div class="d-inline-flex gap-1">
+                                            <a href="{% url 'music:curator_track_update' track.pk %}" class="btn btn-outline-light btn-sm">Edit</a>
+                                            <a href="{% url 'music:curator_track_delete' track.pk %}" class="btn btn-outline-danger btn-sm">Delete</a>
                                         </div>
                                     </td>
                                 </tr>
@@ -162,15 +189,18 @@
                     </table>
                 </div>
             {% else %}
-                <div class="p-5 text-center">
-                    <h5 class="mb-2">No tracks found</h5>
-                    {% if search_query or selected_mood %}
-                        <p class="text-muted mb-3">No catalog entries matched your current search or mood filter.</p>
-                        <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-light btn-sm">Clear Filters</a>
-                    {% else %}
-                        <p class="text-muted mb-3">The EmpathTune catalog has no tracks yet. Start building the mood-tagged library!</p>
-                        <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary">+ Add First Track</a>
-                    {% endif %}
+                <div class="p-4">
+                    <div class="empath-empty-state">
+                        <div class="mb-2" style="font-size: 1.75rem;" aria-hidden="true">☰</div>
+                        <h5 class="fw-bold mb-2">No tracks found</h5>
+                        {% if search_query or selected_mood %}
+                            <p class="text-muted mb-3">No catalog entries matched your current search or mood filter.</p>
+                            <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-light btn-sm btn-pill px-4">Clear Filters</a>
+                        {% else %}
+                            <p class="text-muted mb-4">The EmpathTune catalog has no tracks yet. Start building the mood-tagged library!</p>
+                            <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-pill px-4">+ Add First Track</a>
+                        {% endif %}
+                    </div>
                 </div>
             {% endif %}
         </div>

@@ -265,6 +265,20 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - Added `EndToEndLifecycleAndSecurityPhase5Tests` (`2` integration/security test methods in `music/tests.py`) and `test_cold_start_new_listener_zero_state_and_curator_rbac_on_dashboard` (`1` test method in `dashboard/tests.py`), bringing the total automated suite to **`45/45` passing tests**.
   - Created `docs/RELEASE_QA_CHECKLIST.md` with stack verification, complete PD1–PD3 + Phases 1–5 feature matrix, Curator & Listener live demo walkthrough, and pre-release Gitflow/security checklist.
 
+---
+
+## 11. Feature Branch: `feature/midnight-indigo-ui-overhaul` (Branched from `develop`)
+
+### UI/UX Consistency Overhaul & Streaming Flow Polish (Complete)
+
+- **Centralized Midnight Indigo Design Tokens & Components (`static/css/theme.css`):**
+  - Defined WCAG-compliant Midnight Indigo custom properties (`--bg-canvas: #101522`, `--bg-surface: #182034`, `--bg-elevated: #1E293B`, `--border-subtle: rgba(148, 163, 184, 0.14)`, `--accent-primary: #6366f1`, `--accent-soft: #818cf8`, `--text-primary: #F8FAFC`, `--text-secondary: #94A3B8`, `--radius-card: 16px`, `--radius-control: 12px`, `--radius-pill: 9999px`) and unified dark-mode forms, check tiles, pills, buttons, alerts, tables, overflow/ellipsis guards, and glassmorphic auth/error surfaces with zero default light-mode Bootstrap surfaces.
+- **Midnight Indigo Left Sidebar Shell & Unified Templates (`templates/base.html`, `templates/registration/*.html`, `templates/dashboard/*.html`, `templates/music/*.html`, `templates/403.html`, `templates/404.html`, `templates/500.html`):**
+  - Upgraded `templates/base.html` for authenticated users with a responsive **Left Sidebar Rail** (four-bar `EmpathTune.` brandmark, grouped Listener vs. Curator navigation with active indigo pills, *"It starts with you"* explainer card, bottom user profile card + `Log out` POST form, and `< 992px` off-canvas drawer) plus a contextual top header bar, keeping `#empath-player-bar`, `#empath-queue-panel`, `#gentle-check-in`, and `body.has-empath-player` clearance intact.
+  - Redesigned `login.html` and `signup.html` with ambient radial lighting and glassmorphic Midnight Indigo cards, unified all Listener, Curator, Profile, and CRUD views, and styled `403.html`, `404.html`, and standalone zero-context-safe `500.html`.
+- **UX & Flow Polish (`templates/base.html`, `templates/music/track_discover.html`, `static/js/player.js`, `static/js/mood_chat.js`):**
+  - Added global top-bar Quick Search (`/` focus shortcut, `×` clear button, and automatic `?q=` live search execution on `/music/discover/`), inline `#quick-feeling-popover` + `#empath-toast` (`role="status" aria-live="polite"`) wired to existing `/music/api/tracks/<id>/quick-feeling/` and `/music/api/tracks/import/` endpoints without interrupting playback, `.is-active-track` card/row indigo glow + animated `.empath-live-eq` equalizer bars, input-guarded keyboard shortcuts (`Space`, `M`, `Q`, `/`, `Escape`), 4 skeleton shimmer cards during live search, and warm actionable empty states (`Explore Music`, `Tune Your Mood`) with **`45/45` automated tests passing**.
+
 
 
 

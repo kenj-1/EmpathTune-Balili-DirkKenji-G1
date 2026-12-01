@@ -663,3 +663,67 @@
   - `git add music/views.py templates/base.html templates/music/curator_track_list.html music/tests.py dashboard/tests.py docs/RELEASE_QA_CHECKLIST.md docs/project-context.md README.md docs/ai-work-log.md`
   - `git commit -m "chore: complete Phase 5 end-to-end QA, security audit, and release readiness checklist"`
 
+
+
+---
+
+## Entry 18 — UI/UX Consistency Overhaul: Unified Midnight Indigo Streaming Design System
+
+- **Date:** 2026-12-01
+- **Branch:** `feature/midnight-indigo-ui-overhaul` (branched from `develop` at `aed8aec`)
+- **Status:** `Complete`
+- **Summary of Completed Work:**
+  - **Centralized Midnight Indigo Design System (`static/css/theme.css`):** Created unified CSS custom properties (`--bg-canvas: #101522`, `--bg-surface: #182034`, `--bg-elevated: #1E293B`, `--border-subtle: rgba(148, 163, 184, 0.14)`, `--accent-primary: #6366f1`, `--accent-soft: #818cf8`, `--text-primary: #F8FAFC`, `--text-secondary: #94A3B8`, `--radius-card: 16px`, `--radius-control: 12px`, `--radius-pill: 9999px`), dark-mode `.form-control` / `.form-select` / `.empath-check-tile` inputs with indigo focus glow rings, `.btn-primary` / `.btn-outline-*` / `.empath-pill` hierarchy, dark `.alert` banners, `.empath-table` dark tables, and `min-width: 0` + `.empath-truncate-1` / `.empath-truncate-2` ellipsis guards so zero default light-mode Bootstrap surfaces appear anywhere in the app.
+  - **Authenticated Left Sidebar Shell (`templates/base.html`):** Linked `static/css/theme.css` alongside `static/css/player.css` and upgraded the authenticated layout with a responsive **Midnight Indigo Left Sidebar Rail** (four-bar `EmpathTune.` brandmark, grouped `Workspace` / `Listening Sanctuary` / `Curator Studio` / `Account` navigation with active indigo pills, bottom user profile avatar card + CSRF-protected `Log out` POST form, and `< 992px` mobile drawer + backdrop) paired with a sticky glassmorphic contextual top header bar while preserving `#empath-player-bar`, `#empath-queue-panel`, `#gentle-check-in`, and `body.has-empath-player` clearance.
+  - **Unified Auth, Dashboards, Discovery, Library, Insights, History, Profile, Curator CRUD & Error Pages:**
+    - Redesigned `templates/registration/login.html` and `templates/registration/signup.html` with centered glassmorphic `.empath-auth-card` surfaces, ambient radial indigo lighting, the four-bar `EmpathTune.` brandmark, unified dark form inputs, clear error blocks, and cross-links.
+    - Upgraded `templates/dashboard/listener_dashboard.html`, `templates/dashboard/curator_dashboard.html`, `templates/music/partials/mood_chat_card.html`, and `templates/music/track_discover.html` with editorial indigo gradient hero cards, aligned `.empath-stat-card` KPI tiles, streaming search pill bars, filter pills, and equal-height track cards with bottom-aligned **Play Preview**, **+ Queue**, and **+ Add Feeling** actions (preserving all Apple Music / iTunes attribution and `target="_blank" rel="noopener noreferrer"` links).
+    - Unified `templates/music/my_feelings_list.html`, `templates/music/sound_profile.html`, `templates/music/listening_history.html`, `templates/music/song_feeling_form.html`, `templates/music/song_feeling_confirm_delete.html`, `templates/music/curator_track_list.html`, `templates/music/curator_track_form.html`, `templates/music/curator_track_confirm_delete.html`, `templates/dashboard/profile.html`, and branded `templates/403.html`, `templates/404.html`, and zero-context-safe `templates/500.html`.
+
+
+---
+
+## Entry 19 — UX & Flow Polish: Global Quick Search, Inline Feeling Popover, Active-Track Sync & Actionable Empty States
+
+- **Date:** 2026-12-01
+- **Branch:** `feature/midnight-indigo-ui-overhaul`
+- **Status:** `Complete`
+- **Summary of Completed Work:**
+  - **Global Top-Bar Quick Search (`templates/base.html`, `templates/music/track_discover.html`, `static/js/player.js`):** Added `#empath-global-search-form` / `#empath-global-search-input` (`placeholder="Search songs, artists, or moods…"`, `×` clear button, `/` keyboard hint badge) submitting to `/music/discover/?q=<encoded_query>`, auto-populating `#live-search-input` and auto-running live music search when `/music/discover/?q=...` loads, and focusing search on `/` outside form fields.
+  - **Inline Quick-Feeling Popover & Non-Intrusive Toasts (`templates/base.html`, `static/js/player.js`, `static/js/mood_chat.js`, `static/css/theme.css`):** Added `#quick-feeling-popover` anchored cleanly above the player bar and wired to `#empath-quick-feeling-btn`, `[data-open-quick-feeling]` buttons across cards/history/journal, and `♡` triggers in the `Up Next` queue drawer—saving 1–3 mood chips + optional `<=240`-char reflection note via CSRF-protected `POST /music/api/tracks/<id>/quick-feeling/` (auto-importing external tracks via `POST /music/api/tracks/import/` first when needed) without interrupting `<audio>` playback, paired with `#empath-toast` (`role="status" aria-live="polite"`).
+  - **Active-Track Visual Sync & Keyboard Shortcuts (`static/js/player.js`, `static/css/theme.css`):** Highlighted active track cards/rows (`.card`, `.empath-result-card`, `.empath-resonated-card`, `.empath-queue-item`, `li.list-group-item`, `tr`) with `.is-active-track` indigo border glow and animated `.empath-live-eq` equalizer bars while playing, plus input-guarded shortcuts (`Space` Play/Pause, `M` Mute, `Q` Up Next drawer, `/` Search, `Escape` close popover/mobile nav/queue/check-in).
+  - **Skeleton Loading States, Sidebar Explainer & Actionable Empty States:** Added 4 `.empath-skeleton-card` shimmer placeholders in `#live-search-results` during `GET /music/api/search/`, added the *"It starts with you"* (`1. Listen 10s → 2. Save your meaning → 3. Shape your mix`) micro-explainer card in the Listener sidebar, and upgraded empty states on `my_feelings_list.html`, `sound_profile.html`, and `listening_history.html` with **Explore Music** and **Tune Your Mood** CTAs.
+
+### Changed & Created Files on `feature/midnight-indigo-ui-overhaul` (Unstaged for Manual Commit)
+- `static/css/theme.css` (new)
+- `static/js/player.js`
+- `static/js/mood_chat.js`
+- `templates/base.html`
+- `templates/registration/login.html`
+- `templates/registration/signup.html`
+- `templates/dashboard/listener_dashboard.html`
+- `templates/dashboard/curator_dashboard.html`
+- `templates/dashboard/profile.html`
+- `templates/music/partials/mood_chat_card.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/sound_profile.html`
+- `templates/music/listening_history.html`
+- `templates/music/song_feeling_form.html`
+- `templates/music/song_feeling_confirm_delete.html`
+- `templates/music/curator_track_list.html`
+- `templates/music/curator_track_form.html`
+- `templates/music/curator_track_confirm_delete.html`
+- `templates/403.html`
+- `templates/404.html`
+- `templates/500.html`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `131 static files copied ... 131 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 45 tests in 42.607s — OK`** (`31` in `music.tests` + `3` in `dashboard.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add static/css/theme.css static/js/player.js static/js/mood_chat.js templates/base.html templates/registration/login.html templates/registration/signup.html templates/dashboard/listener_dashboard.html templates/dashboard/curator_dashboard.html templates/dashboard/profile.html templates/music/partials/mood_chat_card.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/sound_profile.html templates/music/listening_history.html templates/music/song_feeling_form.html templates/music/song_feeling_confirm_delete.html templates/music/curator_track_list.html templates/music/curator_track_form.html templates/music/curator_track_confirm_delete.html templates/403.html templates/404.html templates/500.html docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: unify Midnight Indigo streaming UI system and flow polish"`

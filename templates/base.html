@@ -6,64 +6,248 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}EmpathTune{% endblock %}</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <style>
-        body { background-color: #101522; color: #f8fafc; min-height: 100vh; }
-        .navbar { background-color: #182034; border-bottom: 1px solid rgba(148, 163, 184, 0.2); }
-        .card { background-color: #182034; border: 1px solid rgba(148, 163, 184, 0.2); color: #f8fafc; }
-        .form-control, .form-select { background-color: #101522; border-color: #475569; color: #f8fafc; }
-        .form-control:focus, .form-select:focus { background-color: #101522; color: #f8fafc; border-color: #6366f1; box-shadow: 0 0 0 0.25rem rgba(99, 102, 241, 0.25); }
-        .text-muted { color: #94a3b8 !important; }
-    </style>
+    <link rel="stylesheet" href="{% static 'css/theme.css' %}">
     <link rel="stylesheet" href="{% static 'css/player.css' %}">
 </head>
 <body{% if user.is_authenticated %} class="has-empath-player"{% endif %}>
-    <nav class="navbar navbar-expand-lg navbar-dark mb-4">
-        <div class="container">
-            <a class="navbar-brand fw-bold text-indigo" href="/">🎵 EmpathTune</a>
-            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navMenu">
-                <span class="navbar-toggler-icon"></span>
-            </button>
-            <div class="collapse navbar-collapse" id="navMenu">
-                <ul class="navbar-nav ms-auto align-items-center">
-                    {% if user.is_authenticated %}
-                        <li class="nav-item"><a class="nav-link" href="{% url 'dashboard:router' %}">Dashboard</a></li>
-                        {% if user.role == 'curator' or user.is_superuser %}
-                            <li class="nav-item"><a class="nav-link" href="{% url 'music:curator_track_list' %}">Catalog</a></li>
-                        {% endif %}
-                        {% if user.role == 'listener' or user.is_superuser %}
-                            <li class="nav-item"><a class="nav-link" href="{% url 'music:track_discover' %}">Discover</a></li>
-                            <li class="nav-item"><a class="nav-link" href="{% url 'music:my_feelings_list' %}">My Meanings</a></li>
-                            <li class="nav-item"><a class="nav-link" href="{% url 'music:sound_profile' %}">Sound Profile</a></li>
-                            <li class="nav-item"><a class="nav-link" href="{% url 'music:listening_history' %}">History</a></li>
-                        {% endif %}
-                        <li class="nav-item"><a class="nav-link" href="{% url 'dashboard:profile' %}">Profile</a></li>
-                        <li class="nav-item ms-lg-2">
-                            <form action="{% url 'logout' %}" method="post" class="d-inline">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-outline-danger btn-sm">Log out</button>
-                            </form>
-                        </li>
-                    {% else %}
-                        <li class="nav-item"><a class="nav-link" href="{% url 'login' %}">Log in</a></li>
-                        <li class="nav-item ms-lg-2"><a class="btn btn-primary btn-sm" href="{% url 'signup' %}">Sign up</a></li>
-                    {% endif %}
-                </ul>
+    {% if user.is_authenticated %}
+    {% with active_route=request.resolver_match.url_name %}
+    <div class="empath-shell">
+        <div id="empath-sidebar-backdrop" class="empath-sidebar-backdrop" aria-hidden="true"></div>
+
+        <!-- Left Midnight Indigo Sidebar Rail -->
+        <aside id="empath-sidebar" class="empath-sidebar" aria-label="Primary navigation">
+            <div class="empath-sidebar__brand-row">
+                <a class="empath-brand" href="{% url 'dashboard:router' %}">
+                    <span class="empath-eq-bars" aria-hidden="true">
+                        <span></span><span></span><span></span><span></span>
+                    </span>
+                    <span>EmpathTune<span class="empath-brand__dot">.</span></span>
+                </a>
+                <button
+                    id="empath-sidebar-close"
+                    type="button"
+                    class="empath-queue-mini-btn d-lg-none"
+                    aria-label="Close sidebar navigation"
+                >
+                    ×
+                </button>
             </div>
-        </div>
-    </nav>
 
-    <main class="container">
-        {% if messages %}
-            {% for message in messages %}
-                <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show" role="alert">
-                    {{ message }}
-                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            <nav class="empath-sidebar__nav">
+                <div class="empath-nav-group">
+                    <div class="empath-nav-group__label">Workspace</div>
+                    <a
+                        href="{% url 'dashboard:router' %}"
+                        class="empath-nav-link {% if active_route == 'listener' or active_route == 'curator' or active_route == 'router' %}is-active{% endif %}"
+                    >
+                        <span class="empath-nav-link__icon" aria-hidden="true">◈</span>
+                        <span>Dashboard</span>
+                    </a>
                 </div>
-            {% endfor %}
-        {% endif %}
 
-        {% block content %}{% endblock %}
-    </main>
+                {% if user.role == 'listener' or user.is_superuser %}
+                <div class="empath-nav-group">
+                    <div class="empath-nav-group__label">Listening Sanctuary</div>
+                    <a
+                        href="{% url 'music:track_discover' %}"
+                        class="empath-nav-link {% if active_route == 'track_discover' %}is-active{% endif %}"
+                    >
+                        <span class="empath-nav-link__icon" aria-hidden="true">♪</span>
+                        <span>Discover</span>
+                    </a>
+                    <a
+                        href="{% url 'music:my_feelings_list' %}"
+                        class="empath-nav-link {% if active_route == 'my_feelings_list' or active_route == 'song_feeling_upsert' or active_route == 'song_feeling_delete' %}is-active{% endif %}"
+                    >
+                        <span class="empath-nav-link__icon" aria-hidden="true">♡</span>
+                        <span>My Meanings</span>
+                    </a>
+                    <a
+                        href="{% url 'music:sound_profile' %}"
+                        class="empath-nav-link {% if active_route == 'sound_profile' %}is-active{% endif %}"
+                    >
+                        <span class="empath-nav-link__icon" aria-hidden="true">◎</span>
+                        <span>Sound Profile</span>
+                    </a>
+                    <a
+                        href="{% url 'music:listening_history' %}"
+                        class="empath-nav-link {% if active_route == 'listening_history' %}is-active{% endif %}"
+                    >
+                        <span class="empath-nav-link__icon" aria-hidden="true">↺</span>
+                        <span>History</span>
+                    </a>
+                </div>
+                {% endif %}
+
+                {% if user.role == 'curator' or user.is_superuser %}
+                <div class="empath-nav-group">
+                    <div class="empath-nav-group__label">Curator Studio</div>
+                    <a
+                        href="{% url 'music:curator_track_list' %}"
+                        class="empath-nav-link {% if active_route == 'curator_track_list' or active_route == 'curator_track_update' or active_route == 'curator_track_delete' %}is-active{% endif %}"
+                    >
+                        <span class="empath-nav-link__icon" aria-hidden="true">☰</span>
+                        <span>Catalog</span>
+                    </a>
+                    <a
+                        href="{% url 'music:curator_track_create' %}"
+                        class="empath-nav-link {% if active_route == 'curator_track_create' %}is-active{% endif %}"
+                    >
+                        <span class="empath-nav-link__icon" aria-hidden="true">＋</span>
+                        <span>Add Track</span>
+                    </a>
+                </div>
+                {% endif %}
+
+                <div class="empath-nav-group">
+                    <div class="empath-nav-group__label">Account</div>
+                    <a
+                        href="{% url 'dashboard:profile' %}"
+                        class="empath-nav-link {% if active_route == 'profile' %}is-active{% endif %}"
+                    >
+                        <span class="empath-nav-link__icon" aria-hidden="true">⚙</span>
+                        <span>Profile</span>
+                    </a>
+                </div>
+
+                {% if user.role == 'listener' or user.is_superuser %}
+                <div class="empath-explainer-card">
+                    <div class="empath-explainer-card__title">
+                        <span aria-hidden="true">✦</span>
+                        <span>It starts with you</span>
+                    </div>
+                    <p class="empath-explainer-card__steps">
+                        1. Listen 10s → 2. Save your meaning → 3. Shape your mix
+                    </p>
+                </div>
+                {% endif %}
+            </nav>
+
+            <!-- Bottom User Profile Card & Logout -->
+            <div class="empath-sidebar__footer">
+                <div class="empath-user-card">
+                    <span class="empath-user-avatar" aria-hidden="true">{{ user.username|slice:":1" }}</span>
+                    <div class="min-w-0 flex-grow-1">
+                        <div class="small fw-semibold text-light empath-truncate-1" title="{{ user.username }}">{{ user.username }}</div>
+                        <div class="text-muted" style="font-size: 0.72rem;">{{ user.get_role_display }}</div>
+                    </div>
+                </div>
+                <form action="{% url 'logout' %}" method="post" class="d-grid">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-outline-danger btn-sm">Log out</button>
+                </form>
+            </div>
+        </aside>
+    {% endwith %}
+
+        <!-- Contextual Top Header + Main Content -->
+        <div class="empath-main-wrap">
+            <header class="empath-topbar">
+                <div class="empath-topbar__left">
+                    <button
+                        id="empath-sidebar-toggle"
+                        type="button"
+                        class="empath-sidebar-toggle"
+                        aria-label="Open sidebar navigation"
+                        aria-controls="empath-sidebar"
+                        aria-expanded="false"
+                    >
+                        ☰
+                    </button>
+                    <div class="min-w-0">
+                        <div class="small fw-semibold text-light empath-truncate-1">
+                            {% block topbar_heading %}EmpathTune Workspace{% endblock %}
+                        </div>
+                        <div class="text-muted empath-truncate-1" style="font-size: 0.75rem;">
+                            {% if user.role == 'curator' %}Curator Taxonomy &amp; Catalog Console{% else %}Personal Song Meanings &amp; Mood-Tuned Streaming{% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                    {% if user.role == 'listener' or user.is_superuser %}
+                        <form
+                            id="empath-global-search-form"
+                            action="{% url 'music:track_discover' %}"
+                            method="get"
+                            class="empath-global-search"
+                            role="search"
+                        >
+                            <span class="empath-global-search__icon" aria-hidden="true">⌕</span>
+                            <label for="empath-global-search-input" class="visually-hidden">Quick search songs, artists, or moods</label>
+                            <input
+                                id="empath-global-search-input"
+                                type="search"
+                                name="q"
+                                value="{{ request.GET.q|default:'' }}"
+                                class="empath-global-search__input"
+                                placeholder="Search songs, artists, or moods…"
+                                autocomplete="off"
+                            >
+                            <button
+                                id="empath-global-search-clear"
+                                type="button"
+                                class="empath-global-search__clear"
+                                aria-label="Clear quick search"
+                                {% if not request.GET.q %}hidden{% endif %}
+                            >
+                                ×
+                            </button>
+                            <kbd class="empath-kbd-badge" aria-hidden="true">/</kbd>
+                        </form>
+                        <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm btn-pill px-3 d-none d-md-inline-flex">Discover</a>
+                    {% elif user.role == 'curator' %}
+                        <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-sm btn-pill px-3">+ New Track</a>
+                    {% endif %}
+                </div>
+            </header>
+
+            <main class="empath-content">
+    {% else %}
+    <!-- Guest / Auth Ambient Shell -->
+    <div class="empath-guest-shell">
+        <header class="empath-guest-header">
+            <div class="container d-flex justify-content-between align-items-center gap-3">
+                <a class="empath-brand" href="/">
+                    <span class="empath-eq-bars" aria-hidden="true">
+                        <span></span><span></span><span></span><span></span>
+                    </span>
+                    <span>EmpathTune<span class="empath-brand__dot">.</span></span>
+                </a>
+                <div class="d-flex align-items-center gap-2">
+                    <a class="btn btn-outline-light btn-sm btn-pill px-3" href="{% url 'login' %}">Log in</a>
+                    <a class="btn btn-primary btn-sm btn-pill px-3" href="{% url 'signup' %}">Sign up</a>
+                </div>
+            </div>
+        </header>
+
+        <main class="empath-guest-main">
+            <div class="container">
+    {% endif %}
+
+                {% if messages %}
+                    <div class="{% if not user.is_authenticated %}mx-auto {% endif %}mb-4"{% if not user.is_authenticated %} style="max-width: 540px;"{% endif %}>
+                        {% for message in messages %}
+                            <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show" role="alert">
+                                {{ message }}
+                                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
+                {% block content %}{% endblock %}
+
+    {% if user.is_authenticated %}
+            </main>
+        </div>
+    </div>
+    {% else %}
+            </div>
+        </main>
+    </div>
+    {% endif %}
 
     {% if user.is_authenticated %}
     <section
@@ -154,7 +338,65 @@
             </div>
         </div>
     </section>
+
+    <!-- Inline Quick-Feeling Popover -->
+    <section
+        id="quick-feeling-popover"
+        class="empath-feeling-popover"
+        role="dialog"
+        aria-label="Tag personal song feeling"
+        hidden
+    >
+        <div class="empath-checkin-card__header">
+            <div class="min-w-0">
+                <div class="empath-checkin-card__prompt">Tag your personal meaning</div>
+                <div id="empath-popover-track" class="empath-checkin-card__track empath-truncate-1">Select a track</div>
+            </div>
+            <button
+                id="empath-popover-close-btn"
+                type="button"
+                class="empath-queue-mini-btn"
+                aria-label="Close feeling popover"
+            >
+                ×
+            </button>
+        </div>
+
+        <div class="empath-checkin-card__moods" role="group" aria-label="Choose 1 to 3 personal moods">
+            <button type="button" class="empath-checkin-mood" data-popover-mood="love" aria-pressed="false">♡ In love</button>
+            <button type="button" class="empath-checkin-mood" data-popover-mood="sad" aria-pressed="false">☂ Sad / hurt</button>
+            <button type="button" class="empath-checkin-mood" data-popover-mood="calm" aria-pressed="false">◌ Calm</button>
+            <button type="button" class="empath-checkin-mood" data-popover-mood="focus" aria-pressed="false">◎ Focused</button>
+            <button type="button" class="empath-checkin-mood" data-popover-mood="happy" aria-pressed="false">☀ Happy</button>
+            <button type="button" class="empath-checkin-mood" data-popover-mood="energy" aria-pressed="false">⚡ Energized</button>
+        </div>
+
+        <div class="empath-checkin-card__note-wrap">
+            <label for="empath-popover-note" class="visually-hidden">Short personal note (optional)</label>
+            <input
+                id="empath-popover-note"
+                type="text"
+                class="form-control form-control-sm empath-checkin-card__input"
+                maxlength="240"
+                placeholder="Optional personal memory or feeling (up to 240 chars)…"
+                autocomplete="off"
+            >
+        </div>
+
+        <div id="empath-popover-feedback" class="empath-checkin-card__feedback" role="status" aria-live="polite" hidden></div>
+
+        <div class="empath-checkin-card__actions">
+            <span class="empath-checkin-card__hint">Saves privately to My Meanings</span>
+            <div class="d-flex align-items-center gap-2">
+                <button id="empath-popover-cancel-btn" type="button" class="empath-queue-mini-btn">Cancel</button>
+                <button id="empath-popover-save-btn" type="button" class="btn btn-primary btn-sm px-3 py-1">Save Feeling</button>
+            </div>
+        </div>
+    </section>
     {% endif %}
+
+    <!-- Lightweight Non-Intrusive Toast Region -->
+    <div id="empath-toast" class="empath-toast" role="status" aria-live="polite" hidden></div>
 
     <section
         id="empath-player-bar"
@@ -162,6 +404,7 @@
         role="region"
         aria-label="Music preview player"
         data-events-url="{% url 'music:api_listening_events' %}"
+        data-import-url="{% url 'music:api_track_import' %}"
         data-checkin-status-template="{% url 'music:api_track_checkin_status' 0 %}"
         data-quick-feeling-template="{% url 'music:api_track_quick_feeling' 0 %}"
         data-csrf-token="{{ csrf_token }}"
@@ -197,8 +440,21 @@
                 </div>
             </div>
 
-            <!-- Right Zone: Up Next Queue & Volume -->
+            <!-- Right Zone: Quick Feeling, Up Next Queue & Volume -->
             <div class="empath-player__volume">
+                {% if user.role == 'listener' or user.is_superuser %}
+                <button
+                    id="empath-quick-feeling-btn"
+                    type="button"
+                    class="empath-btn-icon"
+                    aria-label="Tag personal feeling for current track"
+                    aria-expanded="false"
+                    aria-controls="quick-feeling-popover"
+                    disabled
+                >
+                    ♡ Feeling
+                </button>
+                {% endif %}
                 <button
                     id="empath-queue-toggle-btn"
                     type="button"
@@ -219,6 +475,25 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     {% if user.is_authenticated %}
+    <script>
+    (function () {
+        var sidebar = document.getElementById("empath-sidebar");
+        var toggleBtn = document.getElementById("empath-sidebar-toggle");
+        var closeBtn = document.getElementById("empath-sidebar-close");
+        var backdrop = document.getElementById("empath-sidebar-backdrop");
+        if (!sidebar || !toggleBtn) return;
+        function setSidebar(open) {
+            sidebar.classList.toggle("is-open", open);
+            if (backdrop) backdrop.classList.toggle("is-open", open);
+            toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        }
+        toggleBtn.addEventListener("click", function () {
+            setSidebar(!sidebar.classList.contains("is-open"));
+        });
+        if (closeBtn) closeBtn.addEventListener("click", function () { setSidebar(false); });
+        if (backdrop) backdrop.addEventListener("click", function () { setSidebar(false); });
+    })();
+    </script>
     <script src="{% static 'js/player.js' %}" defer></script>
     <script src="{% static 'js/mood_chat.js' %}" defer></script>
     {% endif %}

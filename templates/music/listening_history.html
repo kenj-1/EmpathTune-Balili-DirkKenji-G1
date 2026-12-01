@@ -1,24 +1,25 @@
 {% extends 'base.html' %}
 
 {% block title %}Listening History | EmpathTune{% endblock %}
+{% block topbar_heading %}Listening History{% endblock %}
 
 {% block content %}
 <div class="row g-4">
-    <!-- Header Banner -->
+    <!-- Hero Banner -->
     <div class="col-12">
-        <div class="p-4 rounded-3 border" style="background-color: #182034; border-color: rgba(148, 163, 184, 0.2);">
+        <div class="empath-hero-card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div>
-                    <span class="badge bg-primary mb-2">Private Listening Log</span>
-                    <h2 class="h3 mb-1">Your Listening History</h2>
+                    <span class="empath-badge-eyebrow mb-2">↺ Private Listening Log</span>
+                    <h1 class="h3 fw-bold mb-1">Your Listening History</h1>
                     <p class="text-muted mb-0">
                         {{ total_history_count }} tracked listening event{{ total_history_count|pluralize }} across your in-app 30-second song previews
                     </p>
                 </div>
                 <div class="d-flex flex-wrap gap-2">
-                    <a href="{% url 'dashboard:listener' %}" class="btn btn-outline-light btn-sm">← Dashboard</a>
-                    <a href="{% url 'music:sound_profile' %}" class="btn btn-outline-info btn-sm">Sound Profile Insights</a>
-                    <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm">Discover Tracks</a>
+                    <a href="{% url 'dashboard:listener' %}" class="btn btn-outline-light btn-sm btn-pill px-3">← Dashboard</a>
+                    <a href="{% url 'music:sound_profile' %}" class="btn btn-outline-info btn-sm btn-pill px-3">Sound Profile Insights</a>
+                    <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm btn-pill px-3">Discover Tracks</a>
                 </div>
             </div>
         </div>
@@ -31,18 +32,18 @@
                 <div class="d-flex flex-wrap align-items-center gap-2">
                     <span class="small text-muted me-1">Filter by milestone:</span>
                     <a href="{% url 'music:listening_history' %}"
-                       class="badge rounded-pill text-decoration-none px-3 py-2 {% if not selected_event %}bg-primary text-light{% else %}bg-dark border border-secondary text-light{% endif %}">
+                       class="empath-pill {% if not selected_event %}is-active{% endif %}">
                         All Events
                     </a>
                     {% for ev_value, ev_label in event_choices %}
                         <a href="{% url 'music:listening_history' %}?event={{ ev_value }}"
-                           class="badge rounded-pill text-decoration-none px-3 py-2 {% if selected_event == ev_value %}bg-primary text-light{% else %}bg-dark border border-secondary text-light{% endif %}">
+                           class="empath-pill {% if selected_event == ev_value %}is-active{% endif %}">
                             {{ ev_label }}
                         </a>
                     {% endfor %}
                 </div>
                 {% if selected_event %}
-                    <a href="{% url 'music:listening_history' %}" class="btn btn-outline-secondary btn-sm">Reset Filter</a>
+                    <a href="{% url 'music:listening_history' %}" class="btn btn-outline-secondary btn-sm btn-pill px-3">Reset Filter</a>
                 {% endif %}
             </div>
         </div>
@@ -54,7 +55,7 @@
             {% if events %}
                 <ul class="list-group list-group-flush">
                     {% for event in events %}
-                        <li class="list-group-item bg-transparent text-light border-secondary d-flex flex-wrap justify-content-between align-items-center gap-3 px-0 py-3 min-w-0">
+                        <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-3 px-0 py-3 min-w-0">
                             <div class="d-flex align-items-start gap-3 min-w-0 flex-grow-1">
                                 <div class="empath-result-card__art flex-shrink-0">
                                     {% if event.track.safe_artwork_url %}
@@ -65,12 +66,12 @@
                                 </div>
                                 <div class="min-w-0 flex-grow-1">
                                     <div class="d-flex flex-wrap align-items-center gap-2 min-w-0">
-                                        <span class="fw-semibold empath-truncate-1" title="{{ event.track.title }}">{{ event.track.title }}</span>
+                                        <span class="fw-semibold text-light empath-truncate-1" title="{{ event.track.title }}">{{ event.track.title }}</span>
                                         <span class="text-muted small empath-truncate-1">— {{ event.track.artist }}</span>
-                                        <span class="badge rounded-pill px-2 py-1" style="background-color: #312e81; color: #e0e7ff; border: 1px solid #4f46e5;">
+                                        <span class="empath-mood-tag">
                                             {{ event.get_event_type_display }}
                                         </span>
-                                        <span class="badge bg-dark border border-secondary text-muted">
+                                        <span class="empath-pill py-1 px-2">
                                             {{ event.listened_seconds }}s listened
                                         </span>
                                     </div>
@@ -122,6 +123,17 @@
                                 {% else %}
                                     <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
                                 {% endif %}
+                                <button
+                                    type="button"
+                                    class="btn btn-outline-info btn-sm"
+                                    data-open-quick-feeling
+                                    data-track-id="{{ event.track.id }}"
+                                    data-title="{{ event.track.title }}"
+                                    data-artist="{{ event.track.artist }}"
+                                    title="Quickly tag how this track feels"
+                                >
+                                    ♡ Tag Feeling
+                                </button>
                                 <a href="{% url 'music:song_feeling_upsert' event.track.pk %}" class="btn btn-outline-light btn-sm">
                                     {% if event.track_id in saved_feeling_track_ids %}Edit Feeling{% else %}+ Add Feeling{% endif %}
                                 </a>
@@ -136,30 +148,36 @@
                         <span class="small text-muted">
                             Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
                         </span>
-                        <div class="btn-group btn-group-sm">
+                        <div class="d-flex gap-2">
                             {% if page_obj.has_previous %}
-                                <a href="?page={{ page_obj.previous_page_number }}{% if selected_event %}&amp;event={{ selected_event }}{% endif %}" class="btn btn-outline-light">← Previous</a>
+                                <a href="?page={{ page_obj.previous_page_number }}{% if selected_event %}&amp;event={{ selected_event }}{% endif %}" class="btn btn-outline-light btn-sm btn-pill px-3">← Previous</a>
                             {% else %}
-                                <button type="button" class="btn btn-outline-secondary" disabled>← Previous</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm btn-pill px-3" disabled>← Previous</button>
                             {% endif %}
 
                             {% if page_obj.has_next %}
-                                <a href="?page={{ page_obj.next_page_number }}{% if selected_event %}&amp;event={{ selected_event }}{% endif %}" class="btn btn-outline-light">Next →</a>
+                                <a href="?page={{ page_obj.next_page_number }}{% if selected_event %}&amp;event={{ selected_event }}{% endif %}" class="btn btn-outline-light btn-sm btn-pill px-3">Next →</a>
                             {% else %}
-                                <button type="button" class="btn btn-outline-secondary" disabled>Next →</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm btn-pill px-3" disabled>Next →</button>
                             {% endif %}
                         </div>
                     </nav>
                 {% endif %}
             {% else %}
-                <div class="text-center py-4">
-                    <h5 class="mb-2">No listening events found</h5>
+                <div class="empath-empty-state">
+                    <div class="mb-2" style="font-size: 1.75rem;" aria-hidden="true">↺</div>
+                    <h5 class="fw-bold mb-2">No listening events found</h5>
                     {% if selected_event %}
                         <p class="text-muted mb-3">No events matched the selected milestone filter.</p>
-                        <a href="{% url 'music:listening_history' %}" class="btn btn-outline-light btn-sm">Show All Events</a>
+                        <a href="{% url 'music:listening_history' %}" class="btn btn-outline-light btn-sm btn-pill px-4">Show All Events</a>
                     {% else %}
-                        <p class="text-muted mb-3">Play any 30-second preview in Discover or your Dashboard to start building your listening history.</p>
-                        <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-sm">Discover Tracks</a>
+                        <p class="text-muted mx-auto mb-4" style="max-width: 500px;">
+                            Play any 30-second song preview in Discover or launch a mood-tuned mix—your starts, meaningful 10s listens, and completions will be logged privately here.
+                        </p>
+                        <div class="d-flex flex-wrap justify-content-center gap-2">
+                            <a href="{% url 'music:track_discover' %}" class="btn btn-primary btn-pill px-4">Explore Music</a>
+                            <a href="{% url 'music:track_discover' %}#mood-chat" class="btn btn-outline-light btn-pill px-4">Tune Your Mood</a>
+                        </div>
                     {% endif %}
                 </div>
             {% endif %}

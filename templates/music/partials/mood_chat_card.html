@@ -1,4 +1,5 @@
 <section
+    id="mood-chat"
     class="empath-mood-chat"
     data-mood-chat-widget
     data-mood-chat-url="{% url 'music:api_mood_chat' %}"
@@ -6,12 +7,12 @@
 >
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
         <div>
-            <span class="badge mb-1" style="background-color: #312e81; color: #e0e7ff; border: 1px solid #4f46e5;">
-                Personal-Meaning Mood Chat · English &amp; Taglish
+            <span class="empath-badge-eyebrow mb-2">
+                ✦ Personal-Meaning Mood Chat · English &amp; Taglish
             </span>
-            <h3 id="mood-chat-heading" class="h5 mb-1 text-light">How are you feeling?</h3>
+            <h3 id="mood-chat-heading" class="h5 fw-bold mb-1 text-light">How are you feeling?</h3>
             <p class="text-muted small mb-0">
-                Describe your mood, activity, or what you want to avoid—EmpathTune prioritizes your saved song meanings first.
+                Describe your mood, activity, or what you want to avoid—EmpathTune ranks your saved song meanings first.
             </p>
         </div>
     </div>
@@ -29,7 +30,7 @@
                 placeholder="Try English or Taglish: &quot;I'm sad, but I don't want anything too depressing. I want something comforting&quot; or &quot;Pagod na ako pero ayoko ng malungkot&quot;..."
             ></textarea>
         </div>
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-1">
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <span class="text-muted small">Quick vibe:</span>
                 <button type="button" class="empath-chip" data-mood-chip="☂ In my feelings">☂ In my feelings</button>
@@ -37,7 +38,7 @@
                 <button type="button" class="empath-chip" data-mood-chip="◎ Need to focus">◎ Need to focus</button>
                 <button type="button" class="empath-chip" data-mood-chip="☀ Lift me up">☀ Lift me up</button>
             </div>
-            <button type="submit" data-mood-chat-submit class="btn btn-primary btn-sm px-3">
+            <button type="submit" data-mood-chat-submit class="btn btn-primary btn-sm btn-pill px-4">
                 Tune My Mood
             </button>
         </div>
@@ -76,10 +77,10 @@
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <span data-mood-chat-count class="small text-muted"></span>
             <div class="d-flex flex-wrap align-items-center gap-2">
-                <button type="button" data-mood-play-now class="btn btn-sm empath-play-trigger">
+                <button type="button" data-mood-play-now class="btn btn-sm empath-play-trigger btn-pill px-3">
                     ▶ Play Now
                 </button>
-                <button type="button" data-mood-load-queue class="btn btn-sm empath-queue-trigger">
+                <button type="button" data-mood-load-queue class="btn btn-sm empath-queue-trigger btn-pill px-3">
                     ☰ Load All into Queue
                 </button>
             </div>
