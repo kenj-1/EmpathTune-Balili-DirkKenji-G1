@@ -112,23 +112,30 @@
    EMPATH_SECRET_KEY=your-dev-secret-key
    DJANGO_DEBUG=1
    # DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost
-   EMPATH_DB_MODE=postgres
+   EMPATH_DB_MODE=auto
+   EMPATH_DB_FALLBACK_TIMEOUT=3
    EMPATH_DB_HOST=aws-0-ap-southeast-1.pooler.supabase.com
    EMPATH_DB_PORT=5432
    EMPATH_DB_NAME=postgres
    EMPATH_DB_USER=postgres.your-project-ref
    EMPATH_DB_PASSWORD=your-database-password
+   EMPATH_BOOTSTRAP_ADMIN_USERNAME=
+   EMPATH_BOOTSTRAP_ADMIN_EMAIL=
+   EMPATH_BOOTSTRAP_ADMIN_PASSWORD=
    ```
-   > **Supabase Session Pooler (`5432`) & `EMPATH_DB_MODE` Switch (`config/database.py`):**
-   > - **`EMPATH_DB_MODE=postgres` (strict default when unset or blank):** Connects to **Supabase PostgreSQL** with `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15`. Always use **Session Pooler on port `5432`** (or Direct Connection on port `5432`); Supabase Transaction Pooler port `6543`, missing `EMPATH_DB_*` variables, and unreplaced placeholders (`your-project-ref`, `YOUR_ACTUAL_PROJECT_REF`, `your-database-password`) fail fast with `ImproperlyConfigured`.
-   > - **`EMPATH_DB_MODE=local` (offline fallback):** Switches to local SQLite solely for offline workstation checks and unit test runs (`$env:EMPATH_DB_MODE="local"`). Always clear `Env:EMPATH_DB_MODE` afterward and never commit or leave `db.sqlite3` in the working tree.
+   > **Automatic Database Fallback (`EMPATH_DB_MODE`) & Superuser Bootstrap (`config/database.py`, `accounts`):**
+   > - **`EMPATH_DB_MODE=auto` (default when unset or `"auto"`):** Attempts **Supabase PostgreSQL** first (`EMPATH_DB_*` or `DATABASE_URL` on Session Pooler port `5432`, rejecting Transaction Pooler port `6543`) using a fast reachability check (`EMPATH_DB_FALLBACK_TIMEOUT=3` seconds). If Supabase is reachable, Django uses `django.db.backends.postgresql` (`CONN_HEALTH_CHECKS=True`, `sslmode="require"`); if credentials are missing/placeholders or the network handshake fails/times out, Django prints a clear non-secret console warning and automatically falls back to local SQLite (`db.sqlite3`).
+   > - **`EMPATH_DB_MODE=postgres` (`postgresql` / `supabase`):** Strict Supabase PostgreSQL mode (recommended on Render production)—raises `ImproperlyConfigured` or `OperationalError` with no silent fallback.
+   > - **`EMPATH_DB_MODE=local` (`sqlite` / `sqlite3`):** Immediate offline SQLite mode without attempting a network connection. Never commit or stage `db.sqlite3` in git.
+   > - **Superuser Bootstrap & Retrieval (`python manage.py bootstrap_superuser`):** Configure `EMPATH_BOOTSTRAP_ADMIN_PASSWORD` (plus optional `EMPATH_BOOTSTRAP_ADMIN_USERNAME`, default `"admin"`, and `EMPATH_BOOTSTRAP_ADMIN_EMAIL`, default `"admin@empathtune.local"`) in `.env`. Running `python manage.py migrate` automatically creates or syncs the `curator` superuser via `post_migrate`, and running `python manage.py bootstrap_superuser` at any time idempotently syncs/retrieves the account and prints a secret-free summary of the active database engine (`postgresql` vs `sqlite3`), superuser metadata, and stored `User` / `MoodTag` / `Track` counts.
    > - **`DJANGO_DEBUG`:** Set `DJANGO_DEBUG=0` in `.env` to verify production-like custom `403`/`404`/`500` error pages.
 
-5. **Verify database connectivity and apply migrations (creates tables, constraints, and seeds the 6 core moods):**
+5. **Verify database connectivity, apply migrations, and inspect/bootstrap the Curator superuser:**
    ```powershell
    python manage.py check --database default
    python manage.py showmigrations
    python manage.py migrate
+   python manage.py bootstrap_superuser
    ```
 
 6. **Run system checks and the automated test suite:**
@@ -141,7 +148,7 @@
    python manage.py test --verbosity=2
    Remove-Item Env:EMPATH_DB_MODE -ErrorAction SilentlyContinue
    ```
-   The automated suite contains **45 tests** across `music/tests.py` (**31 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` CRUD & duplicate prevention, login-required & RBAC guards, cross-user IDOR `404` isolation, POST-only deletes, custom `403`/`404`/`500` pages, mocked iTunes search & track import deduplication, `ListeningEvent` constraints & telemetry API, English/Taglish NLP intent parsing, personal-meaning recommender ranking, gentle check-in & Mood Chat APIs, Sound Profile insights, paginated Listening History, one-click favorite toggling, and end-to-end Listener lifecycle + cross-role security audits), `dashboard/tests.py` (**3 `TestCase` methods**), and `config/tests.py` (**11 `SimpleTestCase` methods** covering `EMPATH_DB_MODE`, port `6543` rejection, credential validation, and Render WhiteNoise/HTTPS production settings).
+   The automated suite contains **50 tests** across `music/tests.py` (**31 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` CRUD & duplicate prevention, login-required & RBAC guards, cross-user IDOR `404` isolation, POST-only deletes, custom `403`/`404`/`500` pages, mocked iTunes search & track import deduplication, `ListeningEvent` constraints & telemetry API, English/Taglish NLP intent parsing, personal-meaning recommender ranking, gentle check-in & Mood Chat APIs, Sound Profile insights, paginated Listening History, one-click favorite toggling, and end-to-end Listener lifecycle + cross-role security audits), `dashboard/tests.py` (**3 `TestCase` methods**), `accounts/tests.py` (**2 `TestCase` methods** covering idempotent `curator` superuser bootstrap, secret-free summary retrieval, and `post_migrate` behavior), and `config/tests.py` (**14 `SimpleTestCase` methods** covering `EMPATH_DB_MODE=auto` fallback & reachability, strict `postgres` vs `local` modes, `DATABASE_URL` parsing, port `6543` rejection, credential validation, and Render WhiteNoise/HTTPS production settings).
 
 7. **Start the Django development server:**
    ```powershell

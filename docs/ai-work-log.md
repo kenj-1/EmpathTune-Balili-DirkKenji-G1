@@ -663,3 +663,45 @@
   - `git add music/views.py templates/base.html templates/music/curator_track_list.html music/tests.py dashboard/tests.py docs/RELEASE_QA_CHECKLIST.md docs/project-context.md README.md docs/ai-work-log.md`
   - `git commit -m "chore: complete Phase 5 end-to-end QA, security audit, and release readiness checklist"`
 
+
+
+---
+
+## Entry 18 — Automatic Database Fallback (`network` Supabase → `local` SQLite) & Superuser Bootstrap
+
+- **Date:** 2026-12-01
+- **Branch:** `feature/db-auto-fallback-and-bootstrap-admin` (branched from `develop` at `aed8aec`)
+- **Status:** `Complete`
+- **Summary of Completed Work:**
+  - **Automatic Database Fallback & Backend Diagnostics (`config/database.py`, `config/settings.py`):**
+    - Implemented `DatabaseResolution`, `resolve_database_configuration()`, `check_postgres_reachability()`, `resolve_fallback_timeout()`, and `get_active_database_summary()`.
+    - Updated `EMPATH_DB_MODE` (case-insensitive) so `"auto"` (new default when unset or `"auto"`) attempts **Supabase PostgreSQL** first (supporting `EMPATH_DB_HOST`/`PORT`/`NAME`/`USER`/`PASSWORD` or `DATABASE_URL` on Session Pooler port `5432` while rejecting port `6543`), checks socket/PostgreSQL handshake reachability within `EMPATH_DB_FALLBACK_TIMEOUT` (default `3` seconds), and falls back cleanly with a secret-free stderr warning to `django.db.backends.sqlite3` (`BASE_DIR / "db.sqlite3"`) if credentials are missing/placeholders or unreachable.
+    - Preserved strict `"postgres"` / `"postgresql"` / `"supabase"` mode (raises `ImproperlyConfigured` / `OperationalError` with zero silent fallback) and immediate `"local"` / `"sqlite"` / `"sqlite3"` mode, exposing `ACTIVE_DB_BACKEND`, `DB_FALLBACK_ACTIVE`, and `DB_FALLBACK_REASON` on `config/settings.py`.
+  - **Idempotent Superuser Bootstrap & Retrieval (`accounts/management/commands/bootstrap_superuser.py`, `accounts/apps.py`):**
+    - Created `py manage.py bootstrap_superuser` reading `EMPATH_BOOTSTRAP_ADMIN_USERNAME` (`BOOTSTRAP_ADMIN_USERNAME`, default `"admin"`), `EMPATH_BOOTSTRAP_ADMIN_EMAIL` (`BOOTSTRAP_ADMIN_EMAIL`, default `"admin@empathtune.local"`), and `EMPATH_BOOTSTRAP_ADMIN_PASSWORD` (`BOOTSTRAP_ADMIN_PASSWORD`), idempotently creating/syncing a `role="curator"` superuser (`is_superuser=True`, `is_staff=True`, `is_active=True`) inside `transaction.atomic()` and printing a secret-free summary of active DB engine, superuser fields, and stored `User` / `MoodTag` / `Track` counts.
+    - Wired `_post_migrate_bootstrap_superuser` on `post_migrate` in `accounts/apps.py` (skipping `sys.argv` `test` invocations) so `py manage.py migrate` automatically runs the bootstrap whenever a bootstrap password is configured.
+  - **Documentation & Automated Tests (`.env.example`, `README.md`, `config/tests.py`, `accounts/tests.py`):**
+    - Updated `.env.example` (with `EMPATH_DB_MODE=auto`, `EMPATH_DB_FALLBACK_TIMEOUT=3`, and blank `EMPATH_BOOTSTRAP_ADMIN_*` placeholders) and `README.md`.
+    - Added unit tests in `config/tests.py` and `accounts/tests.py` verifying `auto` reachable vs offline/unconfigured fallback, strict `postgres` vs `local`, `DATABASE_URL` parsing, idempotent `curator` superuser bootstrap, `post_migrate` behavior, and zero password leakage.
+
+### Changed & Created Files on `feature/db-auto-fallback-and-bootstrap-admin` (Unstaged for Manual Commit)
+- `config/database.py`
+- `config/settings.py`
+- `config/tests.py`
+- `accounts/apps.py`
+- `accounts/tests.py`
+- `accounts/management/__init__.py` (new)
+- `accounts/management/commands/__init__.py` (new)
+- `accounts/management/commands/bootstrap_superuser.py` (new)
+- `.env.example`
+- `README.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and temporary `db.sqlite3` cleaned up afterward): **`Ran 50 tests in 71.895s — OK`** (`31` in `music.tests` + `3` in `dashboard.tests` + `2` in `accounts.tests` + `14` in `config.tests`).
+- Explicit manual staging & commit commands:
+  - `git add config/database.py config/settings.py config/tests.py accounts/apps.py accounts/tests.py accounts/management/__init__.py accounts/management/commands/__init__.py accounts/management/commands/bootstrap_superuser.py .env.example README.md docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add automatic Supabase-to-SQLite DB fallback and curator superuser bootstrap"`
