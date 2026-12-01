@@ -1,3 +1,8 @@
+import io
+import json
+from unittest.mock import patch
+from urllib.error import URLError
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages import get_messages
@@ -9,7 +14,10 @@ from django.urls import reverse
 from django.views.defaults import permission_denied, server_error
 
 from .forms import SongFeelingForm, TrackForm
-from .models import MoodTag, SongFeeling, Track
+from .models import ListeningEvent, MoodTag, SongFeeling, Track
+from .services.itunes import ITUNES_ATTRIBUTION
+from .services.mood_nlp import interpret_listening_intent, score_note_mood_associations
+from .services.recommender import recommend_tracks_for_user
 
 User = get_user_model()
 
@@ -492,3 +500,1415 @@ class MoodCatalogAndFeelingTests(TestCase):
         self.assertEqual(dup_email_resp.status_code, 200)
         self.listener_a.refresh_from_db()
         self.assertEqual(self.listener_a.email, "listener_a@example.com")
+
+
+class _MockHTTPResponse(io.BytesIO):
+    """Minimal context-manager stream stub for mocking urllib.request.urlopen."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+        return False
+
+
+class LiveMusicSearchAndImportTests(TestCase):
+    """Mocked unit tests for Phase 1A iTunes search service, search API, and track import."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.listener_a = User.objects.create_user(
+            username="search_listener_a",
+            email="search_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="search_listener_b",
+            email="search_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.curator = User.objects.create_user(
+            username="search_curator",
+            email="search_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+
+    def test_search_api_requires_login_and_returns_normalized_itunes_json(self):
+        """GET /music/api/search/ enforces @login_required and normalizes mocked iTunes results."""
+        search_url = reverse("music:api_search")
+
+        # Unauthenticated request redirects to login
+        anon_resp = self.client.get(search_url, {"q": "Tadhana"})
+        self.assertEqual(anon_resp.status_code, 302)
+        self.assertTrue(anon_resp["Location"].startswith(reverse("login")))
+
+        mock_upstream_payload = {
+            "resultCount": 3,
+            "results": [
+                {
+                    "trackId": 1440857781,
+                    "trackName": "Tadhana",
+                    "artistName": "Up Dharma Down",
+                    "collectionName": "Capacities",
+                    "primaryGenreName": "Indie Pop",
+                    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+                    "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/sample.m4a",
+                    "trackTimeMillis": 222000,
+                    "trackViewUrl": "https://music.apple.com/ph/album/tadhana/1440857780?i=1440857781",
+                },
+                {
+                    # Missing previewUrl must stay "" (never substitute demo audio)
+                    "trackId": 1440857799,
+                    "trackName": "Indak",
+                    "artistName": "Up Dharma Down",
+                    "collectionName": "Capacities",
+                    "primaryGenreName": "Indie Pop",
+                    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+                    "trackTimeMillis": 250000,
+                    "trackViewUrl": "https://music.apple.com/ph/album/indak/1440857780?i=1440857799",
+                },
+                {
+                    # Preview without store_url must not expose unattributed previewUrl
+                    "trackId": 1440857805,
+                    "trackName": "Unattributed Sample",
+                    "artistName": "Up Dharma Down",
+                    "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/unattributed.m4a",
+                },
+            ],
+        }
+
+        self.client.force_login(self.listener_a)
+        with patch(
+            "music.services.itunes.urlopen",
+            return_value=_MockHTTPResponse(json.dumps(mock_upstream_payload).encode("utf-8")),
+        ) as mock_urlopen:
+            resp = self.client.get(search_url, {"q": "Up Dharma Down", "limit": "5"})
+
+        mock_urlopen.assert_called_once()
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["provider"], "itunes")
+        self.assertEqual(body["count"], 3)
+        self.assertEqual(len(body["results"]), 3)
+
+        first = body["results"][0]
+        self.assertEqual(first["external_id"], "1440857781")
+        self.assertEqual(first["title"], "Tadhana")
+        self.assertEqual(first["artist"], "Up Dharma Down")
+        self.assertEqual(first["album"], "Capacities")
+        self.assertEqual(
+            first["artwork_url"],
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+        )
+        self.assertEqual(
+            first["preview_url"],
+            "https://audio-ssl.itunes.apple.com/itunes-assets/sample.m4a",
+        )
+        self.assertEqual(first["duration_seconds"], 30)
+        self.assertEqual(
+            first["store_url"],
+            "https://music.apple.com/ph/album/tadhana/1440857780?i=1440857781",
+        )
+        self.assertEqual(first["source_provider"], "itunes")
+        self.assertEqual(first["attribution"], ITUNES_ATTRIBUTION)
+        self.assertIsNone(first["catalog_track_id"])
+
+        # Missing previewUrl stays empty; preview without store_url is cleared
+        self.assertEqual(body["results"][1]["preview_url"], "")
+        self.assertEqual(body["results"][2]["store_url"], "")
+        self.assertEqual(body["results"][2]["preview_url"], "")
+
+    def test_search_api_handles_empty_query_and_upstream_failures_gracefully(self):
+        """Empty queries skip HTTP calls, and upstream timeouts/errors return structured fallback JSON."""
+        search_url = reverse("music:api_search")
+        self.client.force_login(self.listener_a)
+
+        # Empty/whitespace query does not call upstream network
+        with patch("music.services.itunes.urlopen") as mock_urlopen:
+            empty_resp = self.client.get(search_url, {"q": "   "})
+        mock_urlopen.assert_not_called()
+        self.assertEqual(empty_resp.status_code, 200)
+        empty_data = empty_resp.json()
+        self.assertEqual(empty_data["status"], "empty")
+        self.assertEqual(empty_data["count"], 0)
+        self.assertEqual(empty_data["results"], [])
+        self.assertEqual(empty_data["provider"], "itunes")
+
+        # Network timeout / URLError returns structured error state without raising 500
+        for exc in (TimeoutError("Read timed out"), URLError("DNS lookup failed")):
+            with self.subTest(exc=type(exc).__name__):
+                with patch("music.services.itunes.urlopen", side_effect=exc):
+                    err_resp = self.client.get(search_url, {"q": "Debussy"})
+                self.assertEqual(err_resp.status_code, 200)
+                err_data = err_resp.json()
+                self.assertEqual(err_data["status"], "error")
+                self.assertEqual(err_data["count"], 0)
+                self.assertEqual(err_data["results"], [])
+                self.assertEqual(err_data["provider"], "itunes")
+                self.assertTrue(err_data["message"])
+
+        # Malformed upstream JSON also falls back cleanly
+        with patch(
+            "music.services.itunes.urlopen",
+            return_value=_MockHTTPResponse(b"not-valid-json"),
+        ):
+            bad_json_resp = self.client.get(search_url, {"q": "Debussy"})
+        self.assertEqual(bad_json_resp.status_code, 200)
+        self.assertEqual(bad_json_resp.json()["status"], "error")
+
+    def test_external_track_import_creates_reuses_without_duplicates_and_supports_feeling(self):
+        """POST /music/api/tracks/import/ requires login, validates URLs/attribution, and deduplicates."""
+        import_url = reverse("music:api_track_import")
+        valid_payload = {
+            "external_id": "1440857781",
+            "title": "  Tadhana  ",
+            "artist": "  Up Dharma Down  ",
+            "album": "Capacities",
+            "genre": "Indie Pop",
+            "artwork_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+            "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/sample.m4a",
+            "duration_seconds": 30,
+            "store_url": "https://music.apple.com/ph/album/tadhana/1440857780?i=1440857781",
+            "source_provider": "itunes",
+        }
+
+        # Anonymous POST redirects to login
+        anon_resp = self.client.post(
+            import_url,
+            data=json.dumps(valid_payload),
+            content_type="application/json",
+        )
+        self.assertEqual(anon_resp.status_code, 302)
+
+        self.client.force_login(self.listener_a)
+
+        # Reject iTunes preview missing store_url attribution or unsafe URL scheme
+        missing_store_payload = dict(valid_payload, store_url="")
+        bad_resp = self.client.post(
+            import_url,
+            data=json.dumps(missing_store_payload),
+            content_type="application/json",
+        )
+        self.assertEqual(bad_resp.status_code, 400)
+        self.assertIn("store_url", bad_resp.json()["errors"])
+        self.assertEqual(Track.objects.filter(external_id="1440857781").count(), 0)
+
+        # First import creates canonical Track (201)
+        create_resp = self.client.post(
+            import_url,
+            data=json.dumps(valid_payload),
+            content_type="application/json",
+        )
+        self.assertEqual(create_resp.status_code, 201)
+        create_body = create_resp.json()
+        self.assertTrue(create_body["created"])
+        track_id = create_body["track"]["id"]
+        self.assertEqual(create_body["track"]["title"], "Tadhana")
+        self.assertEqual(create_body["track"]["artist"], "Up Dharma Down")
+        self.assertEqual(create_body["track"]["source_provider"], "itunes")
+        self.assertEqual(create_body["track"]["attribution"], ITUNES_ATTRIBUTION)
+        self.assertEqual(
+            create_body["feeling_url"],
+            reverse("music:song_feeling_upsert", args=[track_id]),
+        )
+
+        # Second import by another listener reuses the exact same Track without duplicates (200)
+        self.client.force_login(self.listener_b)
+        reuse_resp = self.client.post(
+            import_url,
+            data=json.dumps(valid_payload),
+            content_type="application/json",
+        )
+        self.assertEqual(reuse_resp.status_code, 200)
+        reuse_body = reuse_resp.json()
+        self.assertFalse(reuse_body["created"])
+        self.assertEqual(reuse_body["track"]["id"], track_id)
+        self.assertEqual(
+            Track.objects.filter(source_provider="itunes", external_id="1440857781").count(),
+            1,
+        )
+
+        # Listener can immediately save a personal SongFeeling on the imported Track
+        calm_mood = MoodTag.objects.get(slug="calm")
+        feeling_resp = self.client.post(
+            reuse_body["feeling_url"],
+            {"moods": [calm_mood.pk], "note": "Late-night rainy commute song.", "is_favorite": True},
+            follow=True,
+        )
+        self.assertRedirects(feeling_resp, reverse("music:my_feelings_list"))
+        self.assertTrue(
+            SongFeeling.objects.filter(listener=self.listener_b, track_id=track_id).exists()
+        )
+
+        # Multiple Curator tracks with blank external_id remain unaffected by conditional unique index
+        Track.objects.create(title="Curator Song 1", artist="Artist 1", created_by=self.curator)
+        Track.objects.create(title="Curator Song 2", artist="Artist 2", created_by=self.curator)
+        self.assertEqual(Track.objects.filter(source_provider="curator", external_id="").count(), 2)
+
+    def test_discover_and_views_render_persistent_player_live_search_and_in_app_buttons(self):
+        """Authenticated pages render the persistent player bar, player.js, live search UI, and [data-play-track] buttons without raw preview_url redirects."""
+        preview_track = Track.objects.create(
+            title="From The Start",
+            artist="Laufey",
+            album="Bewitched",
+            genre="Jazz Pop",
+            preview_url="https://audio-ssl.itunes.apple.com/itunes-assets/from-the-start.m4a",
+            artwork_url="https://is1-ssl.mzstatic.com/image/thumb/Music/laufey.jpg",
+            store_url="https://music.apple.com/ph/album/from-the-start/1690001?i=1690002",
+            source_provider="itunes",
+            external_id="1690002",
+            created_by=self.curator,
+        )
+        silent_track = Track.objects.create(
+            title="Acoustic Sketch (No Preview)",
+            artist="Indie Studio",
+            preview_url="",
+            source_provider="curator",
+            created_by=self.curator,
+        )
+        SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=preview_track,
+            note="Warm afternoon jazz feeling.",
+            is_favorite=True,
+        )
+
+        # Unauthenticated login page does not render the authenticated player bar
+        login_resp = self.client.get(reverse("login"))
+        self.assertEqual(login_resp.status_code, 200)
+        self.assertNotContains(login_resp, 'id="empath-player-bar"')
+
+        # Authenticated /music/discover/ renders player bar, player.js, live search, chips, and in-app triggers
+        self.client.force_login(self.listener_a)
+        discover_resp = self.client.get(reverse("music:track_discover"))
+        self.assertEqual(discover_resp.status_code, 200)
+        html = discover_resp.content.decode("utf-8")
+
+        self.assertIn('class="has-empath-player"', html)
+        self.assertIn('id="empath-player-bar"', html)
+        self.assertIn('aria-label="Music preview player"', html)
+        self.assertIn('<audio id="empath-audio" preload="none"></audio>', html)
+        self.assertIn("css/player.css", html)
+        self.assertIn("js/player.js", html)
+        self.assertIn('id="live-music-search"', html)
+        self.assertIn(f'data-search-url="{reverse("music:api_search")}"', html)
+        self.assertIn(f'data-import-url="{reverse("music:api_track_import")}"', html)
+        self.assertIn('id="live-search-status"', html)
+        for chip_label in ("Taylor Swift", "The Weeknd", "Laufey", "Cup of Joe"):
+            self.assertIn(f'data-quick-search="{chip_label}"', html)
+
+        # In-app [data-play-track] button for preview_track and honest unavailable badge for silent_track
+        self.assertIn("data-play-track", html)
+        self.assertIn(f'data-preview-url="{preview_track.preview_url}"', html)
+        self.assertIn(f'data-store-url="{preview_track.store_url}"', html)
+        self.assertIn(ITUNES_ATTRIBUTION, html)
+        self.assertIn("Preview unavailable", html)
+
+        # Raw preview_url must NEVER be rendered as an external <a href="..."> redirect
+        for route in (
+            reverse("music:track_discover"),
+            reverse("music:my_feelings_list"),
+            reverse("music:song_feeling_upsert", args=[preview_track.pk]),
+            reverse("dashboard:listener"),
+        ):
+            page_html = self.client.get(route).content.decode("utf-8")
+            self.assertIn("data-play-track", page_html)
+            self.assertNotIn(f'href="{preview_track.preview_url}"', page_html)
+
+        # Curator catalog view also uses in-app [data-play-track] buttons instead of raw preview_url anchors
+        self.client.force_login(self.curator)
+        curator_html = self.client.get(reverse("music:curator_track_list")).content.decode("utf-8")
+        self.assertIn("data-play-track", curator_html)
+        self.assertIn("Preview unavailable", curator_html)
+        self.assertNotIn(f'href="{preview_track.preview_url}"', curator_html)
+
+
+class ListeningEventAndQueueTests(TestCase):
+    """Phase 2 tests for ListeningEvent model constraints, event API, and Up Next queue controls."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="queue_curator",
+            email="queue_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener_a = User.objects.create_user(
+            username="queue_listener_a",
+            email="queue_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="queue_listener_b",
+            email="queue_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.track = Track.objects.create(
+            title="Pasilyo",
+            artist="SunKissed Lola",
+            album="Pasilyo Single",
+            genre="OPM",
+            preview_url="https://audio-ssl.itunes.apple.com/itunes-assets/pasilyo.m4a",
+            store_url="https://music.apple.com/ph/album/pasilyo/1650001?i=1650002",
+            source_provider="itunes",
+            external_id="1650002",
+            created_by=cls.curator,
+        )
+
+    def test_listening_event_model_creation_and_invalid_event_type_rejected(self):
+        """ListeningEvent accepts the 5 canonical choices and rejects invalid event_type values."""
+        for choice_value in ListeningEvent.VALID_EVENT_TYPES:
+            ev = ListeningEvent(
+                listener=self.listener_a,
+                track=self.track,
+                event_type=choice_value,
+                listened_seconds=12,
+            )
+            ev.full_clean()
+            ev.save()
+
+        self.assertEqual(ListeningEvent.objects.filter(listener=self.listener_a).count(), 5)
+
+        invalid_ev = ListeningEvent(
+            listener=self.listener_a,
+            track=self.track,
+            event_type="autonomous_queue_fill",
+            listened_seconds=5,
+        )
+        with self.assertRaises(ValidationError):
+            invalid_ev.full_clean()
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ListeningEvent.objects.create(
+                    listener=self.listener_a,
+                    track=self.track,
+                    event_type="invalid_choice",
+                    listened_seconds=5,
+                )
+
+    def test_listening_event_api_auth_validation_clamping_and_isolation(self):
+        """POST /music/api/listening-events/ enforces login, validates input, clamps seconds, and isolates users."""
+        events_url = reverse("music:api_listening_events")
+
+        # Anonymous POST redirects to login
+        anon_resp = self.client.post(
+            events_url,
+            data=json.dumps({"track_id": self.track.pk, "event_type": "play_start"}),
+            content_type="application/json",
+        )
+        self.assertEqual(anon_resp.status_code, 302)
+
+        self.client.force_login(self.listener_a)
+
+        # Non-POST method rejected cleanly with 405
+        get_resp = self.client.get(events_url)
+        self.assertEqual(get_resp.status_code, 405)
+
+        # Valid POST persists event for request.user and returns 201 JSON
+        valid_resp = self.client.post(
+            events_url,
+            data=json.dumps(
+                {
+                    "track_id": self.track.pk,
+                    "event_type": "meaningful_listen",
+                    "listened_seconds": 18,
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(valid_resp.status_code, 201)
+        body = valid_resp.json()
+        self.assertEqual(body["event_type"], "meaningful_listen")
+        self.assertEqual(body["listened_seconds"], 18)
+        self.assertEqual(body["track_id"], self.track.pk)
+        self.assertTrue(
+            ListeningEvent.objects.filter(
+                pk=body["id"],
+                listener=self.listener_a,
+                track=self.track,
+                event_type="meaningful_listen",
+            ).exists()
+        )
+        self.assertEqual(ListeningEvent.objects.filter(listener=self.listener_b).count(), 0)
+
+        # Clamps out-of-bounds listened_seconds into 0..3600
+        clamped_resp = self.client.post(
+            events_url,
+            data=json.dumps(
+                {
+                    "track_id": self.track.pk,
+                    "event_type": "completion",
+                    "listened_seconds": 99999,
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(clamped_resp.status_code, 201)
+        self.assertEqual(clamped_resp.json()["listened_seconds"], 3600)
+
+        # Invalid payloads return 400 without unhandled 500s
+        for invalid_payload in (
+            {"track_id": "abc", "event_type": "play_start"},
+            {"track_id": self.track.pk, "event_type": "not_a_valid_event"},
+            {"track_id": self.track.pk, "event_type": "play_start", "listened_seconds": "nan_val"},
+        ):
+            with self.subTest(payload=invalid_payload):
+                bad_resp = self.client.post(
+                    events_url,
+                    data=json.dumps(invalid_payload),
+                    content_type="application/json",
+                )
+                self.assertEqual(bad_resp.status_code, 400)
+
+        # Malformed JSON returns 400
+        malformed_resp = self.client.post(
+            events_url,
+            data="{broken-json",
+            content_type="application/json",
+        )
+        self.assertEqual(malformed_resp.status_code, 400)
+
+        # Nonexistent numeric track_id returns 404 via get_object_or_404
+        missing_track_resp = self.client.post(
+            events_url,
+            data=json.dumps({"track_id": 999999, "event_type": "play_start"}),
+            content_type="application/json",
+        )
+        self.assertEqual(missing_track_resp.status_code, 404)
+
+    def test_discover_renders_up_next_queue_panel_and_queue_action_buttons(self):
+        """GET /music/discover/ renders Up Next queue controls, Play Next, + Queue, and data-track-id."""
+        self.client.force_login(self.listener_a)
+        resp = self.client.get(reverse("music:track_discover"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+
+        self.assertIn('id="empath-queue-panel"', html)
+        self.assertIn('aria-label="Up Next queue"', html)
+        self.assertIn('id="empath-autoplay-toggle"', html)
+        self.assertIn('id="empath-prev-btn"', html)
+        self.assertIn('id="empath-next-btn"', html)
+        self.assertIn('id="empath-queue-toggle-btn"', html)
+        self.assertIn("Up Next", html)
+        self.assertIn(f'data-events-url="{reverse("music:api_listening_events")}"', html)
+        self.assertIn("data-queue-track", html)
+        self.assertIn("Play Next", html)
+        self.assertIn("+ Queue", html)
+        self.assertIn(f'data-track-id="{self.track.pk}"', html)
+
+
+class MoodNLPAndRecommenderPhase3Tests(TestCase):
+    """Phase 3 tests for English/Taglish mood intent NLP, personal-meaning recommender, check-ins, and Mood Chat."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="p3_curator",
+            email="p3_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener_a = User.objects.create_user(
+            username="p3_listener_a",
+            email="p3_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="p3_listener_b",
+            email="p3_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+
+        cls.mood_love = MoodTag.objects.get(slug="love")
+        cls.mood_sad = MoodTag.objects.get(slug="sad")
+        cls.mood_calm = MoodTag.objects.get(slug="calm")
+        cls.mood_focus = MoodTag.objects.get(slug="focus")
+        cls.mood_happy = MoodTag.objects.get(slug="happy")
+        cls.mood_energy = MoodTag.objects.get(slug="energy")
+
+        cls.track_rain = Track.objects.create(
+            title="Rainy Window",
+            artist="Luna Echo",
+            preview_url="https://example.com/audio/rainy-window.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_rain.moods.add(cls.mood_calm)
+
+        cls.track_sunrise = Track.objects.create(
+            title="Sunrise Coffee",
+            artist="Morning Acoustic",
+            preview_url="https://example.com/audio/sunrise-coffee.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_sunrise.moods.add(cls.mood_calm)
+
+        cls.track_heartbreak = Track.objects.create(
+            title="Midnight Tears",
+            artist="Blue Hour",
+            preview_url="",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_heartbreak.moods.add(cls.mood_sad)
+
+        cls.track_study = Track.objects.create(
+            title="Lo-Fi Desk Lamp",
+            artist="Quiet Pages",
+            preview_url="https://example.com/audio/lofi-desk.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_study.moods.add(cls.mood_focus)
+
+    def test_interpret_listening_intent_english_taglish_contrast_and_clarification(self):
+        """Deterministic NLP handles English, Taglish, contrast/negation clauses, and vague-input clarification."""
+        # 1. English contrast + negation: sad current state, avoid sad/depressing, desire comforting/calm
+        contrast = interpret_listening_intent(
+            "I'm sad, but I don't want anything too depressing. I want something comforting"
+        )
+        self.assertFalse(contrast["needs_clarification"])
+        self.assertIn("sad", contrast["current_moods"])
+        self.assertIn("sad", contrast["avoided_moods"])
+        self.assertIn("calm", contrast["desired_moods"])
+        self.assertEqual(contrast["target_moods"], ["calm"])
+        self.assertNotIn("sad", contrast["target_moods"])
+        self.assertGreaterEqual(contrast["confidence"], 0.65)
+
+        # 2. Taglish negation prompt
+        taglish = interpret_listening_intent("pero ayoko ng malungkot")
+        self.assertFalse(taglish["needs_clarification"])
+        self.assertIn("sad", taglish["avoided_moods"])
+        self.assertNotIn("sad", taglish["target_moods"])
+        self.assertTrue(len(taglish["target_moods"]) >= 1)
+
+        # 3. Taglish contrast with explicit desired mood
+        taglish_pivot = interpret_listening_intent("Pagod na ako pero gusto ko maging masaya")
+        self.assertFalse(taglish_pivot["needs_clarification"])
+        self.assertIn("happy", taglish_pivot["desired_moods"])
+        self.assertEqual(taglish_pivot["target_moods"], ["happy"])
+
+        # 4. English study/love/workout prompts
+        study = interpret_listening_intent("Help me focus while studying")
+        self.assertIn("focus", study["target_moods"])
+        self.assertEqual(study["activity"], "studying")
+
+        love = interpret_listening_intent("♡ Falling in love")
+        self.assertIn("love", love["target_moods"])
+
+        # 5. Later positive clause supersedes earlier negation
+        superseded = interpret_listening_intent("Not calm earlier, but help me calm down now")
+        self.assertIn("calm", superseded["target_moods"])
+        self.assertNotIn("calm", superseded["avoided_moods"])
+
+        # 6. Low-confidence empty or vague inputs trigger clarification
+        for vague_prompt in ("", "   ", "play something", "idk", "music"):
+            with self.subTest(prompt=vague_prompt):
+                res = interpret_listening_intent(vague_prompt)
+                self.assertTrue(res["needs_clarification"])
+                self.assertTrue(bool(res["clarification_question"]))
+                self.assertTrue(len(res["clarification_choices"]) >= 2)
+                self.assertLess(res["confidence"], 0.5)
+
+        # 7. Free-text note association extraction ignores negated moods
+        note_scores = score_note_mood_associations("Feels super comforting and peaceful, not sad at all")
+        self.assertIn("calm", note_scores)
+        self.assertNotIn("sad", note_scores)
+
+    def test_recommend_tracks_personal_meaning_priority_and_avoided_mood_exclusion(self):
+        """Two listeners with different SongFeeling associations get personalized rankings; avoided moods are excluded."""
+        # Listener A attaches a personal 'calm' meaning + favorite to Sunrise Coffee
+        feeling_a = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track_sunrise,
+            note="My quiet morning peace ritual",
+            is_favorite=True,
+        )
+        feeling_a.moods.add(self.mood_calm)
+
+        # Listener B attaches a personal 'calm' note & tag to Rainy Window, and tags Sunrise Coffee as 'sad'
+        feeling_b_rain = SongFeeling.objects.create(
+            listener=self.listener_b,
+            track=self.track_rain,
+            note="Soothing comfort when overwhelmed",
+        )
+        feeling_b_rain.moods.add(self.mood_calm)
+
+        feeling_b_sad = SongFeeling.objects.create(
+            listener=self.listener_b,
+            track=self.track_sunrise,
+            note="Reminds me of heartbreak",
+        )
+        feeling_b_sad.moods.add(self.mood_sad)
+
+        intent = interpret_listening_intent(
+            "I'm sad, but I don't want anything too depressing. I want something comforting"
+        )
+        recs_a = recommend_tracks_for_user(self.listener_a, intent, limit=10)
+        recs_b = recommend_tracks_for_user(self.listener_b, intent, limit=10)
+
+        self.assertGreaterEqual(len(recs_a), 2)
+        self.assertGreaterEqual(len(recs_b), 1)
+
+        # Listener A gets Sunrise Coffee #1 with personal meaning explanation; Listener B gets Rainy Window #1
+        self.assertEqual(recs_a[0]["id"], self.track_sunrise.pk)
+        self.assertIn("personal", recs_a[0]["explanation"].lower())
+        self.assertEqual(recs_b[0]["id"], self.track_rain.pk)
+        self.assertIn("personal", recs_b[0]["explanation"].lower())
+
+        # Avoided 'sad' excludes catalog-sad Midnight Tears for both users AND excludes Sunrise Coffee for Listener B
+        ids_a = [item["id"] for item in recs_a]
+        ids_b = [item["id"] for item in recs_b]
+        self.assertNotIn(self.track_heartbreak.pk, ids_a)
+        self.assertNotIn(self.track_heartbreak.pk, ids_b)
+        self.assertNotIn(self.track_sunrise.pk, ids_b)
+
+        # Early skip penalty lowers a track below unskipped peers
+        ListeningEvent.objects.create(
+            listener=self.listener_b,
+            track=self.track_study,
+            event_type=ListeningEvent.EventType.EARLY_SKIP,
+            listened_seconds=2,
+        )
+        extra_focus_track = Track.objects.create(
+            title="Deep Work Synth",
+            artist=" Study Collective",
+            preview_url="https://example.com/audio/deep-work.m4a",
+            source_provider="curator",
+            created_by=self.curator,
+        )
+        extra_focus_track.moods.add(self.mood_focus)
+
+        focus_intent = interpret_listening_intent("Help me focus while studying")
+        focus_recs = recommend_tracks_for_user(self.listener_b, focus_intent, limit=10)
+        self.assertEqual(focus_recs[0]["id"], extra_focus_track.pk)
+
+    def test_checkin_status_and_quick_feeling_endpoints_auth_validation_and_persistence(self):
+        """GET check-in-status and POST quick-feeling enforce auth, 1–3 mood validation, 240-char limit, and user isolation."""
+        status_url = reverse("music:api_track_checkin_status", args=[self.track_rain.pk])
+        quick_url = reverse("music:api_track_quick_feeling", args=[self.track_rain.pk])
+
+        # Anonymous requests redirect to login
+        self.assertEqual(self.client.get(status_url).status_code, 302)
+        self.assertEqual(
+            self.client.post(
+                quick_url,
+                data=json.dumps({"mood_slugs": ["calm"]}),
+                content_type="application/json",
+            ).status_code,
+            302,
+        )
+
+        # Listener B creates a feeling first; Listener A must still see has_feeling=False
+        b_feeling = SongFeeling.objects.create(listener=self.listener_b, track=self.track_rain, note="B's note")
+        b_feeling.moods.add(self.mood_calm)
+
+        self.client.force_login(self.listener_a)
+        initial_status = self.client.get(status_url)
+        self.assertEqual(initial_status.status_code, 200)
+        self.assertEqual(
+            initial_status.json(),
+            {"has_feeling": False, "track_id": self.track_rain.pk},
+        )
+
+        # Validation failures: empty payload, >3 moods, unknown mood slug, >240-char note
+        for bad_payload in (
+            {"mood_slugs": [], "note": "   "},
+            {"mood_slugs": ["calm", "focus", "happy", "energy"]},
+            {"mood_slugs": ["nonexistent_mood"]},
+            {"mood_slugs": ["calm"], "note": "x" * 241},
+        ):
+            with self.subTest(payload=bad_payload):
+                bad_resp = self.client.post(
+                    quick_url,
+                    data=json.dumps(bad_payload),
+                    content_type="application/json",
+                )
+                self.assertEqual(bad_resp.status_code, 400)
+
+        self.assertFalse(SongFeeling.objects.filter(listener=self.listener_a, track=self.track_rain).exists())
+
+        # Valid JSON POST creates SongFeeling (201)
+        create_resp = self.client.post(
+            quick_url,
+            data=json.dumps({"mood_slugs": ["calm", "focus"], "note": "Peaceful evening study song"}),
+            content_type="application/json",
+        )
+        self.assertEqual(create_resp.status_code, 201)
+        created_json = create_resp.json()
+        self.assertTrue(created_json["created"])
+        self.assertCountEqual(created_json["feeling"]["mood_slugs"], ["calm", "focus"])
+        self.assertEqual(created_json["feeling"]["note"], "Peaceful evening study song")
+
+        # Status endpoint now reports has_feeling=True for Listener A
+        after_status = self.client.get(status_url)
+        self.assertEqual(after_status.status_code, 200)
+        self.assertTrue(after_status.json()["has_feeling"])
+
+        # Form-encoded POST updates existing SongFeeling atomically without duplicating (200)
+        update_resp = self.client.post(
+            quick_url,
+            data={"mood_slugs": ["happy"], "note": "Now feels uplifting too"},
+        )
+        self.assertEqual(update_resp.status_code, 200)
+        updated_json = update_resp.json()
+        self.assertFalse(updated_json["created"])
+        self.assertEqual(updated_json["feeling"]["mood_slugs"], ["happy"])
+        self.assertEqual(updated_json["feeling"]["note"], "Now feels uplifting too")
+        self.assertEqual(
+            SongFeeling.objects.filter(listener=self.listener_a, track=self.track_rain).count(),
+            1,
+        )
+
+    def test_mood_chat_api_auth_clarification_recommendations_and_feedback(self):
+        """POST /music/api/mood-chat/ enforces auth, clarifies vague prompts, ranks tracks without fake audio, and records feedback."""
+        chat_url = reverse("music:api_mood_chat")
+
+        # Anonymous POST redirects to login
+        anon_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "I want something comforting"}),
+            content_type="application/json",
+        )
+        self.assertEqual(anon_resp.status_code, 302)
+
+        self.client.force_login(self.listener_a)
+
+        # Low-confidence prompt returns clarification question and empty recommendations
+        vague_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "play something"}),
+            content_type="application/json",
+        )
+        self.assertEqual(vague_resp.status_code, 200)
+        vague_body = vague_resp.json()
+        self.assertTrue(vague_body["needs_clarification"])
+        self.assertTrue(bool(vague_body["clarification_question"]))
+        self.assertEqual(vague_body["recommendations"], [])
+
+        # Track without preview_url keeps preview_url="" (never substitutes demo audio)
+        sad_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "☂ In my feelings"}),
+            content_type="application/json",
+        )
+        self.assertEqual(sad_resp.status_code, 200)
+        sad_body = sad_resp.json()
+        self.assertFalse(sad_body["needs_clarification"])
+        self.assertEqual(len(sad_body["recommendations"]), 1)
+        rec = sad_body["recommendations"][0]
+        for expected_key in (
+            "id",
+            "title",
+            "artist",
+            "artwork_url",
+            "preview_url",
+            "source_provider",
+            "store_url",
+            "explanation",
+        ):
+            self.assertIn(expected_key, rec)
+        self.assertEqual(rec["id"], self.track_heartbreak.pk)
+        self.assertEqual(rec["preview_url"], "")
+
+        # Session feedback recording ("yes" / "somewhat" / "no") and invalid rating rejection
+        fb_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"session_feedback": "yes"}),
+            content_type="application/json",
+        )
+        self.assertEqual(fb_resp.status_code, 200)
+        self.assertTrue(fb_resp.json()["feedback_recorded"])
+        self.assertEqual(fb_resp.json()["session_feedback"], "yes")
+
+        bad_fb_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"session_feedback": "not_a_rating"}),
+            content_type="application/json",
+        )
+        self.assertEqual(bad_fb_resp.status_code, 400)
+
+    def test_discover_renders_gentle_checkin_card_and_mood_chat_ui(self):
+        """GET /music/discover/ renders #gentle-check-in, Gentle check-ins toggle, and Mood Chat card."""
+        self.client.force_login(self.listener_a)
+        resp = self.client.get(reverse("music:track_discover"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+
+        self.assertIn('id="gentle-check-in"', html)
+        self.assertIn('aria-label="Listening check-in"', html)
+        self.assertIn("How does this song make you feel?", html)
+        self.assertIn("Gentle check-ins", html)
+        self.assertIn("How are you feeling?", html)
+        self.assertIn("☂ In my feelings", html)
+        self.assertIn("♡ Falling in love", html)
+        self.assertIn("◎ Need to focus", html)
+        self.assertIn("☀ Lift me up", html)
+        self.assertIn("Load All into Queue", html)
+        self.assertIn("Did this queue match what you wanted?", html)
+
+
+class SoundProfileAndHistoryPhase4Tests(TestCase):
+    """Phase 4 tests for Sound Profile Insights, Listening History, and Favorite Toggle."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="p4_curator",
+            email="p4_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener_a = User.objects.create_user(
+            username="p4_listener_a",
+            email="p4_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="p4_listener_b",
+            email="p4_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+
+        cls.mood_calm = MoodTag.objects.get(slug="calm")
+        cls.mood_focus = MoodTag.objects.get(slug="focus")
+        cls.mood_sad = MoodTag.objects.get(slug="sad")
+
+        cls.track_fav = Track.objects.create(
+            title="Clair de Lune",
+            artist="Claude Debussy",
+            preview_url="https://example.com/audio/clair-de-lune.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_second = Track.objects.create(
+            title="Study Rain",
+            artist="Ambient Loft",
+            preview_url="https://example.com/audio/study-rain.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_fresh = Track.objects.create(
+            title="Untagged Discovery",
+            artist="New Horizon",
+            preview_url="https://example.com/audio/untagged.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+        cls.track_b_private = Track.objects.create(
+            title="Listener B Secret Song",
+            artist="Private Echo",
+            preview_url="https://example.com/audio/private-b.m4a",
+            source_provider="curator",
+            created_by=cls.curator,
+        )
+
+    def test_sound_profile_insights_rbac_isolation_mood_distribution_and_top_tracks(self):
+        """GET /music/insights/ enforces Listener RBAC, isolates per-user stats, computes 6-mood bars, and ranks top tracks."""
+        insights_url = reverse("music:sound_profile")
+
+        # Anonymous redirects to login; Curator redirects to curator dashboard
+        self.assertEqual(self.client.get(insights_url).status_code, 302)
+        self.client.force_login(self.curator)
+        curator_resp = self.client.get(insights_url)
+        self.assertEqual(curator_resp.status_code, 302)
+        self.assertEqual(curator_resp.url, reverse("dashboard:curator"))
+
+        # Seed Listener A feelings & events (120 seconds = 2.0 minutes)
+        f1 = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track_fav,
+            note="My favorite evening reflection piece",
+            is_favorite=True,
+        )
+        f1.moods.add(self.mood_calm, self.mood_focus)
+
+        f2 = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track_second,
+            note="Gentle background rain",
+            is_favorite=False,
+        )
+        f2.moods.add(self.mood_calm)
+
+        ListeningEvent.objects.create(
+            listener=self.listener_a,
+            track=self.track_fav,
+            event_type=ListeningEvent.EventType.MEANINGFUL_LISTEN,
+            listened_seconds=30,
+        )
+        ListeningEvent.objects.create(
+            listener=self.listener_a,
+            track=self.track_fav,
+            event_type=ListeningEvent.EventType.COMPLETION,
+            listened_seconds=90,
+        )
+
+        # Seed Listener B private data (must never leak into Listener A's Sound Profile)
+        fb = SongFeeling.objects.create(
+            listener=self.listener_b,
+            track=self.track_b_private,
+            note="Private B note",
+            is_favorite=True,
+        )
+        fb.moods.add(self.mood_sad)
+        ListeningEvent.objects.create(
+            listener=self.listener_b,
+            track=self.track_b_private,
+            event_type=ListeningEvent.EventType.COMPLETION,
+            listened_seconds=180,
+        )
+
+        self.client.force_login(self.listener_a)
+        resp = self.client.get(insights_url)
+        self.assertEqual(resp.status_code, 200)
+
+        self.assertEqual(resp.context["total_saved_meanings"], 2)
+        self.assertEqual(resp.context["favorite_count"], 1)
+        self.assertEqual(resp.context["meaningful_listens_count"], 1)
+        self.assertEqual(resp.context["completed_listens_count"], 1)
+        self.assertEqual(resp.context["total_listening_minutes"], 2.0)
+
+        dist_by_slug = {item["slug"]: item for item in resp.context["mood_distribution"]}
+        self.assertEqual(
+            set(dist_by_slug.keys()),
+            {"love", "sad", "calm", "focus", "happy", "energy"},
+        )
+        self.assertEqual(dist_by_slug["calm"]["count"], 2)
+        self.assertAlmostEqual(dist_by_slug["calm"]["percentage"], 66.7, places=1)
+        self.assertEqual(dist_by_slug["focus"]["count"], 1)
+        self.assertAlmostEqual(dist_by_slug["focus"]["percentage"], 33.3, places=1)
+        self.assertEqual(dist_by_slug["sad"]["count"], 0)
+
+        top_tracks = resp.context["top_resonated_tracks"]
+        self.assertEqual(len(top_tracks), 2)
+        self.assertEqual(top_tracks[0]["track"].pk, self.track_fav.pk)
+
+        html = resp.content.decode("utf-8")
+        self.assertIn("empath-mood-bar__fill", html)
+        self.assertIn("Clair de Lune", html)
+        self.assertIn("Edit Feeling", html)
+        self.assertIn("+ Queue", html)
+        self.assertIn('id="gentle-check-in"', html)
+        self.assertIn('id="empath-queue-panel"', html)
+        self.assertNotIn("Listener B Secret Song", html)
+
+    def test_listening_history_rbac_event_filtering_pagination_and_isolation(self):
+        """GET /music/history/ enforces Listener RBAC, isolates request.user, filters by ?event=, and paginates at 20."""
+        history_url = reverse("music:listening_history")
+
+        self.assertEqual(self.client.get(history_url).status_code, 302)
+        self.client.force_login(self.curator)
+        self.assertEqual(self.client.get(history_url).status_code, 302)
+
+        for idx in range(21):
+            ListeningEvent.objects.create(
+                listener=self.listener_a,
+                track=self.track_fav,
+                event_type=ListeningEvent.EventType.MEANINGFUL_LISTEN,
+                listened_seconds=12 + (idx % 5),
+            )
+        for _ in range(2):
+            ListeningEvent.objects.create(
+                listener=self.listener_a,
+                track=self.track_second,
+                event_type=ListeningEvent.EventType.COMPLETION,
+                listened_seconds=29,
+            )
+        ListeningEvent.objects.create(
+            listener=self.listener_b,
+            track=self.track_b_private,
+            event_type=ListeningEvent.EventType.COMPLETION,
+            listened_seconds=30,
+        )
+
+        self.client.force_login(self.listener_a)
+
+        # Page 1 shows 20 of Listener A's 23 events and never shows Listener B's event
+        p1 = self.client.get(history_url)
+        self.assertEqual(p1.status_code, 200)
+        self.assertTrue(p1.context["is_paginated"])
+        self.assertEqual(len(p1.context["events"]), 20)
+        self.assertNotIn("Listener B Secret Song", p1.content.decode("utf-8"))
+
+        # Page 2 shows remaining 3 events
+        p2 = self.client.get(history_url + "?page=2")
+        self.assertEqual(p2.status_code, 200)
+        self.assertEqual(len(p2.context["events"]), 3)
+
+        # Filter by ?event=completion returns strictly Listener A's 2 completion rows
+        comp_resp = self.client.get(history_url + "?event=completion")
+        self.assertEqual(comp_resp.status_code, 200)
+        self.assertEqual(len(comp_resp.context["events"]), 2)
+        self.assertTrue(
+            all(ev.event_type == "completion" for ev in comp_resp.context["events"])
+        )
+
+        # Unknown event filter returns empty queryset cleanly (200)
+        unknown_resp = self.client.get(history_url + "?event=unknown_event")
+        self.assertEqual(unknown_resp.status_code, 200)
+        self.assertEqual(len(unknown_resp.context["events"]), 0)
+
+    def test_toggle_favorite_api_creates_flips_preserves_notes_and_isolates_users(self):
+        """POST /music/api/tracks/<id>/toggle-favorite/ creates/toggles is_favorite atomically for request.user."""
+        toggle_url = reverse("music:api_track_toggle_favorite", args=[self.track_fresh.pk])
+
+        # Anonymous redirects to login; GET rejected with 405
+        self.assertEqual(self.client.post(toggle_url).status_code, 302)
+        self.client.force_login(self.listener_a)
+        self.assertEqual(self.client.get(toggle_url).status_code, 405)
+        self.assertEqual(
+            self.client.post(reverse("music:api_track_toggle_favorite", args=[999999])).status_code,
+            404,
+        )
+
+        # 1st POST creates a favorite SongFeeling when none existed yet
+        first_resp = self.client.post(toggle_url)
+        self.assertEqual(first_resp.status_code, 200)
+        first_data = first_resp.json()
+        self.assertEqual(first_data["track_id"], self.track_fresh.pk)
+        self.assertTrue(first_data["is_favorite"])
+
+        feeling = SongFeeling.objects.get(listener=self.listener_a, track=self.track_fresh)
+        self.assertTrue(feeling.is_favorite)
+
+        # Attach a note & mood, then toggle off -> preserves note & mood while flipping is_favorite=False
+        feeling.note = "Keep this personal reflection safe"
+        feeling.save()
+        feeling.moods.add(self.mood_calm)
+
+        second_resp = self.client.post(toggle_url)
+        self.assertEqual(second_resp.status_code, 200)
+        self.assertFalse(second_resp.json()["is_favorite"])
+
+        feeling.refresh_from_db()
+        self.assertFalse(feeling.is_favorite)
+        self.assertEqual(feeling.note, "Keep this personal reflection safe")
+        self.assertEqual(list(feeling.moods.values_list("slug", flat=True)), ["calm"])
+        self.assertEqual(
+            SongFeeling.objects.filter(listener=self.listener_b, track=self.track_fresh).count(),
+            0,
+        )
+
+    def test_my_feelings_favorites_filter_and_inline_favorite_toggle_buttons(self):
+        """GET /music/my-feelings/?favorites=1 filters to favorites only and renders filter pills + toggle buttons."""
+        fav_feeling = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track_fav,
+            note="Starred song",
+            is_favorite=True,
+        )
+        fav_feeling.moods.add(self.mood_calm)
+
+        non_fav_feeling = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track_second,
+            note="Regular reflection",
+            is_favorite=False,
+        )
+        non_fav_feeling.moods.add(self.mood_focus)
+
+        self.client.force_login(self.listener_a)
+        resp = self.client.get(reverse("music:my_feelings_list") + "?favorites=1")
+        self.assertEqual(resp.status_code, 200)
+        feelings_list = list(resp.context["feelings"])
+        self.assertEqual(len(feelings_list), 1)
+        self.assertEqual(feelings_list[0].track_id, self.track_fav.pk)
+
+        html = resp.content.decode("utf-8")
+        self.assertIn("data-toggle-favorite", html)
+        self.assertIn("?favorites=1", html)
+        self.assertIn("Clair de Lune", html)
+        self.assertNotIn("Study Rain", html)
+
+
+class EndToEndLifecycleAndSecurityPhase5Tests(TestCase):
+    """Phase 5 end-to-end Listener lifecycle, cold-start zero-state, and cross-role/cross-user security audit tests."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="p5_curator",
+            email="p5_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener_a = User.objects.create_user(
+            username="p5_listener_a",
+            email="p5_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="p5_listener_b",
+            email="p5_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.mood_calm = MoodTag.objects.get(slug="calm")
+        cls.mood_sad = MoodTag.objects.get(slug="sad")
+
+    def test_end_to_end_listener_journey_import_events_quick_feeling_mood_chat_favorite_insights_history(self):
+        """Full Listener lifecycle from cold-start through import, listening events, quick-feeling, mood-chat, favorite, insights, and history."""
+        self.client.force_login(self.listener_a)
+
+        # 0. Cold-start verification (0 tracks, 0 feelings, 0 listening events — zero-division safe)
+        cold_insights = self.client.get(reverse("music:sound_profile"))
+        self.assertEqual(cold_insights.status_code, 200)
+        self.assertEqual(cold_insights.context["total_saved_meanings"], 0)
+        self.assertEqual(cold_insights.context["total_listening_minutes"], 0.0)
+        self.assertTrue(
+            all(item["percentage"] == 0.0 for item in cold_insights.context["mood_distribution"])
+        )
+
+        cold_history = self.client.get(reverse("music:listening_history"))
+        self.assertEqual(cold_history.status_code, 200)
+        self.assertEqual(len(cold_history.context["events"]), 0)
+
+        cold_chat = self.client.post(
+            reverse("music:api_mood_chat"),
+            data=json.dumps({"prompt": "I want something comforting and calm"}),
+            content_type="application/json",
+        )
+        self.assertEqual(cold_chat.status_code, 200)
+        self.assertEqual(cold_chat.json()["recommendations"], [])
+
+        # Seed one generic catalog-only calm track for ranking comparison
+        generic_calm = Track.objects.create(
+            title="Generic Calm Piano",
+            artist="Studio Ensemble",
+            preview_url="https://example.com/audio/generic-calm.m4a",
+            source_provider="curator",
+            created_by=self.curator,
+        )
+        generic_calm.moods.add(self.mood_calm)
+
+        # 1. Import a searched iTunes track
+        import_resp = self.client.post(
+            reverse("music:api_track_import"),
+            data=json.dumps(
+                {
+                    "external_id": "177009911",
+                    "title": "Falling Behind",
+                    "artist": "Laufey",
+                    "album": "Everything I Know About Love",
+                    "genre": "Jazz",
+                    "artwork_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/falling.jpg",
+                    "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/falling.m4a",
+                    "duration_seconds": 30,
+                    "store_url": "https://music.apple.com/ph/album/falling-behind/177009910?i=177009911",
+                    "source_provider": "itunes",
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(import_resp.status_code, 201)
+        imported_track_id = import_resp.json()["track"]["id"]
+
+        # 2. Post play_start (0s), meaningful_listen (12s), and completion (30s) -> 42s = 0.7 min
+        events_url = reverse("music:api_listening_events")
+        for ev_type, secs in (
+            ("play_start", 0),
+            ("meaningful_listen", 12),
+            ("completion", 30),
+        ):
+            ev_resp = self.client.post(
+                events_url,
+                data=json.dumps(
+                    {
+                        "track_id": imported_track_id,
+                        "event_type": ev_type,
+                        "listened_seconds": secs,
+                    }
+                ),
+                content_type="application/json",
+            )
+            self.assertEqual(ev_resp.status_code, 201)
+
+        # 3. Check 10-second gentle check-in status (False -> submit quick-feeling -> True)
+        status_url = reverse("music:api_track_checkin_status", args=[imported_track_id])
+        self.assertFalse(self.client.get(status_url).json()["has_feeling"])
+
+        qf_resp = self.client.post(
+            reverse("music:api_track_quick_feeling", args=[imported_track_id]),
+            data=json.dumps(
+                {
+                    "mood_slugs": ["calm"],
+                    "note": "Comforting warm acoustic evening sanctuary",
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(qf_resp.status_code, 201)
+        self.assertTrue(self.client.get(status_url).json()["has_feeling"])
+
+        # 4. Query /music/api/mood-chat/ and verify personal-meaning track ranks #1 ahead of catalog-only track
+        chat_resp = self.client.post(
+            reverse("music:api_mood_chat"),
+            data=json.dumps(
+                {
+                    "prompt": "I'm sad, but I don't want anything too depressing. I want something comforting"
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(chat_resp.status_code, 200)
+        chat_json = chat_resp.json()
+        self.assertFalse(chat_json["needs_clarification"])
+        recs = chat_json["recommendations"]
+        self.assertGreaterEqual(len(recs), 2)
+        self.assertEqual(recs[0]["id"], imported_track_id)
+        self.assertIn("personal", recs[0]["explanation"].lower())
+
+        # 5. Toggle favorite on the imported track
+        fav_resp = self.client.post(
+            reverse("music:api_track_toggle_favorite", args=[imported_track_id])
+        )
+        self.assertEqual(fav_resp.status_code, 200)
+        self.assertTrue(fav_resp.json()["is_favorite"])
+
+        # 6. Verify /music/insights/ and /music/history/ reflect the exact records & secure store links
+        insights_resp = self.client.get(reverse("music:sound_profile"))
+        self.assertEqual(insights_resp.status_code, 200)
+        self.assertEqual(insights_resp.context["total_saved_meanings"], 1)
+        self.assertEqual(insights_resp.context["favorite_count"], 1)
+        self.assertEqual(insights_resp.context["meaningful_listens_count"], 1)
+        self.assertEqual(insights_resp.context["completed_listens_count"], 1)
+        self.assertEqual(insights_resp.context["total_listening_minutes"], 0.7)
+        self.assertEqual(
+            insights_resp.context["top_resonated_tracks"][0]["track"].pk,
+            imported_track_id,
+        )
+        insights_html = insights_resp.content.decode("utf-8")
+        self.assertIn("Falling Behind", insights_html)
+        self.assertIn('target="_blank" rel="noopener noreferrer"', insights_html)
+
+        history_resp = self.client.get(reverse("music:listening_history"))
+        self.assertEqual(history_resp.status_code, 200)
+        self.assertEqual(len(history_resp.context["events"]), 3)
+        history_html = history_resp.content.decode("utf-8")
+        self.assertIn("Falling Behind", history_html)
+        self.assertIn('target="_blank" rel="noopener noreferrer"', history_html)
+
+    def test_phase1_to_phase4_security_anonymous_curator_rbac_post_only_and_user_isolation(self):
+        """Unauthenticated users, Curators, GET-on-POST mutations, and cross-user access attempts are strictly blocked."""
+        track_a = Track.objects.create(
+            title="Listener A Private Resonance",
+            artist="Secret Acoustic",
+            preview_url="https://example.com/audio/secret-a.m4a",
+            source_provider="curator",
+            created_by=self.curator,
+        )
+        feeling_a = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=track_a,
+            note="Listener A secret diary entry",
+            is_favorite=True,
+        )
+        feeling_a.moods.add(self.mood_calm)
+        ListeningEvent.objects.create(
+            listener=self.listener_a,
+            track=track_a,
+            event_type=ListeningEvent.EventType.COMPLETION,
+            listened_seconds=28,
+        )
+
+        # 1. Anonymous users are redirected (302) on all Phase 1–4 views & APIs
+        anon_get_urls = [
+            reverse("music:sound_profile"),
+            reverse("music:listening_history"),
+            reverse("music:api_search") + "?q=Laufey",
+            reverse("music:api_track_checkin_status", args=[track_a.pk]),
+        ]
+        for url in anon_get_urls:
+            with self.subTest(anon_get=url):
+                self.assertEqual(self.client.get(url).status_code, 302)
+
+        anon_post_urls = [
+            reverse("music:api_track_import"),
+            reverse("music:api_listening_events"),
+            reverse("music:api_track_quick_feeling", args=[track_a.pk]),
+            reverse("music:api_track_toggle_favorite", args=[track_a.pk]),
+            reverse("music:api_mood_chat"),
+        ]
+        for url in anon_post_urls:
+            with self.subTest(anon_post=url):
+                self.assertEqual(self.client.post(url).status_code, 302)
+
+        # 2. Authenticated GET on POST-only mutation endpoints returns 405
+        self.client.force_login(self.listener_a)
+        for url in anon_post_urls:
+            with self.subTest(get_on_post=url):
+                self.assertEqual(self.client.get(url).status_code, 405)
+
+        # 3. Curators are blocked from Listener-only views (302 -> curator dashboard) and Listener-meaning JSON APIs (403)
+        self.client.force_login(self.curator)
+        for listener_page in (
+            reverse("music:track_discover"),
+            reverse("music:my_feelings_list"),
+            reverse("music:sound_profile"),
+            reverse("music:listening_history"),
+        ):
+            with self.subTest(curator_page=listener_page):
+                c_resp = self.client.get(listener_page)
+                self.assertEqual(c_resp.status_code, 302)
+                self.assertEqual(c_resp.url, reverse("dashboard:curator"))
+
+        self.assertEqual(
+            self.client.get(reverse("music:api_track_checkin_status", args=[track_a.pk])).status_code,
+            403,
+        )
+        for curator_blocked_post in (
+            reverse("music:api_track_quick_feeling", args=[track_a.pk]),
+            reverse("music:api_track_toggle_favorite", args=[track_a.pk]),
+            reverse("music:api_mood_chat"),
+        ):
+            with self.subTest(curator_api=curator_blocked_post):
+                self.assertEqual(
+                    self.client.post(
+                        curator_blocked_post,
+                        data=json.dumps({"mood_slugs": ["calm"], "prompt": "calm"}),
+                        content_type="application/json",
+                    ).status_code,
+                    403,
+                )
+
+        # 4. Listener B cannot see or mutate Listener A's private meanings, insights, or history
+        self.client.force_login(self.listener_b)
+        b_meanings_html = self.client.get(reverse("music:my_feelings_list")).content.decode("utf-8")
+        self.assertNotIn("Listener A secret diary entry", b_meanings_html)
+        self.assertNotIn("Listener A Private Resonance", b_meanings_html)
+
+        b_insights = self.client.get(reverse("music:sound_profile"))
+        self.assertEqual(b_insights.context["total_saved_meanings"], 0)
+        self.assertEqual(b_insights.context["favorite_count"], 0)
+        self.assertNotIn("Listener A Private Resonance", b_insights.content.decode("utf-8"))
+
+        b_history = self.client.get(reverse("music:listening_history"))
+        self.assertEqual(len(b_history.context["events"]), 0)
+        self.assertNotIn("Listener A Private Resonance", b_history.content.decode("utf-8"))
+
+        # Listener B attempting to delete Listener A's SongFeeling gets 404 and leaves A's record intact
+        del_attempt = self.client.post(reverse("music:song_feeling_delete", args=[feeling_a.pk]))
+        self.assertEqual(del_attempt.status_code, 404)
+        self.assertTrue(SongFeeling.objects.filter(pk=feeling_a.pk).exists())
+
+
+
+
+
+

@@ -2,13 +2,13 @@
 
 - **Repository:** `EmpathTune-Balili-DirkKenji-G1`
 - **Developer:** Dirk Kenji Balili (Group 1)
-- **Tech Stack:** Full-Stack Django 5 (`Django ORM` + `Django Forms` + `Django Templates`) · Supabase PostgreSQL (`psycopg`) · Bootstrap 5.3 (Midnight Indigo Dark Theme)
+- **Tech Stack:** Full-Stack Django 5 (`Django ORM` + `Django Forms` + `Django Views` + Server-Rendered `Django Templates`) · Supabase PostgreSQL (`psycopg`, Session Pooler `5432`) · Midnight Indigo Dark UI (`#101522` / `#182034` / `#6366f1`)
 
 ---
 
 ## 1. Project Overview
 
-**EmpathTune** is a full-stack Django web application backed by Supabase PostgreSQL that connects **Curator-defined emotional music taxonomy** with **Listener-authored personal song meanings**. Rather than organizing tracks only by genre or popularity, EmpathTune allows Curators to maintain a mood-tagged catalog across six core emotional states (`In love`, `Sad / hurt`, `Calm`, `Focused`, `Happy`, `Energized`) while giving Listeners a private space to discover songs by mood and record their own personal feelings, memories, and favorite tracks.
+**EmpathTune** is a full-stack Django web application backed by Supabase PostgreSQL that connects **Curator-defined emotional music taxonomy** with **Listener-authored personal song meanings**, **in-app 30-second audio previews**, **adaptive micro-feedback check-ins**, **English/Taglish conversational mood recommendations**, and **personal Sound Profile insights**. Rather than organizing tracks only by genre or popularity, EmpathTune prioritizes what each song personally means to the individual Listener across six core emotional states (`In love`, `Sad / hurt`, `Calm`, `Focused`, `Happy`, `Energized`).
 
 ---
 
@@ -57,6 +57,24 @@
   - Strictly enforced authentication (`@login_required` / `LoginRequiredMixin`), server-side role guards (`CuratorRequiredMixin`, `ListenerRequiredMixin`), strict owner-only scoping (`listener=request.user`, `ProfileUpdateView.get_object() -> request.user`), `{% csrf_token %}` on every POST form, POST-only deletes (`GET` renders confirmation only), 100% Django ORM (zero raw SQL), and zero `|safe` filters on user inputs.
   - Configured `DJANGO_DEBUG`, `EMPATH_SECRET_KEY`, and optional `DJANGO_ALLOWED_HOSTS` via `.env` (`config/settings.py`), paired with Midnight Indigo custom `templates/404.html`, `templates/403.html`, and standalone context-free `templates/500.html` error pages.
 
+### Increment 4 (Phases 1–4) — In-App Audio Player, Queue & Tracking, Adaptive Mood Chat, & Sound Profile Insights
+
+- **Phase 1: Live Apple Music / iTunes Search & Persistent Midnight Indigo Player (`feature/audio-player-and-search`):**
+  - Extended `Track` with `artwork_url`, `duration_seconds`, `source_provider`, `external_id` (with conditional unique constraint `music_track_unique_provider_external_id`), and `store_url`.
+  - Added timeout-protected stdlib iTunes search service (`music/services/itunes.py`), `GET /music/api/search/`, and atomic `POST /music/api/tracks/import/` enforcing explicit `"Preview provided by Apple Music / iTunes"` attribution + `store_url` links (`target="_blank" rel="noopener noreferrer"`) and never substituting demo audio when `preview_url` is blank.
+  - Added the persistent 3-zone Midnight Indigo bottom player bar (`templates/base.html`, `static/js/player.js`, `static/css/player.css`) with race-safe `selectionId` loading, Play/Pause, Replay, Seek, Mute/Volume, `MediaSession` integration, and `sessionStorage` continuity.
+- **Phase 2: User-Managed `Up Next` Queue & Listening Behavior Tracker (`feature/playback-queue-and-tracking`):**
+  - Added `ListeningEvent` (`play_start`, `meaningful_listen`, `completion`, `early_skip`, `replay`) with composite index + DB `CheckConstraint` and atomic `POST /music/api/listening-events/`.
+  - Upgraded `window.EmpathPlayer` with a user-managed `Up Next` queue drawer (never auto-seeded from unimported external search results) and an actual-listening-time clock (`actualListenedSeconds`, ignoring seek jumps).
+- **Phase 3: Adaptive 10-Second Gentle Check-Ins & English/Taglish Mood Chat (`feature/mood-chat-and-checkins`):**
+  - Added deterministic Python English/Taglish mood parser (`music/services/mood_nlp.py`) handling clause contrast pivots (`but`, `instead`, `pero`, `gusto ko maging`), 24-character lookbehind negations (`don't`, `avoid`, `ayoko`, `huwag`), free-text note signals, and low-confidence clarification prompts—with zero external neural/ML dependencies.
+  - Added personal-meaning-first recommender (`music/services/recommender.py`) ranking `request.user`'s `SongFeeling` moods (`+100`) and notes (`+60`) ahead of catalog moods (`+30`), boosted by favorites (`+20`) and completions/replays (`+12`), penalized by recent early skips (`-40`), and excluding avoided moods.
+  - Added `#gentle-check-in` (`GET /music/api/tracks/<id>/check-in-status/`, `POST /music/api/tracks/<id>/quick-feeling/`) with 10s actual-listen gating, 2-minute global gap, 10-minute **Later** snooze, and uninterrupted playback, plus the **"How are you feeling?"** Mood Chat UI (`POST /music/api/mood-chat/`).
+- **Phase 4: Personal Sound Profile Insights, Listening History & Favorite Toggle (`feature/sound-profile-insights`):**
+  - **Sound Profile Insights (`/music/insights/`):** Summarizes `request.user`'s saved meanings, favorites, meaningful/completed listens, total listening minutes, pure-CSS 6-mood distribution bars, and top resonated tracks.
+  - **Listening History (`/music/history/`):** Owner-scoped paginated (`20`/page) listening log with `?event=` milestone filtering and in-app playback/queue/meaning actions.
+  - **One-Click Favorite Toggle (`POST /music/api/tracks/<id>/toggle-favorite/`):** Atomically creates or flips `SongFeeling.is_favorite` for `request.user`, paired with `?favorites=1` and `?mood=` filter pills on `/music/my-feelings/`.
+
 ---
 
 ## 3. Local Setup & Execution (Windows PowerShell)
@@ -85,7 +103,7 @@
    ```
 
 4. **Configure environment variables (`.env`):**
-   Copy `.env.example` to `.env` and fill in your Supabase PostgreSQL credentials:
+   Copy `.env.example` to `.env` and fill in your **Supabase Session Pooler (`5432`)** credentials:
    ```powershell
    Copy-Item .env.example .env
    ```
@@ -101,24 +119,29 @@
    EMPATH_DB_USER=postgres.your-project-ref
    EMPATH_DB_PASSWORD=your-database-password
    ```
-   > **Database Mode Toggle (`EMPATH_DB_MODE`) & `DJANGO_DEBUG`:** By default (`EMPATH_DB_MODE=postgres` or unset), EmpathTune connects directly to **Supabase PostgreSQL** (`sslmode="require"`). For offline workstation checks or automated test runs when Supabase is unreachable, temporarily set `$env:EMPATH_DB_MODE="local"` in your shell (never commit `db.sqlite3`). Set `DJANGO_DEBUG=0` in `.env` to verify production-like custom `403`/`404`/`500` error pages.
+   > **Supabase Session Pooler (`5432`) & `EMPATH_DB_MODE` Switch (`config/database.py`):**
+   > - **`EMPATH_DB_MODE=postgres` (strict default when unset or blank):** Connects to **Supabase PostgreSQL** with `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15`. Always use **Session Pooler on port `5432`** (or Direct Connection on port `5432`); Supabase Transaction Pooler port `6543`, missing `EMPATH_DB_*` variables, and unreplaced placeholders (`your-project-ref`, `YOUR_ACTUAL_PROJECT_REF`, `your-database-password`) fail fast with `ImproperlyConfigured`.
+   > - **`EMPATH_DB_MODE=local` (offline fallback):** Switches to local SQLite solely for offline workstation checks and unit test runs (`$env:EMPATH_DB_MODE="local"`). Always clear `Env:EMPATH_DB_MODE` afterward and never commit or leave `db.sqlite3` in the working tree.
+   > - **`DJANGO_DEBUG`:** Set `DJANGO_DEBUG=0` in `.env` to verify production-like custom `403`/`404`/`500` error pages.
 
-5. **Apply database migrations (creates tables, constraints, and seeds the 6 core moods):**
+5. **Verify database connectivity and apply migrations (creates tables, constraints, and seeds the 6 core moods):**
    ```powershell
+   python manage.py check --database default
+   python manage.py showmigrations
    python manage.py migrate
    ```
 
 6. **Run system checks and the automated test suite:**
    ```powershell
    python manage.py check
-   python manage.py test --verbosity=2
    ```
-   To run the full test suite offline in an isolated in-memory SQLite test database (without touching Supabase or leaving a `db.sqlite3` file):
+   To run the full test suite offline in an isolated in-memory SQLite test database (without touching live Supabase data or leaving a `db.sqlite3` file):
    ```powershell
    $env:EMPATH_DB_MODE="local"
    python manage.py test --verbosity=2
+   Remove-Item Env:EMPATH_DB_MODE -ErrorAction SilentlyContinue
    ```
-   The automated suite in `music/tests.py` contains **13 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` create/update, invalid `SongFeeling` input & duplicate prevention, login-required redirects, Curator/Listener RBAC, cross-user IDOR `404` protection, POST-only confirmation deletes, invalid URL ID `404` handling, CSRF + custom `403`/`404`/`500` pages, and `User` model/profile isolation.
+   The automated suite contains **45 tests** across `music/tests.py` (**31 Django `TestCase` methods** covering mood seeding, Curator CRUD, invalid Track input & `preview_url` scheme rejection, Listener `SongFeeling` CRUD & duplicate prevention, login-required & RBAC guards, cross-user IDOR `404` isolation, POST-only deletes, custom `403`/`404`/`500` pages, mocked iTunes search & track import deduplication, `ListeningEvent` constraints & telemetry API, English/Taglish NLP intent parsing, personal-meaning recommender ranking, gentle check-in & Mood Chat APIs, Sound Profile insights, paginated Listening History, one-click favorite toggling, and end-to-end Listener lifecycle + cross-role security audits), `dashboard/tests.py` (**3 `TestCase` methods**), and `config/tests.py` (**11 `SimpleTestCase` methods** covering `EMPATH_DB_MODE`, port `6543` rejection, credential validation, and Render WhiteNoise/HTTPS production settings).
 
 7. **Start the Django development server:**
    ```powershell
@@ -128,7 +151,47 @@
 
 ---
 
-## 4. Gitflow Branching Structure
+## 4. Deploying to Render
+
+EmpathTune is configured for production deployment as a **Render Web Service** (Python runtime) backed by **Supabase PostgreSQL (Session Pooler on port `5432`)**, **Gunicorn**, and **WhiteNoise** (`CompressedStaticFilesStorage`).
+
+### Build & Start Commands
+
+Configure the following commands in your Render Web Service settings:
+
+- **Build Command:**
+  ```bash
+  pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate
+  ```
+- **Start Command:**
+  ```bash
+  gunicorn config.wsgi:application
+  ```
+
+### Render Production Environment Variables
+
+In **Render Dashboard -> Your Web Service -> Environment**, configure:
+
+| Variable | Production Value / Description |
+| :--- | :--- |
+| `EMPATH_SECRET_KEY` | Strong cryptographically random secret key (never commit or reuse dev key) |
+| `DJANGO_DEBUG` | `0` (disables debug tracebacks and enables `SESSION_COOKIE_SECURE` & `CSRF_COOKIE_SECURE`) |
+| `EMPATH_DB_MODE` | `postgres` (connects to Supabase PostgreSQL with `sslmode="require"` and `CONN_HEALTH_CHECKS=True`) |
+| `EMPATH_DB_HOST` | Supabase Session Pooler host (e.g., `aws-0-ap-southeast-1.pooler.supabase.com`) |
+| `EMPATH_DB_PORT` | `5432` (**Session Pooler**; Transaction Pooler `6543` is rejected at startup) |
+| `EMPATH_DB_NAME` | `postgres` |
+| `EMPATH_DB_USER` | `postgres.<your-supabase-project-ref>` |
+| `EMPATH_DB_PASSWORD` | Your Supabase database password |
+| `DJANGO_ALLOWED_HOSTS` | *(Optional)* Comma-separated custom domains (`RENDER_EXTERNAL_HOSTNAME` is added automatically) |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | *(Optional)* Comma-separated custom `https://` origins (`https://<RENDER_EXTERNAL_HOSTNAME>` is added automatically) |
+
+> **Automatic Render HTTPS & Static Asset Handling (`config/settings.py`):**
+> - Render automatically injects `RENDER_EXTERNAL_HOSTNAME`, which `config/settings.py` appends to `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` (`https://<RENDER_EXTERNAL_HOSTNAME>`) so login, signup, and CRUD `POST` forms work over HTTPS without `403` CSRF errors.
+> - `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")` trusts Render's TLS-terminating reverse proxy, while `WhiteNoiseMiddleware` and `CompressedStaticFilesStorage` serve collected static assets directly from `STATIC_ROOT` (`staticfiles/`).
+
+---
+
+## 5. Gitflow Branching Structure
 
 This repository strictly follows the Gitflow workflow across **PD1**, **PD2**, and **PD3** (all merged branches are preserved for grading inspection):
 
@@ -137,7 +200,15 @@ This repository strictly follows the Gitflow workflow across **PD1**, **PD2**, a
 - **PD2 Feature Branches:**
   - `feature/mood-catalog-management` — Curator `MoodTag` + `Track` CRUD, 6-mood seed migration, and live Curator dashboard (merged into `develop` via **PR #1**).
   - `feature/personal-song-meanings` — `SongFeeling` model, Listener discovery, owner-scoped CRUD, and live Listener dashboard (merged into `develop` via **PR #2**).
-- **PD3 Hardening Branches:**
+- **PD3 Hardening & Deployment Branches:**
   - `fix/pd2-outstanding-issues` — Resolved PD2 audit items (`ISS-01`, `ISS-02`), updated `AGENTS.md`, hardened model validators/constraints/`on_delete`, enforced `transaction.atomic()`/`get_object_or_404`, and added `select_related`/`prefetch_related` query optimization (merged into `develop` via **PR #3**).
   - `hardening/validation-and-access-control` — Server-side form/view validation hardening, role & IDOR guards, CSRF/POST-only/ORM/XSS hygiene audit, `.env`-driven `DEBUG`/`ALLOWED_HOSTS`, and custom Midnight Indigo `403`/`404`/`500` pages (merged into `develop` via **PR #4**).
-  - `test/core-feature-tests` — 13 automated Django `TestCase` tests (`music/tests.py`), updated `README.md`, and PD3 hardening report evidence (`docs/PD3_HARDENING_NOTES.md`).
+  - `test/core-feature-tests` — 13 automated Django `TestCase` tests (`music/tests.py`), updated `README.md`, and PD3 hardening report evidence (`docs/PD3_HARDENING_NOTES.md`) (merged into `develop` via **PR #5**).
+  - `chore/supabase-connection-setup` — Hardened Supabase Session Pooler (`5432`) configuration & fail-fast `EMPATH_DB_*` validation (`config/database.py`, `config/settings.py`), database config unit tests (`config/tests.py`), and verified live Supabase PostgreSQL migrations (merged into `develop` via **PR #7**).
+  - `chore/render-deployment-setup` — Production deployment setup for Render (`gunicorn`, `whitenoise`, `RENDER_EXTERNAL_HOSTNAME` host/CSRF auto-configuration, proxy SSL & secure cookie flags, `STATIC_ROOT` + guarded `STATICFILES_DIRS` + `CompressedStaticFilesStorage`, and Render production config unit tests) (merged into `develop` via **PR #8**).
+- **Increment 4 Feature Branches (Branched from `develop` while `main` remains frozen):**
+  - `feature/audio-player-and-search` — Extended `Track` external metadata, Apple Music / iTunes 30-second preview search & import endpoints, and persistent Midnight Indigo bottom player bar (merged into `develop` via **PR #10**).
+  - `feature/playback-queue-and-tracking` — User-managed `Up Next` queue drawer, `ListeningEvent` model/migration/API, and Listener Dashboard activity log (merged into `develop` via **PR #11**).
+  - `feature/mood-chat-and-checkins` — Deterministic English/Taglish mood NLP, personal-meaning-first recommender, 10-second `#gentle-check-in` card, and conversational Mood Chat UI (merged into `develop` via **PR #13**).
+  - `feature/sound-profile-insights` — Personal Sound Profile Insights (`/music/insights/`), paginated Listening History (`/music/history/`), atomic one-click favorite toggle (`POST /music/api/tracks/<id>/toggle-favorite/`), and conflict-free UI polish (merged into `develop` via **PR #14**).
+  - `chore/final-qa-and-release-readiness` — End-to-end Listener lifecycle & cross-role security integration tests, cold-start & external link audit, and `docs/RELEASE_QA_CHECKLIST.md` walkthrough guide.

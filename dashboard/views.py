@@ -8,7 +8,7 @@ from django.urls import reverse_lazy
 from django.views.generic.edit import UpdateView
 from accounts.forms import UserProfileForm
 from accounts.models import User
-from music.models import MoodTag, SongFeeling, Track
+from music.models import ListeningEvent, MoodTag, SongFeeling, Track
 
 
 @login_required
@@ -21,7 +21,7 @@ def dashboard_router(request):
 
 @login_required
 def listener_dashboard(request):
-    """Listener-only space with personal mood preferences and saved song meanings."""
+    """Listener-only space with personal mood preferences, saved song meanings, and listening activity."""
     if request.user.role != "listener" and not request.user.is_superuser:
         messages.error(request, "Access denied: Curators cannot access the personal Listener workspace.")
         return redirect("dashboard:curator")
@@ -31,10 +31,17 @@ def listener_dashboard(request):
         .select_related("track", "listener")
         .prefetch_related("moods", "track__moods")
     )
+    user_events_qs = ListeningEvent.objects.filter(listener=request.user).select_related("track")
+
     saved_meanings_count = user_feelings_qs.count()
     favorites_count = user_feelings_qs.filter(is_favorite=True).count()
+    meaningful_listens_count = user_events_qs.filter(
+        event_type=ListeningEvent.EventType.MEANINGFUL_LISTEN
+    ).count()
+    total_events_count = user_events_qs.count()
     available_tracks_count = Track.objects.count()
     recent_feelings = user_feelings_qs[:5]
+    recent_listening_events = user_events_qs[:6]
     mood_tags = MoodTag.objects.all()
 
     context = {
@@ -42,12 +49,16 @@ def listener_dashboard(request):
         "listener_stats": {
             "saved_meanings_count": saved_meanings_count,
             "favorites_count": favorites_count,
+            "meaningful_listens_count": meaningful_listens_count,
+            "total_events_count": total_events_count,
             "available_tracks_count": available_tracks_count,
         },
         "saved_meanings_count": saved_meanings_count,
         "favorites_count": favorites_count,
+        "meaningful_listens_count": meaningful_listens_count,
         "available_tracks_count": available_tracks_count,
         "recent_feelings": recent_feelings,
+        "recent_listening_events": recent_listening_events,
         "mood_tags": mood_tags,
     }
     return render(request, "dashboard/listener_dashboard.html", context)

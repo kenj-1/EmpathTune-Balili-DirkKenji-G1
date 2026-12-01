@@ -262,3 +262,404 @@
 - `manage.py check`: 0 issues under both `EMPATH_DB_MODE=postgres` and `EMPATH_DB_MODE=local`.
 - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2`: `Ran 13 tests in 21.249s` — `OK` (13/13 passing).
 - Confirmed `db.sqlite3` does not exist after test run; `.env` untouched; all Git operations left unstaged for manual commit.
+
+---
+
+## Entry 9 — Supabase PostgreSQL Connection Hardening & Live Migration Verification
+
+- **Date:** 2026-11-29
+- **Branch:** `chore/supabase-connection-setup` (branched from `develop` at `534dabe`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Audit and harden Supabase PostgreSQL connection settings (`EMPATH_DB_MODE` default to `postgres`, Session Pooler `5432` enforcement / port `6543` rejection, missing/placeholder `EMPATH_DB_*` fail-fast validation, `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout`), verify live Supabase PostgreSQL connectivity and migrations (including the 6 seeded core `MoodTag` rows) without exposing secrets, add unit tests for database configuration validation, and update `.env.example`, `README.md`, `docs/project-context.md`, and `docs/ai-work-log.md`.
+
+### Deliverables Implemented
+1. **Hardened Database Configuration (`config/database.py`, `config/settings.py`, `.gitignore`):**
+   - Created `config/database.py` (`resolve_db_mode`, `build_databases`) and wired `DB_MODE` and `DATABASES` in `config/settings.py`.
+   - Enforced `EMPATH_DB_MODE` strictly defaulting to `"postgres"` when unset or blank while keeping `"local"` SQLite fallback working cleanly without requiring live Supabase credentials.
+   - Added fail-fast `ImproperlyConfigured` validation rejecting Supabase Transaction Pooler port `6543` (directing to Session Pooler `5432` or Direct Connection), invalid port numbers, missing required `EMPATH_DB_*` variables (`EMPATH_DB_HOST`, `EMPATH_DB_NAME`, `EMPATH_DB_USER`, `EMPATH_DB_PASSWORD`), and template placeholders (`your-project-ref`, `YOUR_ACTUAL_PROJECT_REF`, `your-database-password`) without echoing secret values.
+   - Configured `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, and `connect_timeout=15` for PostgreSQL, and ensured `.gitignore` excludes `.env`, `.venv/`, `*.sqlite3`, and `db.sqlite3`.
+2. **Live Supabase PostgreSQL Verification & Migrations (Secret-Free):**
+   - Verified `py manage.py check --database default` succeeded (`0 issues`) against live Supabase PostgreSQL.
+   - Applied pending `accounts.0002` and `music.0001`..`0004` migrations cleanly to live Supabase PostgreSQL via `py manage.py migrate` and confirmed all migrations are `[X]` via `py manage.py showmigrations`.
+   - Confirmed via a secret-free Django ORM check that `settings.DB_MODE == "postgres"`, `connection.vendor == "postgresql"`, and all 6 canonical `MoodTag` rows (`calm`, `energy`, `focus`, `happy`, `love`, `sad`) exist in Supabase PostgreSQL.
+3. **Database Configuration Unit Tests (`config/tests.py`):**
+   - Added 8 `SimpleTestCase` unit tests covering `EMPATH_DB_MODE` default (`postgres`) vs `local`, port `5432` default, port `6543` transaction pooler rejection, invalid port rejection, missing `EMPATH_DB_*` variable detection, and placeholder credential detection without requiring live network credentials.
+4. **Documentation Updates (`.env.example`, `README.md`, `docs/project-context.md`):**
+   - Documented Supabase Session Pooler (`5432`) setup, port `6543` exclusion, fail-fast validation, and `EMPATH_DB_MODE` usage across `.env.example`, `README.md`, and `docs/project-context.md`.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `.gitignore`
+- `.env.example`
+- `config/database.py` (new)
+- `config/settings.py`
+- `config/tests.py` (new)
+- `README.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Secret Hygiene Confirmation
+- `.\.venv\Scripts\Activate.ps1; py manage.py check --database default`: `System check identified no issues (0 silenced).`
+- `.\.venv\Scripts\Activate.ps1; py manage.py migrate` & `py manage.py showmigrations`: Applied `accounts.0002`, `music.0001`, `music.0002`, `music.0003`, and `music.0004` cleanly on Supabase PostgreSQL; all migrations `[X]`.
+- Secret-free vendor & seed check (`py manage.py shell -c ...`): `{'db_mode': 'postgres', 'vendor': 'postgresql', 'mood_count': 6, 'moods': [('calm', 'Calm'), ('energy', 'Energized'), ('focus', 'Focused'), ('happy', 'Happy'), ('love', 'In love'), ('sad', 'Sad / hurt')]}`.
+- Offline test suite (`.\.venv\Scripts\Activate.ps1; $env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` followed by `Remove-Item Env:EMPATH_DB_MODE`): `Ran 21 tests in 4.951s — OK` (`13` in `music.tests` + `8` in `config.tests`).
+- **Zero `.env` / Secret Exposure:** `.env` was never read, printed, logged, or modified; zero passwords, project refs, or `SECRET_KEY` values appeared in code, terminal output, or logs; `db.sqlite3` does not exist; and no `git add`, `git commit`, or `git push` commands were executed.
+
+---
+
+## Entry 10 — Render Production Deployment Setup (Gunicorn, WhiteNoise, HTTPS/CSRF, & Static Assets)
+
+- **Date:** 2026-11-29
+- **Branch:** `chore/render-deployment-setup` (branched from `develop` at `b66e48a`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Add `gunicorn` and `whitenoise` to `requirements.txt` and install into `.venv`; configure `RENDER_EXTERNAL_HOSTNAME` (`ALLOWED_HOSTS` + `CSRF_TRUSTED_ORIGINS`), proxy SSL/cookie security, `WhiteNoiseMiddleware`, `STATIC_ROOT`, guarded `STATICFILES_DIRS`, and `CompressedStaticFilesStorage` in `config/settings.py` while keeping `EMPATH_DB_MODE` strictly defaulting to `postgres` (`5432`); ignore `staticfiles/` in `.gitignore`; add Render production configuration unit tests in `config/tests.py` and verify `collectstatic` + full test suite; and document Render deployment across `.env.example`, `README.md`, `docs/project-context.md`, and `docs/ai-work-log.md`.
+
+### Deliverables Implemented
+1. **Production Web Server & Static Asset Packages (`requirements.txt`):**
+   - Added `gunicorn>=22.0` and `whitenoise>=6.7` alongside `Django>=5.0,<5.3`, `psycopg[binary]>=3.1`, and `python-dotenv>=1.0`, and installed both into the active `.venv` (`gunicorn 27.0.1`, `whitenoise 6.12.0`).
+2. **Render Hosting, HTTPS/CSRF, & WhiteNoise Configuration (`config/settings.py`):**
+   - Implemented `build_allowed_hosts()` combining `127.0.0.1`, `localhost`, comma-separated `DJANGO_ALLOWED_HOSTS`, and Render's `RENDER_EXTERNAL_HOSTNAME`.
+   - Implemented `build_csrf_trusted_origins()` automatically populating `https://<RENDER_EXTERNAL_HOSTNAME>` plus optional comma-separated `DJANGO_CSRF_TRUSTED_ORIGINS` so login, signup, and CRUD `POST` forms work over HTTPS on Render without `403` CSRF errors.
+   - Configured `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`, `SESSION_COOKIE_SECURE = not DEBUG`, and `CSRF_COOKIE_SECURE = not DEBUG`.
+   - Added `"whitenoise.middleware.WhiteNoiseMiddleware"` immediately after `"django.middleware.security.SecurityMiddleware"`, set `STATIC_ROOT = BASE_DIR / "staticfiles"`, guarded `STATICFILES_DIRS` via `build_staticfiles_dirs(BASE_DIR)` so `collectstatic` never fails or warns if `static/` is absent, and configured `STORAGES["staticfiles"]["BACKEND"] = "whitenoise.storage.CompressedStaticFilesStorage"`.
+   - Preserved `EMPATH_DB_MODE` strictly defaulting to `"postgres"` (Supabase PostgreSQL Session Pooler on port `5432`).
+3. **Repository Hygiene & Render Production Unit Tests (`.gitignore`, `config/tests.py`):**
+   - Added `staticfiles/` to `.gitignore` alongside `.env` and `db.sqlite3`.
+   - Added `RenderProductionSettingsTests` (`3` `SimpleTestCase` methods in `config/tests.py`) verifying `RENDER_EXTERNAL_HOSTNAME` population of `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS`, proxy SSL & cookie flags, `WhiteNoiseMiddleware` placement immediately after `SecurityMiddleware`, `STATIC_ROOT`, guarded `STATICFILES_DIRS`, and `CompressedStaticFilesStorage`.
+4. **Render Deployment Documentation (`.env.example`, `README.md`, `docs/project-context.md`):**
+   - Documented Render production environment variables (`EMPATH_SECRET_KEY`, `DJANGO_DEBUG=0`, `EMPATH_DB_MODE=postgres`, `EMPATH_DB_HOST`, `EMPATH_DB_PORT=5432`, `EMPATH_DB_NAME`, `EMPATH_DB_USER`, `EMPATH_DB_PASSWORD`) and optional `DJANGO_CSRF_TRUSTED_ORIGINS` in `.env.example`.
+   - Added Section `4. Deploying to Render` to `README.md` with the exact Build Command (`pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`), Start Command (`gunicorn config.wsgi:application`), and environment variable reference table, and updated `docs/project-context.md`.
+
+### Changed Files (Unstaged for Manual Commit)
+- `.gitignore`
+- `.env.example`
+- `requirements.txt`
+- `config/settings.py`
+- `config/tests.py`
+- `README.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Secret Hygiene Confirmation
+- `.\.venv\Scripts\Activate.ps1; py manage.py check`: `System check identified no issues (0 silenced).`
+- `.\.venv\Scripts\Activate.ps1; py manage.py collectstatic --noinput` (followed by `Remove-Item -Recurse -Force staticfiles`): `127 static files copied ... 127 post-processed` with zero manifest or missing-directory errors.
+- `.\.venv\Scripts\Activate.ps1; $env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (followed by `Remove-Item Env:EMPATH_DB_MODE` and cleanup verification): `Ran 24 tests in 5.880s — OK` (`13` in `music.tests` + `11` in `config.tests`); also verified `24/24` passing under `DJANGO_DEBUG=0`.
+- **Clean Working Tree & Zero Secret Exposure:** Confirmed `staticfiles/` and `db.sqlite3` do not exist; `.env` was never read, printed, logged, or modified; and no `git add`, `git commit`, or `git push` commands were executed.
+
+
+---
+
+## Entry 11 — Active Branch Policy (`main` Frozen, `develop` Integration) & Manual Git Workflow Update
+
+- **Date:** 2026-11-29
+- **Branch:** `develop` (at `e85609d`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Update `AGENTS.md` and `docs/project-context.md` to record the active workflow rules: `main` is frozen until explicit instructor release approval, `develop` is the active integration and testing branch for all upcoming PRs (preserving all merged branches), preserve the required stack (Python, Django, PostgreSQL, Supabase Session Pooler on port `5432`, and Tailwind CSS in server-rendered Django templates), and leave all Git staging, committing, and pushing to manual developer execution.
+
+### Deliverables Implemented
+1. **`AGENTS.md`:**
+   - Updated Section 2 to codify the required stack (**Python**, **Django**, **PostgreSQL** via **Supabase Session Pooler on port `5432`**, and **Tailwind CSS** in server-rendered Django templates) and Section 3 to include `staticfiles/` in `.gitignore` tracking rules.
+   - Updated Section 4 to codify that **`main` is frozen** (no direct commits and no PRs opened or merged into `main` until explicit instructor approval), **`develop` is the active integration and testing branch** (all upcoming fixes, test cases, and adjustments branch from `develop` and merge back via PR while preserving all merged branches), and **coding agents must NOT run `git add`, `git commit`, or `git push`** (all Git operations left to manual developer execution).
+2. **`docs/project-context.md`:**
+   - Updated top-level architecture/stack and active Gitflow policy summary bullets.
+   - Added Section `5. Active Workflow, Branch Freeze & Manual Commit Policy` recording the frozen `main` rule, active `develop` integration/testing branch policy, required stack, and manual Git commit rule.
+
+### Changed Files (Unstaged for Manual Commit)
+- `AGENTS.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Secret Hygiene Confirmation
+- Confirmed `docs/ai-work-log.md` remained strictly append-only (Entries 1–10 untouched).
+- Confirmed `.env` was never read, printed, logged, or modified, and no `git add`, `git commit`, or `git push` commands were executed.
+
+
+---
+
+## Entry 12 — Phase 1A: Track Metadata Upgrade & Live Music Search Service
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/audio-player-and-search` (branched from `develop` at `ea3440f`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Extend `music.models.Track` with backward-compatible optional metadata fields (`artwork_url`, `duration_seconds`, `source_provider`, `external_id`, `store_url`) and generate migration `music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py`; implement timeout-protected stdlib iTunes Search API service (`music/services/itunes.py`) with normalized 30-second preview & store attribution metadata; add authenticated `/music/api/search/` GET JSON endpoint and atomic `/music/api/tracks/import/` POST endpoint (`music/views.py`, `music/urls.py`); and add mocked unit tests in `music/tests.py`.
+
+### Deliverables Implemented
+1. **Backward-Compatible `Track` Metadata & Migration (`music/models.py`, `music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py`):**
+   - Added `artwork_url` (`URLField` with `http`/`https` validator), `duration_seconds` (`PositiveIntegerField(default=30)`), `source_provider` (`CharField(max_length=30, default="curator")`), `external_id` (`CharField(max_length=120, blank=True, default="")`), and `store_url` (`URLField` with `http`/`https` validator).
+   - Added conditional `UniqueConstraint` (`music_track_unique_provider_external_id`) on `("source_provider", "external_id")` when `external_id != ""` so external tracks never duplicate while Curator tracks with empty `external_id` remain unrestricted.
+   - Added `safe_artwork_url`, `safe_store_url`, and `provider_attribution` helpers enforcing strict `http`/`https` schemes and Apple Music / iTunes attribution copy.
+2. **Stdlib Apple iTunes Search Service (`music/services/__init__.py`, `music/services/itunes.py`):**
+   - Implemented timeout-protected `search_itunes_tracks(query, limit=12, country="PH")` using `urllib.request`, `urllib.parse`, and `json` with zero external package dependencies.
+   - Normalized track items to `external_id`, `title`, `artist`, `album`, `genre`, `artwork_url`, `preview_url`, `duration_seconds` (30s promotional preview cap), `store_url`, `source_provider="itunes"`, and `attribution="Preview provided by Apple Music / iTunes"`.
+   - Enforced provider capability guardrails: never substitutes demo audio when `previewUrl` is absent, requires a valid `store_url` before exposing `preview_url`, skips HTTP calls on empty queries, and returns graceful structured error envelopes on network timeouts or invalid upstream responses.
+3. **Authenticated Search & Atomic Track Import Endpoints (`music/views.py`, `music/urls.py`):**
+   - Added `@login_required` GET `/music/api/search/?q=<term>` returning normalized JSON (`results`, `count`, `provider`, `status`, `message`) enriched with `catalog_track_id` and `feeling_url` when already in the local catalog.
+   - Added `import_external_track()` and `@login_required` POST `/music/api/tracks/import/` wrapped in `transaction.atomic()` (`select_for_update` + savepoint `IntegrityError` fallback) to validate URLs/attribution and get-or-create a single canonical `Track` so Listeners can attach `SongFeeling` entries to searched tracks seamlessly.
+4. **Mocked Unit Tests (`music/tests.py`) & Context Update (`docs/project-context.md`):**
+   - Added `LiveMusicSearchAndImportTests` (`3` mocked `TestCase` methods; zero live external HTTP calls) covering login enforcement, normalized iTunes JSON & attribution rules, empty query & upstream timeout/error handling, and duplicate-free external track import + `SongFeeling` attachment.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/models.py`
+- `music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py` (new)
+- `music/services/__init__.py` (new)
+- `music/services/itunes.py` (new)
+- `music/views.py`
+- `music/urls.py`
+- `music/tests.py`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 27 tests in 11.071s — OK`** (`16` in `music.tests` + `11` in `config.tests`; `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/models.py music/migrations/0005_track_artwork_url_track_duration_seconds_and_more.py music/services/__init__.py music/services/itunes.py music/views.py music/urls.py music/tests.py docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add Track external metadata fields, iTunes search service, and search/import API endpoints"`
+
+
+---
+
+## Entry 13 — Phase 1B: Persistent Midnight Indigo Audio Player & Live Search UI
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/audio-player-and-search` (at `1c5daaf`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Create Midnight Indigo persistent bottom player stylesheet (`static/css/player.css`) and coordinated single-element browser audio controller (`static/js/player.js`); wire the authenticated persistent player bar into `templates/base.html`; replace raw external `preview_url` redirects with in-app `[data-play-track]` buttons or `Preview unavailable` badges across `templates/music/*.html` and `templates/dashboard/listener_dashboard.html`; add Live Music Search & one-click external track import + `SongFeeling` redirection to `templates/music/track_discover.html`; and add automated template/view tests in `music/tests.py`.
+
+### Deliverables Implemented
+1. **Midnight Indigo Persistent Player Stylesheet (`static/css/player.css`):**
+   - Styled fixed bottom player bar (`#101522` base / `#182034` surface, `rgba(148, 163, 184, 0.2)` top border, `#6366f1` indigo controls and range sliders, responsive desktop/mobile layout) with `body.has-empath-player` safe bottom padding (`6.5rem` desktop / `9.25rem` mobile).
+   - Added styles for `[data-play-track]` active highlights, `.empath-preview-unavailable` badges, quick-search chips, accessible live-search status banner, and result cards.
+2. **Coordinated Single-Element Audio Controller (`static/js/player.js`):**
+   - Implemented `window.EmpathPlayer` managing a single shared `<audio id="empath-audio" preload="none">` element with monotonic `selectionId` protection, `loadedmetadata` duration gating, Play/Pause, Replay from `0:00`, Seek scrubbing, Mute toggle, Volume slider, `navigator.mediaSession` integration, and `sessionStorage` state persistence across Django page navigations.
+   - Enforced provider capability guardrails: never substitutes demo audio on missing/broken `preview_url`, handles `NotAllowedError`/`AbortError`/`error` cleanly, and displays `"Preview provided by Apple Music / iTunes"` + `"Open in Apple Music ↗"` (`target="_blank" rel="noopener noreferrer"`) when `provider === "itunes"` or `storeUrl` is set.
+3. **Persistent Player Bar & In-App Playback Wiring (`templates/base.html`, `templates/music/*.html`, `templates/dashboard/listener_dashboard.html`):**
+   - Wired `{% load static %}`, `static/css/player.css`, `body.has-empath-player`, `<section id="empath-player-bar" role="region" aria-label="Music preview player">`, and `<script src="{% static 'js/player.js' %}" defer></script>` for authenticated users in `templates/base.html`.
+   - Replaced raw external `preview_url` redirects with inline `type="button"` `[data-play-track]` controls (or `Preview unavailable` badges when `preview_url` is blank) across `track_discover.html`, `my_feelings_list.html`, `song_feeling_form.html`, `curator_track_list.html`, and `listener_dashboard.html`.
+   - Added the **Live Music Search** section to `templates/music/track_discover.html` (`GET /music/api/search/?q=`, quick-search chips `Taylor Swift`, `The Weeknd`, `Laufey`, `Cup of Joe`, `role="status"` banner, in-app `▶ Play Preview`, and CSRF-protected `POST /music/api/tracks/import/` `+ Add Feeling` flow redirecting directly to `song_feeling_upsert`).
+4. **Automated Template & View Tests (`music/tests.py`) & Context Update (`docs/project-context.md`):**
+   - Added `test_discover_and_views_render_persistent_player_live_search_and_in_app_buttons` verifying the player bar, `player.js`, live search container & chips, `[data-play-track]` buttons, `Preview unavailable` badges, and zero raw external `preview_url` anchor redirects across Listener and Curator views.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `static/css/player.css` (new)
+- `static/js/player.js` (new)
+- `templates/base.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/song_feeling_form.html`
+- `templates/music/curator_track_list.html`
+- `templates/dashboard/listener_dashboard.html`
+- `music/tests.py`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `129 static files copied ... 129 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 28 tests in 8.972s — OK`** (`17` in `music.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add static/css/player.css static/js/player.js templates/base.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/song_feeling_form.html templates/music/curator_track_list.html templates/dashboard/listener_dashboard.html music/tests.py docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add persistent Midnight Indigo audio player and live music search UI"`
+
+
+---
+
+## Entry 14 — Phase 2: User-Managed Playback Queue & Listening Behavior Tracker (WBS 1.2.2 & 1.3.1)
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/playback-queue-and-tracking` (branched from `develop` at `bbddfa1`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Add `ListeningEvent` model (`play_start`, `meaningful_listen`, `completion`, `early_skip`, `replay`) with index + `CheckConstraint` and generate migration `music/migrations/0006_listeningevent.py`; add authenticated atomic `POST /music/api/listening-events/` endpoint (`music/views.py`, `music/urls.py`); upgrade `static/js/player.js`, `static/css/player.css`, and `templates/base.html` with a user-managed `sessionStorage` **Up Next** queue (`enqueueTrack`, `removeFromQueue`, `moveQueueItem`, `clearQueue`, `playNext`, `playPrevious`, slide-up panel, autoplay toggle) and actual-listening-time behavior tracker; add `+ Queue` / `Play Next` controls across templates; surface recent listening activity on `listener_dashboard`; and add automated tests in `music/tests.py` and `dashboard/tests.py`.
+
+### Deliverables Implemented
+1. **`ListeningEvent` Model & Migration (`music/models.py`, `music/admin.py`, `music/migrations/0006_listeningevent.py`):**
+   - Added `ListeningEvent` (`listener` FK, `track` FK, `event_type` with `EventType.choices` supporting `play_start`, `meaningful_listen`, `completion`, `early_skip`, and `replay`, `listened_seconds` `PositiveIntegerField(default=0)`, `created_at` `db_index=True`).
+   - Enforced `ordering = ["-created_at", "-id"]`, composite index `music_listen_user_created_idx` (`["listener", "-created_at"]`), and database `CheckConstraint` `music_listeningevent_valid_event_type`, and registered `ListeningEventAdmin`.
+2. **Authenticated Listening Event Endpoint (`music/views.py`, `music/urls.py`):**
+   - Added `@login_required` `@require_POST` `POST /music/api/listening-events/` wrapped in `transaction.atomic()` using `get_object_or_404(Track, pk=track_id)`, validating `event_type` against `ListeningEvent.VALID_EVENT_TYPES`, clamping `listened_seconds` to `0..3600`, and returning `201 Created` JSON (`id`, `event_type`, `listened_seconds`, `track_id`).
+3. **User-Managed `Up Next` Queue & Actual-Listening Clock (`static/js/player.js`, `static/css/player.css`, `templates/base.html`):**
+   - Upgraded the 3-zone Midnight Indigo player bar with **Previous (`⏮`)**, **Next (`⏭`)**, **Up Next (`☰` + count badge)**, numeric volume `%`, and a dismissible slide-up **Up Next** queue panel (`role="region" aria-label="Up Next queue"`) featuring an **Autoplay queued tracks** toggle (`checked` by default), reorder (`↑`/`↓`), remove (`×`), and clear actions.
+   - Exposed `enqueueTrack(trackData, { next = false })`, `removeFromQueue`, `moveQueueItem`, `clearQueue`, `playNext`, and `playPrevious` backed by `sessionStorage` (capped at `50` items, deduplicated by track `id`/`previewUrl`, never auto-seeded from search results).
+   - Implemented `actualListenedSeconds` accumulation strictly while `!audio.paused && !audio.ended && !audio.seeking` (ignoring seek jumps) and once-per-playback-session reporting of `play_start`, `meaningful_listen` (`>= 10s`), `completion` (`ended` or `>= duration * 0.85`), `early_skip` (`< 8s` before completion on Next), and `replay` (silently skipping unimported search tracks without a database `id`).
+4. **Template Queue Actions, Listener Dashboard Activity, & Automated Tests (`templates/music/*.html`, `dashboard/views.py`, `templates/dashboard/listener_dashboard.html`, `music/tests.py`, `dashboard/tests.py`):**
+   - Added `data-track-id` and `Play Next` / `+ Queue` controls across `track_discover.html` (including Live Search import-and-queue via `POST /music/api/tracks/import/`), `my_feelings_list.html`, `song_feeling_form.html`, `curator_track_list.html`, and `listener_dashboard.html`.
+   - Surfaced `Meaningful Listens` count and `select_related("track")` **Recent Listening Activity** on `listener_dashboard.html`.
+   - Added 3 test methods in `music/tests.py` (`ListeningEventAndQueueTests`) and 1 test method in `dashboard/tests.py` (`ListenerDashboardListeningActivityTests`).
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/models.py`
+- `music/admin.py`
+- `music/migrations/0006_listeningevent.py` (new)
+- `music/views.py`
+- `music/urls.py`
+- `dashboard/views.py`
+- `static/css/player.css`
+- `static/js/player.js`
+- `templates/base.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/song_feeling_form.html`
+- `templates/music/curator_track_list.html`
+- `templates/dashboard/listener_dashboard.html`
+- `music/tests.py`
+- `dashboard/tests.py`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `129 static files copied ... 129 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 32 tests in 9.536s — OK`** (`20` in `music.tests` + `1` in `dashboard.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/models.py music/admin.py music/migrations/0006_listeningevent.py music/views.py music/urls.py dashboard/views.py static/css/player.css static/js/player.js templates/base.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/song_feeling_form.html templates/music/curator_track_list.html templates/dashboard/listener_dashboard.html music/tests.py dashboard/tests.py docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add user-managed playback queue, ListeningEvent tracking, and dashboard listening activity"`
+
+
+---
+
+## Entry 15 — Phase 3: Adaptive Micro-Feedback Check-Ins & English/Taglish Mood Chat (WBS 1.3.2 & 1.4.2–1.4.3)
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/mood-chat-and-checkins` (branched from `develop` at `9659a71`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Build deterministic English/Taglish mood intent & note association parser (`music/services/mood_nlp.py`); build personal-meaning-first recommendation engine (`music/services/recommender.py`); add authenticated micro-feedback check-in status, quick-feeling upsert, and mood-chat endpoints (`music/views.py`, `music/urls.py`); integrate the non-intrusive `#gentle-check-in` card with cooldown/snooze rules into `templates/base.html`, `static/js/player.js`, and `static/css/player.css`; add the conversational **"How are you feeling?"** Mood Chat UI to `templates/dashboard/listener_dashboard.html` and `templates/music/track_discover.html`; and add automated tests in `music/tests.py` and `dashboard/tests.py`.
+
+### Deliverables Implemented
+1. **Deterministic English/Taglish Mood Intent Parser (`music/services/mood_nlp.py`):**
+   - Implemented pure-Python `interpret_listening_intent(prompt_text)` (zero external ML/neural dependencies) with clause splitting across English and Taglish contrast/desire pivots (`but`, `instead`, `however`, `yet`, `though`, `help me`, `want to feel`, `need to feel`, `make me`, `music to`, `pero`, `kaso`, `gusto kong`, `gusto ko maging`), 24-character lookbehind negation handling (`not`, `no`, `don't`, `dont`, `isn't`, `isnt`, `without`, `avoid`, `less`, `ayoko`, `huwag`, `wag`) into `avoided_moods` with later-clause positive superseding, canonical mood mapping (`love`, `sad`, `calm`, `focus`, `happy`, `energy`), `energy` (`low`/`medium`/`high`), `activity`, `confidence`, and `needs_clarification=True` + follow-up choices on empty or vague prompts.
+   - Implemented `score_note_mood_associations(note_text)` to extract positive mood associations from `SongFeeling.note` entries while ignoring negated mood words.
+2. **Personal-Meaning-First Recommendation Engine (`music/services/recommender.py`, `music/services/__init__.py`):**
+   - Implemented `recommend_tracks_for_user(user, intent, limit=15)` scoped strictly to `request.user` over `Track.objects.prefetch_related("moods")`, `SongFeeling.objects.filter(listener=user).prefetch_related("moods")`, and `ListeningEvent` history.
+   - Excluded candidate tracks whose personal feeling tags, note associations, or catalog moods intersect `avoided_moods`, and ranked candidates with explicit weights (`+100` personal `SongFeeling` mood match, `+60` personal note match, `+30` catalog `MoodTag` match, `+20` favorite boost, `+12` completion/replay boost, `-40` recent `early_skip` penalty, `+8` playable preview tie-breaker) and human-readable `explanation` badges without substituting demo audio.
+3. **Micro-Feedback & Mood Chat JSON Endpoints (`music/views.py`, `music/urls.py`):**
+   - Added `GET /music/api/tracks/<int:track_id>/check-in-status/` (`api_track_checkin_status`, `@login_required`), `POST /music/api/tracks/<int:track_id>/quick-feeling/` (`api_track_quick_feeling`, `@login_required`, `transaction.atomic()`, validating 1–3 valid `MoodTag` slugs and/or `<=240`-char note), and `POST /music/api/mood-chat/` (`api_mood_chat`, `@login_required`, supporting `prompt` and `session_feedback` ratings `yes`/`somewhat`/`no`).
+4. **Non-Intrusive `#gentle-check-in` Player Card & Conversational Mood Chat UI (`templates/base.html`, `templates/music/partials/mood_chat_card.html`, `templates/dashboard/listener_dashboard.html`, `templates/music/track_discover.html`, `static/js/player.js`, `static/js/mood_chat.js`, `static/css/player.css`):**
+   - Added Midnight Indigo `#gentle-check-in` (`role="region" aria-label="Listening check-in"`) above the bottom player bar and `"Gentle check-ins"` toggle in the queue header, enforcing numeric DB `track.id`, `actualListenedSeconds >= 10`, `/check-in-status/` deduplication, 2-minute global gap, 10-minute per-track **Later** snooze, and uninterrupted playback.
+   - Added the **"How are you feeling?"** conversational Mood Chat card on `/dashboard/listener/` and `/music/discover/` with English/Taglish textarea, 4 quick chips (*"☂ In my feelings"*, *"♡ Falling in love"*, *"◎ Need to focus"*, *"☀ Lift me up"*), interpretation pills (`Detected mood`, `Desired experience`, `Avoided`, `Confidence`), gentle clarification prompt, ranked recommendation cards with `explanation` badges, **Play Now** / **Load All into Queue** integration with `window.EmpathPlayer`, and *"Did this queue match what you wanted?"* (`Yes` / `Somewhat` / `No`) feedback bar.
+5. **Automated Phase 3 & Regression Test Suite (`music/tests.py`, `dashboard/tests.py`):**
+   - Added `MoodNLPAndRecommenderPhase3Tests` (`5` comprehensive test methods in `music/tests.py`) and `test_listener_dashboard_renders_mood_chat_and_gentle_checkin_ui` (`1` test method in `dashboard/tests.py`), bringing total automated test count from `32` to `38`.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/services/__init__.py`
+- `music/services/mood_nlp.py` (new)
+- `music/services/recommender.py` (new)
+- `music/views.py`
+- `music/urls.py`
+- `templates/base.html`
+- `templates/music/partials/mood_chat_card.html` (new)
+- `templates/dashboard/listener_dashboard.html`
+- `templates/music/track_discover.html`
+- `static/js/player.js`
+- `static/js/mood_chat.js` (new)
+- `static/css/player.css`
+- `music/tests.py`
+- `dashboard/tests.py`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `130 static files copied ... 130 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 38 tests in 11.132s — OK`** (`25` in `music.tests` + `2` in `dashboard.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/services/__init__.py music/services/mood_nlp.py music/services/recommender.py music/views.py music/urls.py templates/base.html templates/music/partials/mood_chat_card.html templates/dashboard/listener_dashboard.html templates/music/track_discover.html static/js/player.js static/js/mood_chat.js static/css/player.css music/tests.py dashboard/tests.py docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add adaptive micro-feedback check-ins, English/Taglish mood NLP, and personal-meaning mood chat"`
+
+
+
+---
+
+## Entry 16 — Phase 4: Sound Profile Insights, Listening History & UI Polish (WBS 1.5)
+
+- **Date:** 2026-11-30
+- **Branch:** `feature/sound-profile-insights` (fast-forwarded onto `origin/develop` at `629bcd7`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Add `SoundProfileInsightsView` (`/music/insights/`, `music:sound_profile`) and `templates/music/sound_profile.html`; add `ListeningHistoryListView` (`/music/history/`, `music:listening_history`) with `?event=` filtering and pagination (`paginate_by = 20`) and `templates/music/listening_history.html`; add atomic `POST /music/api/tracks/<int:track_id>/toggle-favorite/` endpoint and quick filter pills + inline favorite toggle buttons in `templates/music/my_feelings_list.html`; wire Sound Profile and History links into `templates/base.html` and `templates/dashboard/listener_dashboard.html`; refine 3-zone bottom player bar & card truncation (`static/css/player.css`, `templates/base.html`, `templates/music/track_discover.html`) preserving `#gentle-check-in` and the Up Next queue panel; and add automated Phase 4 tests in `music/tests.py` plus update `README.md` and `docs/project-context.md`.
+
+### Deliverables Implemented
+1. **Personal Sound Profile Insights (`music/views.py`, `music/urls.py`, `templates/music/sound_profile.html`):**
+   - Added `SoundProfileInsightsView` (`ListenerRequiredMixin`, `TemplateView`) at `/music/insights/` (`music:sound_profile`) scoped strictly to `request.user`'s `SongFeeling` (`select_related("track").prefetch_related("moods", "track__moods")`) and `ListeningEvent` (`select_related("track").prefetch_related("track__moods")`) records.
+   - Computed saved meanings count, favorites count, meaningful listens, completed listens, total listening minutes, pure-CSS 6-mood distribution progress bars (`count` + `percentage` across `love`, `sad`, `calm`, `focus`, `happy`, `energy`), and top resonated tracks with **▶ Play Preview**, **+ Queue**, one-click **★ Favorite** toggle, and **Edit Feeling** actions.
+2. **Paginated Listening History (`music/views.py`, `music/urls.py`, `templates/music/listening_history.html`):**
+   - Added `ListeningHistoryListView` (`ListenerRequiredMixin`, `ListView`, `paginate_by = 20`) at `/music/history/` (`music:listening_history`) scoped strictly to `ListeningEvent.objects.filter(listener=request.user).select_related("track").prefetch_related("track__moods")` with `?event=` milestone filtering (`play_start`, `meaningful_listen`, `completion`, `early_skip`, `replay`).
+3. **One-Click Favorite Toggle & Favorites/Mood Filter Pills (`music/views.py`, `music/urls.py`, `templates/music/my_feelings_list.html`, `static/js/player.js`):**
+   - Added `POST /music/api/tracks/<int:track_id>/toggle-favorite/` (`api_track_toggle_favorite`, `@login_required`, `transaction.atomic()`) creating or flipping `SongFeeling.is_favorite` for `request.user` and returning JSON (`track_id`, `is_favorite`, `favorites_count`).
+   - Added `?favorites=1` and `?mood=<slug>` quick filter pills and inline `[data-toggle-favorite]` buttons in `templates/music/my_feelings_list.html` with delegated live state updates in `static/js/player.js`.
+4. **Navigation Wiring & Conflict-Free 3-Zone Player / Card Polish (`templates/base.html`, `dashboard/views.py`, `templates/dashboard/listener_dashboard.html`, `templates/music/track_discover.html`, `static/css/player.css`):**
+   - Wired **Sound Profile** (`/music/insights/`) and **History** (`/music/history/`) links into the Listener navbar in `templates/base.html`, `templates/dashboard/listener_dashboard.html`, and `templates/music/track_discover.html`.
+   - Polished the balanced 3-zone Midnight Indigo player bar (`Previous` / `Replay` / `Play-Pause` / `Next` + status pill above `0:00` — Seek — `0:30`, `min-width: 0` card truncation, equal-height card footers) while preserving `#gentle-check-in` and `#empath-queue-panel` intact.
+5. **Automated Phase 4 Tests & Documentation (`music/tests.py`, `README.md`, `docs/project-context.md`):**
+   - Added `SoundProfileAndHistoryPhase4Tests` (`4` comprehensive test methods in `music/tests.py`), bringing the automated test suite from `38` to `42` passing tests, and updated `README.md` and `docs/project-context.md`.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/views.py`
+- `music/urls.py`
+- `dashboard/views.py`
+- `templates/base.html`
+- `templates/dashboard/listener_dashboard.html`
+- `templates/music/track_discover.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/sound_profile.html` (new)
+- `templates/music/listening_history.html` (new)
+- `static/js/player.js`
+- `static/css/player.css`
+- `music/tests.py`
+- `README.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `130 static files copied ... 130 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 42 tests in 12.526s — OK`** (`29` in `music.tests` + `2` in `dashboard.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/views.py music/urls.py dashboard/views.py templates/base.html templates/dashboard/listener_dashboard.html templates/music/track_discover.html templates/music/my_feelings_list.html templates/music/sound_profile.html templates/music/listening_history.html static/js/player.js static/css/player.css music/tests.py README.md docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add personal Sound Profile insights, paginated listening history, and favorite toggle"`
+
+
+
+---
+
+## Entry 17 — Phase 5: End-to-End QA, Security Audit & Release Readiness (WBS 1.6)
+
+- **Date:** 2026-11-30
+- **Branch:** `chore/final-qa-and-release-readiness` (fast-forwarded onto `origin/develop` at `095f9a3`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Audit Phase 1–4 view and JSON endpoints for `@login_required`, `@require_POST` / `@require_GET`, `get_object_or_404`, strict `request.user` ownership, Curator/Listener RBAC boundaries, cold-start zero-division safety (`0` feelings, `0` events, `0` tracks), and `target="_blank" rel="noopener noreferrer"` on all external `store_url` links; add end-to-end Listener lifecycle and cross-role/cross-user security integration tests in `music/tests.py` and `dashboard/tests.py`; create `docs/RELEASE_QA_CHECKLIST.md`; and update `docs/project-context.md` and `README.md`.
+
+### Deliverables Implemented
+1. **Endpoint Security, Role Boundary & External Link Audit (`music/views.py`, `templates/base.html`, `templates/music/curator_track_list.html`):**
+   - Verified every Phase 1–4 view and JSON endpoint enforces `@login_required`, `@require_GET` / `@require_POST`, `get_object_or_404` on single-record lookups, and strict `request.user` data scoping.
+   - Added `_has_listener_privileges(user)` server-side enforcement returning `403 Forbidden` JSON for Curators on Listener-personal JSON endpoints (`/music/api/tracks/<id>/check-in-status/`, `/music/api/tracks/<id>/quick-feeling/`, `/music/api/tracks/<id>/toggle-favorite/`, `/music/api/mood-chat/`) and scoped `#gentle-check-in` and `"Gentle check-ins"` toggle rendering in `templates/base.html` to Listeners and Superusers.
+   - Verified cold-start zero-division safety (`0` tracks, `0` feelings, `0` events) across `/dashboard/listener/`, `/music/insights/`, `/music/history/`, and `/music/api/mood-chat/`.
+   - Confirmed `target="_blank" rel="noopener noreferrer"` on all external `store_url` links across all templates (including added attribution/store link rendering on imported iTunes rows in `templates/music/curator_track_list.html`).
+2. **End-to-End Lifecycle & Cross-Role Security Integration Tests (`music/tests.py`, `dashboard/tests.py`):**
+   - Added `EndToEndLifecycleAndSecurityPhase5Tests` (`2` integration/security test methods in `music/tests.py`) covering cold-start zero-state, iTunes track import -> `play_start`/`meaningful_listen`/`completion` events -> `check-in-status` & `quick-feeling` -> `mood-chat` personal-meaning priority -> `toggle-favorite` -> `/music/insights/` & `/music/history/`, plus anonymous `302`, `GET`-on-`POST` `405`, Curator `302`/`403` RBAC, and cross-user isolation.
+   - Added `test_cold_start_new_listener_zero_state_and_curator_rbac_on_dashboard` (`1` test method in `dashboard/tests.py`), bringing total automated tests from `42` to **`45` passing tests**.
+3. **Release QA Checklist, Demo Walkthrough & Documentation (`docs/RELEASE_QA_CHECKLIST.md`, `docs/project-context.md`, `README.md`):**
+   - Created `docs/RELEASE_QA_CHECKLIST.md` with architecture & stack verification, complete PD1–PD3 + Phases 1–5 feature matrix, step-by-step Curator & Listener live demo walkthrough, and pre-release Gitflow/security checklist.
+   - Updated `docs/project-context.md` (overview + Section 10) and `README.md` (updated `45`-test suite summary and branch table).
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `music/views.py`
+- `templates/base.html`
+- `templates/music/curator_track_list.html`
+- `music/tests.py`
+- `dashboard/tests.py`
+- `docs/RELEASE_QA_CHECKLIST.md` (new)
+- `docs/project-context.md`
+- `README.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `130 static files copied ... 130 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 45 tests in 23.514s — OK`** (`31` in `music.tests` + `3` in `dashboard.tests` + `11` in `config.tests`; `staticfiles/` and `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/views.py templates/base.html templates/music/curator_track_list.html music/tests.py dashboard/tests.py docs/RELEASE_QA_CHECKLIST.md docs/project-context.md README.md docs/ai-work-log.md`
+  - `git commit -m "chore: complete Phase 5 end-to-end QA, security audit, and release readiness checklist"`
+

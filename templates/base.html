@@ -1,3 +1,4 @@
+{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,15 +7,16 @@
     <title>{% block title %}EmpathTune{% endblock %}</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <style>
-        body { background-color: #0f172a; color: #f8fafc; min-height: 100vh; }
-        .navbar { background-color: #1e293b; border-bottom: 1px solid #334155; }
-        .card { background-color: #1e293b; border: 1px solid #334155; color: #f8fafc; }
-        .form-control, .form-select { background-color: #0f172a; border-color: #475569; color: #f8fafc; }
-        .form-control:focus, .form-select:focus { background-color: #0f172a; color: #f8fafc; border-color: #6366f1; box-shadow: 0 0 0 0.25rem rgba(99, 102, 241, 0.25); }
+        body { background-color: #101522; color: #f8fafc; min-height: 100vh; }
+        .navbar { background-color: #182034; border-bottom: 1px solid rgba(148, 163, 184, 0.2); }
+        .card { background-color: #182034; border: 1px solid rgba(148, 163, 184, 0.2); color: #f8fafc; }
+        .form-control, .form-select { background-color: #101522; border-color: #475569; color: #f8fafc; }
+        .form-control:focus, .form-select:focus { background-color: #101522; color: #f8fafc; border-color: #6366f1; box-shadow: 0 0 0 0.25rem rgba(99, 102, 241, 0.25); }
         .text-muted { color: #94a3b8 !important; }
     </style>
+    <link rel="stylesheet" href="{% static 'css/player.css' %}">
 </head>
-<body>
+<body{% if user.is_authenticated %} class="has-empath-player"{% endif %}>
     <nav class="navbar navbar-expand-lg navbar-dark mb-4">
         <div class="container">
             <a class="navbar-brand fw-bold text-indigo" href="/">🎵 EmpathTune</a>
@@ -31,6 +33,8 @@
                         {% if user.role == 'listener' or user.is_superuser %}
                             <li class="nav-item"><a class="nav-link" href="{% url 'music:track_discover' %}">Discover</a></li>
                             <li class="nav-item"><a class="nav-link" href="{% url 'music:my_feelings_list' %}">My Meanings</a></li>
+                            <li class="nav-item"><a class="nav-link" href="{% url 'music:sound_profile' %}">Sound Profile</a></li>
+                            <li class="nav-item"><a class="nav-link" href="{% url 'music:listening_history' %}">History</a></li>
                         {% endif %}
                         <li class="nav-item"><a class="nav-link" href="{% url 'dashboard:profile' %}">Profile</a></li>
                         <li class="nav-item ms-lg-2">
@@ -61,6 +65,163 @@
         {% block content %}{% endblock %}
     </main>
 
+    {% if user.is_authenticated %}
+    <section
+        id="empath-queue-panel"
+        class="empath-queue-panel"
+        role="region"
+        aria-label="Up Next queue"
+        hidden
+    >
+        <div class="empath-queue-panel__header">
+            <div class="empath-queue-panel__title-row">
+                <strong class="small text-light">Up Next Queue</strong>
+                <div class="d-flex align-items-center gap-2">
+                    <button id="empath-queue-clear-btn" type="button" class="empath-queue-mini-btn">Clear</button>
+                    <button id="empath-queue-close-btn" type="button" class="empath-queue-mini-btn" aria-label="Close Up Next queue">×</button>
+                </div>
+            </div>
+            <div class="empath-queue-panel__controls-row">
+                <div class="d-flex flex-wrap align-items-center gap-3">
+                    <label class="form-check d-inline-flex align-items-center gap-2 mb-0" style="cursor: pointer;">
+                        <input id="empath-autoplay-toggle" type="checkbox" class="form-check-input mt-0" checked>
+                        <span class="form-check-label">Autoplay queued tracks</span>
+                    </label>
+                    {% if user.role == 'listener' or user.is_superuser %}
+                    <label class="form-check d-inline-flex align-items-center gap-2 mb-0" style="cursor: pointer;">
+                        <input id="empath-checkins-toggle" type="checkbox" class="form-check-input mt-0" checked>
+                        <span class="form-check-label">Gentle check-ins</span>
+                    </label>
+                    {% endif %}
+                </div>
+                <span id="empath-queue-summary" class="small">0 queued</span>
+            </div>
+        </div>
+        <div id="empath-queue-list" class="empath-queue-panel__list"></div>
+    </section>
+
+    {% if user.role == 'listener' or user.is_superuser %}
+    <section
+        id="gentle-check-in"
+        class="empath-checkin-card"
+        role="region"
+        aria-label="Listening check-in"
+        hidden
+    >
+        <div class="empath-checkin-card__header">
+            <div class="min-w-0">
+                <div class="empath-checkin-card__prompt">How does this song make you feel?</div>
+                <div id="empath-checkin-track" class="empath-checkin-card__track empath-truncate-1"></div>
+            </div>
+            <button
+                id="empath-checkin-dismiss-btn"
+                type="button"
+                class="empath-queue-mini-btn"
+                aria-label="Dismiss listening check-in"
+            >
+                Dismiss
+            </button>
+        </div>
+
+        <div class="empath-checkin-card__moods" role="group" aria-label="Select up to 3 moods">
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="love" aria-pressed="false">♡ In love</button>
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="sad" aria-pressed="false">☂ Sad / hurt</button>
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="calm" aria-pressed="false">◌ Calm</button>
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="focus" aria-pressed="false">◎ Focused</button>
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="happy" aria-pressed="false">☀ Happy</button>
+            <button type="button" class="empath-checkin-mood" data-checkin-mood="energy" aria-pressed="false">⚡ Energized</button>
+        </div>
+
+        <div class="empath-checkin-card__note-wrap">
+            <label for="empath-checkin-note" class="visually-hidden">Personal note (optional)</label>
+            <input
+                id="empath-checkin-note"
+                type="text"
+                class="form-control form-control-sm empath-checkin-card__input"
+                maxlength="240"
+                placeholder="Optional 1-line personal note (e.g., peaceful rainy commute)..."
+                autocomplete="off"
+            >
+        </div>
+
+        <div id="empath-checkin-feedback" class="empath-checkin-card__feedback" role="status" aria-live="polite" hidden></div>
+
+        <div class="empath-checkin-card__actions">
+            <span class="empath-checkin-card__hint">Pick 1–3 moods or add a note</span>
+            <div class="d-flex align-items-center gap-2">
+                <button id="empath-checkin-later-btn" type="button" class="empath-queue-mini-btn">Later</button>
+                <button id="empath-checkin-save-btn" type="button" class="btn btn-primary btn-sm px-3 py-1">Save</button>
+            </div>
+        </div>
+    </section>
+    {% endif %}
+
+    <section
+        id="empath-player-bar"
+        class="empath-player"
+        role="region"
+        aria-label="Music preview player"
+        data-events-url="{% url 'music:api_listening_events' %}"
+        data-checkin-status-template="{% url 'music:api_track_checkin_status' 0 %}"
+        data-quick-feeling-template="{% url 'music:api_track_quick_feeling' 0 %}"
+        data-csrf-token="{{ csrf_token }}"
+    >
+        <audio id="empath-audio" preload="none"></audio>
+        <div class="empath-player__inner">
+            <!-- Left Zone: Track Identity -->
+            <div class="empath-player__meta">
+                <div id="empath-artwork-wrap" class="empath-player__artwork-wrap" aria-hidden="true">♪</div>
+                <div class="empath-player__text">
+                    <div id="empath-track-title" class="empath-player__title">Select a track to preview</div>
+                    <div id="empath-track-artist" class="empath-player__artist">30-second in-app preview player</div>
+                    <div id="empath-attribution-row" class="empath-player__attribution-row" hidden>
+                        <span id="empath-attribution-text" class="empath-player__attribution-copy"></span>
+                        <a id="empath-store-link" class="empath-player__store-link" target="_blank" rel="noopener noreferrer" hidden>Open in Apple Music ↗</a>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Center Zone: Transport & Seek -->
+            <div class="empath-player__controls-col">
+                <div class="empath-player__transport">
+                    <button id="empath-prev-btn" type="button" class="empath-btn-icon" aria-label="Previous track" disabled>⏮</button>
+                    <button id="empath-replay-btn" type="button" class="empath-btn-icon" aria-label="Replay preview from 0:00" disabled>↺ Replay</button>
+                    <button id="empath-play-btn" type="button" class="empath-btn-play" aria-label="Play preview" disabled>▶</button>
+                    <button id="empath-next-btn" type="button" class="empath-btn-icon" aria-label="Next queued track" disabled>⏭</button>
+                    <span id="empath-player-status" class="empath-player__status" role="status" aria-live="polite">Ready</span>
+                </div>
+                <div class="empath-player__timeline">
+                    <span id="empath-current-time" class="empath-player__time">0:00</span>
+                    <input id="empath-seek" type="range" class="empath-range" min="0" max="30" step="0.1" value="0" aria-label="Seek audio preview" disabled>
+                    <span id="empath-duration" class="empath-player__time">0:30</span>
+                </div>
+            </div>
+
+            <!-- Right Zone: Up Next Queue & Volume -->
+            <div class="empath-player__volume">
+                <button
+                    id="empath-queue-toggle-btn"
+                    type="button"
+                    class="empath-btn-icon"
+                    aria-expanded="false"
+                    aria-controls="empath-queue-panel"
+                >
+                    <span>☰ Up Next</span>
+                    <span id="empath-queue-count" class="empath-queue-badge">0</span>
+                </button>
+                <button id="empath-mute-btn" type="button" class="empath-btn-icon" aria-label="Mute audio" aria-pressed="false">🔊</button>
+                <input id="empath-volume" type="range" class="empath-range" min="0" max="1" step="0.05" value="1" aria-label="Audio volume">
+                <span id="empath-volume-value" class="empath-player__volume-value">100%</span>
+            </div>
+        </div>
+    </section>
+    {% endif %}
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    {% if user.is_authenticated %}
+    <script src="{% static 'js/player.js' %}" defer></script>
+    <script src="{% static 'js/mood_chat.js' %}" defer></script>
+    {% endif %}
+    {% block extra_js %}{% endblock %}
 </body>
 </html>

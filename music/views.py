@@ -1,14 +1,24 @@
+import json
+
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.views import View
-from django.views.generic import CreateView, DeleteView, ListView, UpdateView
+from django.views.decorators.http import require_GET, require_POST
+from django.views.generic import CreateView, DeleteView, ListView, TemplateView, UpdateView
 
 from .forms import SongFeelingForm, TrackForm
-from .models import MoodTag, SongFeeling, Track
+from .models import ListeningEvent, MoodTag, SongFeeling, Track
+from .services.itunes import search_itunes_tracks
+from .services.mood_nlp import CANONICAL_MOOD_LABELS, interpret_listening_intent
+from .services.recommender import recommend_tracks_for_user
 
 
 class CuratorRequiredMixin(LoginRequiredMixin):
@@ -361,3 +371,937 @@ class SongFeelingDeleteView(ListenerRequiredMixin, DeleteView):
             f'Your personal meaning for "{track_title}" was removed.',
         )
         return response
+
+
+CANONICAL_MOOD_SLUG_ORDER = ("love", "sad", "calm", "focus", "happy", "energy")
+
+
+class SoundProfileInsightsView(ListenerRequiredMixin, TemplateView):
+    """
+    Listener-only personal Sound Profile Insights view (`/music/insights/`)
+    summarizing emotional mood distribution, listening time, and top resonated tracks
+    strictly for `request.user`.
+    """
+
+    template_name = "music/sound_profile.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        user = self.request.user
+
+        user_feelings = list(
+            SongFeeling.objects.filter(listener=user)
+            .select_related("track")
+            .prefetch_related("moods", "track__moods")
+        )
+        user_events = list(
+            ListeningEvent.objects.filter(listener=user)
+            .select_related("track")
+            .prefetch_related("track__moods")
+        )
+
+        total_saved_meanings = len(user_feelings)
+        favorite_count = sum(1 for f in user_feelings if f.is_favorite)
+        meaningful_listens_count = sum(
+            1 for ev in user_events if ev.event_type == ListeningEvent.EventType.MEANINGFUL_LISTEN
+        )
+        completed_listens_count = sum(
+            1 for ev in user_events if ev.event_type == ListeningEvent.EventType.COMPLETION
+        )
+        total_listened_seconds = sum(ev.listened_seconds for ev in user_events)
+        total_listening_minutes = round(total_listened_seconds / 60.0, 1)
+
+        # Order the 6 canonical MoodTag categories cleanly, followed by any extra tags
+        all_mood_tags = list(MoodTag.objects.all())
+        order_index = {slug: idx for idx, slug in enumerate(CANONICAL_MOOD_SLUG_ORDER)}
+        all_mood_tags.sort(key=lambda m: (order_index.get(m.slug, 99), m.label.lower()))
+
+        mood_counts: dict[int, int] = {m.pk: 0 for m in all_mood_tags}
+        for feeling in user_feelings:
+            for mood in feeling.moods.all():
+                mood_counts[mood.pk] = mood_counts.get(mood.pk, 0) + 1
+
+        total_mood_assignments = sum(mood_counts.values())
+        mood_distribution = []
+        dominant_mood = None
+        highest_mood_count = 0
+
+        for mood in all_mood_tags:
+            count = mood_counts.get(mood.pk, 0)
+            percentage = (
+                round((count / total_mood_assignments) * 100, 1)
+                if total_mood_assignments > 0
+                else 0.0
+            )
+            bar_width = (
+                min(100, max(4 if count > 0 else 0, round(percentage)))
+                if total_mood_assignments > 0
+                else 0
+            )
+            entry = {
+                "mood": mood,
+                "slug": mood.slug,
+                "label": mood.label,
+                "icon": mood.icon,
+                "count": count,
+                "percentage": percentage,
+                "bar_width": bar_width,
+            }
+            mood_distribution.append(entry)
+            if count > highest_mood_count:
+                highest_mood_count = count
+                dominant_mood = entry
+
+        # Rank top resonated tracks for request.user
+        feelings_by_track: dict[int, SongFeeling] = {f.track_id: f for f in user_feelings}
+        tracks_by_id: dict[int, Track] = {f.track_id: f.track for f in user_feelings}
+        event_stats_by_track: dict[int, dict[str, int]] = {}
+
+        for ev in user_events:
+            tracks_by_id.setdefault(ev.track_id, ev.track)
+            bucket = event_stats_by_track.setdefault(
+                ev.track_id,
+                {
+                    "play_start": 0,
+                    "meaningful_listen": 0,
+                    "completion": 0,
+                    "replay": 0,
+                    "early_skip": 0,
+                    "seconds": 0,
+                },
+            )
+            if ev.event_type in bucket:
+                bucket[ev.event_type] += 1
+            bucket["seconds"] += ev.listened_seconds
+
+        ranked_tracks = []
+        for track_id, track in tracks_by_id.items():
+            feeling = feelings_by_track.get(track_id)
+            stats = event_stats_by_track.get(
+                track_id,
+                {
+                    "play_start": 0,
+                    "meaningful_listen": 0,
+                    "completion": 0,
+                    "replay": 0,
+                    "early_skip": 0,
+                    "seconds": 0,
+                },
+            )
+            is_fav = bool(feeling and feeling.is_favorite)
+            has_feeling = feeling is not None
+            meaningful_c = stats["meaningful_listen"]
+            completion_c = stats["completion"]
+            replay_c = stats["replay"]
+            skip_c = stats["early_skip"]
+
+            resonance_score = (
+                (100 if is_fav else 0)
+                + (50 if has_feeling else 0)
+                + (completion_c * 20)
+                + (meaningful_c * 15)
+                + (replay_c * 15)
+                - (skip_c * 8)
+            )
+
+            # Skip tracks where the user's only interaction was skipping early without saving a feeling
+            if not has_feeling and meaningful_c == 0 and completion_c == 0 and replay_c == 0 and skip_c > 0:
+                continue
+
+            ranked_tracks.append(
+                {
+                    "track": track,
+                    "feeling": feeling,
+                    "is_favorite": is_fav,
+                    "has_feeling": has_feeling,
+                    "meaningful_count": meaningful_c,
+                    "completion_count": completion_c,
+                    "replay_count": replay_c,
+                    "listened_seconds": stats["seconds"],
+                    "resonance_score": resonance_score,
+                }
+            )
+
+        ranked_tracks.sort(
+            key=lambda item: (
+                item["resonance_score"],
+                1 if item["is_favorite"] else 0,
+                1 if item["has_feeling"] else 0,
+                item["completion_count"] + item["meaningful_count"] + item["replay_count"],
+                item["track"].pk or 0,
+            ),
+            reverse=True,
+        )
+
+        context.update(
+            {
+                "total_saved_meanings": total_saved_meanings,
+                "favorite_count": favorite_count,
+                "meaningful_listens_count": meaningful_listens_count,
+                "completed_listens_count": completed_listens_count,
+                "total_listened_seconds": total_listened_seconds,
+                "total_listening_minutes": total_listening_minutes,
+                "total_mood_assignments": total_mood_assignments,
+                "mood_distribution": mood_distribution,
+                "dominant_mood": dominant_mood,
+                "top_resonated_tracks": ranked_tracks[:10],
+            }
+        )
+        return context
+
+
+class ListeningHistoryListView(ListenerRequiredMixin, ListView):
+    """
+    Listener-only paginated listening history (`/music/history/`) scoped strictly
+    to `request.user` with optional `?event=<event_type>` filtering.
+    """
+
+    model = ListeningEvent
+    template_name = "music/listening_history.html"
+    context_object_name = "events"
+    paginate_by = 20
+
+    def get_selected_event(self) -> str:
+        return self.request.GET.get("event", "").strip()
+
+    def get_queryset(self):
+        queryset = (
+            ListeningEvent.objects.filter(listener=self.request.user)
+            .select_related("track")
+            .prefetch_related("track__moods")
+        )
+        selected_event = self.get_selected_event()
+        if selected_event:
+            if selected_event in ListeningEvent.VALID_EVENT_TYPES:
+                queryset = queryset.filter(event_type=selected_event)
+            else:
+                queryset = queryset.none()
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        page_events = list(context["events"])
+        page_track_ids = {ev.track_id for ev in page_events}
+        saved_feeling_track_ids = (
+            set(
+                SongFeeling.objects.filter(
+                    listener=self.request.user,
+                    track_id__in=page_track_ids,
+                ).values_list("track_id", flat=True)
+            )
+            if page_track_ids
+            else set()
+        )
+        context["selected_event"] = self.get_selected_event()
+        context["event_choices"] = ListeningEvent.EventType.choices
+        context["saved_feeling_track_ids"] = saved_feeling_track_ids
+        context["total_history_count"] = ListeningEvent.objects.filter(
+            listener=self.request.user
+        ).count()
+        return context
+
+
+ALLOWED_EXTERNAL_PROVIDERS = {Track.SOURCE_ITUNES}
+_strict_http_url_validator = URLValidator(schemes=["http", "https"])
+
+
+def _clean_optional_url_field(raw_value, field_name: str, errors: dict[str, str]) -> str:
+    value = str(raw_value or "").strip()
+    if not value:
+        return ""
+    try:
+        _strict_http_url_validator(value)
+    except ValidationError:
+        errors[field_name] = f"Enter a valid http:// or https:// URL for {field_name}."
+        return ""
+    return value
+
+
+def serialize_track_payload(track: Track) -> dict:
+    """Serialize a Track model instance into a consistent dictionary for JSON responses."""
+    return {
+        "id": track.pk,
+        "external_id": track.external_id,
+        "title": track.title,
+        "artist": track.artist,
+        "album": track.album,
+        "genre": track.genre,
+        "artwork_url": track.safe_artwork_url,
+        "preview_url": track.safe_preview_url,
+        "duration_seconds": track.duration_seconds,
+        "store_url": track.safe_store_url,
+        "source_provider": track.source_provider,
+        "attribution": track.provider_attribution,
+    }
+
+
+def import_external_track(data: dict, user) -> tuple[Track, bool]:
+    """
+    Validate external search metadata and atomically get-or-create a canonical Track record.
+
+    Prevents duplicate external tracks via (source_provider, external_id) lookup + DB constraint,
+    never substitutes fallback audio, and requires store_url attribution for iTunes previews.
+    """
+    if not isinstance(data, dict):
+        raise ValidationError({"__all__": ["Track metadata payload must be an object."]})
+
+    errors: dict[str, str] = {}
+    source_provider = str(data.get("source_provider") or Track.SOURCE_ITUNES).strip().lower()
+    if source_provider not in ALLOWED_EXTERNAL_PROVIDERS:
+        errors["source_provider"] = "Unsupported external music provider."
+
+    external_id = str(data.get("external_id") or "").strip()[:120]
+    if not external_id:
+        errors["external_id"] = "External track identifier is required."
+
+    title = str(data.get("title") or "").strip()[:200]
+    if not title:
+        errors["title"] = "Track title is required."
+
+    artist = str(data.get("artist") or "").strip()[:200]
+    if not artist:
+        errors["artist"] = "Artist name is required."
+
+    album = str(data.get("album") or "").strip()[:200]
+    genre = str(data.get("genre") or "").strip()[:80]
+    artwork_url = _clean_optional_url_field(data.get("artwork_url"), "artwork_url", errors)
+    preview_url = _clean_optional_url_field(data.get("preview_url"), "preview_url", errors)
+    store_url = _clean_optional_url_field(data.get("store_url"), "store_url", errors)
+
+    if source_provider == Track.SOURCE_ITUNES and preview_url and not store_url and "store_url" not in errors:
+        errors["store_url"] = (
+            "An Apple Music / iTunes store_url is required for 30-second promotional previews."
+        )
+
+    raw_duration = data.get("duration_seconds", 30)
+    if raw_duration in (None, ""):
+        duration_seconds = 30
+    else:
+        try:
+            parsed_duration = int(raw_duration)
+            if parsed_duration <= 0:
+                raise ValueError
+            duration_seconds = min(30, parsed_duration) if source_provider == Track.SOURCE_ITUNES else parsed_duration
+        except (TypeError, ValueError):
+            errors["duration_seconds"] = "Duration must be a positive integer in seconds."
+            duration_seconds = 30
+
+    if errors:
+        raise ValidationError(errors)
+
+    with transaction.atomic():
+        existing_track = (
+            Track.objects.select_for_update()
+            .filter(source_provider=source_provider, external_id=external_id)
+            .first()
+        )
+        if existing_track is not None:
+            updated_fields: list[str] = []
+            for attr_name, candidate_val in (
+                ("album", album),
+                ("genre", genre),
+                ("artwork_url", artwork_url),
+                ("preview_url", preview_url),
+                ("store_url", store_url),
+            ):
+                if candidate_val and not getattr(existing_track, attr_name):
+                    setattr(existing_track, attr_name, candidate_val)
+                    updated_fields.append(attr_name)
+            if updated_fields:
+                existing_track.full_clean()
+                existing_track.save(update_fields=[*updated_fields, "updated_at"])
+            return existing_track, False
+
+        track = Track(
+            title=title,
+            artist=artist,
+            album=album,
+            genre=genre,
+            preview_url=preview_url,
+            artwork_url=artwork_url,
+            duration_seconds=duration_seconds,
+            source_provider=source_provider,
+            external_id=external_id,
+            store_url=store_url,
+            created_by=user,
+        )
+        track.full_clean()
+        try:
+            with transaction.atomic():
+                track.save()
+        except IntegrityError:
+            existing_track = Track.objects.get(
+                source_provider=source_provider,
+                external_id=external_id,
+            )
+            return existing_track, False
+
+        return track, True
+
+
+@login_required
+@require_GET
+def music_search_api_view(request):
+    """Authenticated JSON search endpoint (`/music/api/search/?q=<term>`)."""
+    query = request.GET.get("q", "")
+    limit = request.GET.get("limit", 12)
+    country = request.GET.get("country", "PH")
+
+    payload = search_itunes_tracks(query=query, limit=limit, country=country)
+    results = payload.get("results") or []
+
+    if results:
+        ext_ids = [item["external_id"] for item in results if item.get("external_id")]
+        existing_map = dict(
+            Track.objects.filter(
+                source_provider=Track.SOURCE_ITUNES,
+                external_id__in=ext_ids,
+            ).values_list("external_id", "id")
+        )
+        for item in results:
+            catalog_id = existing_map.get(item["external_id"])
+            item["catalog_track_id"] = catalog_id
+            item["feeling_url"] = (
+                reverse("music:song_feeling_upsert", args=[catalog_id])
+                if catalog_id is not None
+                else None
+            )
+
+    return JsonResponse(payload, status=200)
+
+
+@login_required
+@require_POST
+def track_import_api_view(request):
+    """Authenticated endpoint (`/music/api/tracks/import/`) to get-or-create an external Track."""
+    content_type = (request.content_type or "").lower()
+    if "application/json" in content_type:
+        try:
+            raw_data = json.loads((request.body or b"{}").decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Malformed JSON request body.",
+                    "errors": {"__all__": ["Malformed JSON request body."]},
+                },
+                status=400,
+            )
+    else:
+        raw_data = request.POST.dict()
+
+    try:
+        track, created = import_external_track(raw_data, user=request.user)
+    except ValidationError as exc:
+        error_dict = (
+            exc.message_dict
+            if hasattr(exc, "message_dict")
+            else {"__all__": list(exc.messages)}
+        )
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Please provide valid external track metadata.",
+                "errors": error_dict,
+            },
+            status=400,
+        )
+
+    feeling_url = reverse("music:song_feeling_upsert", args=[track.pk])
+    if (
+        request.POST.get("redirect_to_feeling") == "1"
+        and "application/json" not in (request.headers.get("Accept") or "").lower()
+    ):
+        return redirect(feeling_url)
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "created": created,
+            "track": serialize_track_payload(track),
+            "feeling_url": feeling_url,
+        },
+        status=201 if created else 200,
+    )
+
+
+@login_required
+@require_POST
+def listening_event_api_view(request):
+    """
+    Authenticated POST endpoint (`/music/api/listening-events/`) recording a ListeningEvent
+    atomically for `request.user`.
+    """
+    content_type = (request.content_type or "").lower()
+    if "application/json" in content_type:
+        try:
+            raw_data = json.loads((request.body or b"{}").decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Malformed JSON request body.",
+                    "errors": {"__all__": ["Malformed JSON request body."]},
+                },
+                status=400,
+            )
+    else:
+        raw_data = request.POST.dict()
+
+    if not isinstance(raw_data, dict):
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Listening event payload must be a JSON object.",
+                "errors": {"__all__": ["Listening event payload must be a JSON object."]},
+            },
+            status=400,
+        )
+
+    errors: dict[str, str] = {}
+
+    raw_track_id = raw_data.get("track_id")
+    parsed_track_id = None
+    if isinstance(raw_track_id, bool) or raw_track_id in (None, ""):
+        errors["track_id"] = "A valid numeric track_id is required."
+    else:
+        try:
+            parsed_track_id = int(raw_track_id)
+            if parsed_track_id <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            errors["track_id"] = "track_id must be a positive integer."
+
+    event_type = str(raw_data.get("event_type") or "").strip()
+    if event_type not in ListeningEvent.VALID_EVENT_TYPES:
+        errors["event_type"] = (
+            "event_type must be one of: " + ", ".join(ListeningEvent.VALID_EVENT_TYPES) + "."
+        )
+
+    raw_seconds = raw_data.get("listened_seconds", 0)
+    clamped_seconds = 0
+    if raw_seconds not in (None, ""):
+        if isinstance(raw_seconds, bool):
+            errors["listened_seconds"] = "listened_seconds must be an integer."
+        else:
+            try:
+                parsed_seconds = int(float(raw_seconds))
+                clamped_seconds = max(0, min(3600, parsed_seconds))
+            except (TypeError, ValueError):
+                errors["listened_seconds"] = "listened_seconds must be a numeric value."
+
+    if errors:
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Invalid listening event payload.",
+                "errors": errors,
+            },
+            status=400,
+        )
+
+    track = get_object_or_404(Track, pk=parsed_track_id)
+
+    with transaction.atomic():
+        event = ListeningEvent(
+            listener=request.user,
+            track=track,
+            event_type=event_type,
+            listened_seconds=clamped_seconds,
+        )
+        event.full_clean()
+        event.save()
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "id": event.pk,
+            "event_type": event.event_type,
+            "listened_seconds": event.listened_seconds,
+            "track_id": track.pk,
+        },
+        status=201,
+    )
+
+
+VALID_SESSION_FEEDBACK_RATINGS = ("yes", "somewhat", "no")
+
+
+def _has_listener_privileges(user) -> bool:
+    """Return True only for authenticated Listener or Superuser accounts."""
+    return bool(
+        user
+        and user.is_authenticated
+        and (getattr(user, "role", None) == "listener" or user.is_superuser)
+    )
+
+
+def _listener_forbidden_json() -> JsonResponse:
+    return JsonResponse(
+        {
+            "status": "error",
+            "message": "Access denied: Curators cannot access personal Listener song meanings.",
+        },
+        status=403,
+    )
+
+
+@login_required
+@require_GET
+def track_checkin_status_api_view(request, track_id: int):
+    """
+    Authenticated GET endpoint (`/music/api/tracks/<track_id>/check-in-status/`)
+    reporting whether `request.user` already has a saved `SongFeeling` for `track`.
+    """
+    if not _has_listener_privileges(request.user):
+        return _listener_forbidden_json()
+    track = get_object_or_404(Track, pk=track_id)
+    has_feeling = SongFeeling.objects.filter(listener=request.user, track=track).exists()
+    return JsonResponse(
+        {
+            "has_feeling": has_feeling,
+            "track_id": track.pk,
+        },
+        status=200,
+    )
+
+
+@login_required
+@require_POST
+def track_quick_feeling_api_view(request, track_id: int):
+    """
+    Authenticated POST endpoint (`/music/api/tracks/<track_id>/quick-feeling/`)
+    creating or updating `request.user`'s `SongFeeling` from the gentle check-in card.
+    """
+    if not _has_listener_privileges(request.user):
+        return _listener_forbidden_json()
+    track = get_object_or_404(Track, pk=track_id)
+    content_type = (request.content_type or "").lower()
+
+    errors: dict[str, str] = {}
+    raw_moods_list: list[str] = []
+    raw_note: object = ""
+
+    if "application/json" in content_type:
+        try:
+            raw_data = json.loads((request.body or b"{}").decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Malformed JSON request body.",
+                    "errors": {"__all__": ["Malformed JSON request body."]},
+                },
+                status=400,
+            )
+        if not isinstance(raw_data, dict):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Quick check-in payload must be a JSON object.",
+                    "errors": {"__all__": ["Quick check-in payload must be a JSON object."]},
+                },
+                status=400,
+            )
+        raw_moods = raw_data.get("mood_slugs", [])
+        if raw_moods in (None, ""):
+            raw_moods_list = []
+        elif isinstance(raw_moods, str):
+            raw_moods_list = [part.strip().lower() for part in raw_moods.split(",") if part.strip()]
+        elif isinstance(raw_moods, list):
+            for item in raw_moods:
+                if not isinstance(item, str):
+                    errors["mood_slugs"] = "Each mood slug must be a string."
+                    break
+                cleaned_slug = item.strip().lower()
+                if cleaned_slug:
+                    raw_moods_list.append(cleaned_slug)
+        else:
+            errors["mood_slugs"] = "mood_slugs must be a list of 1 to 3 mood slugs."
+
+        raw_note = raw_data.get("note", "")
+    else:
+        for entry in request.POST.getlist("mood_slugs"):
+            for part in str(entry).split(","):
+                cleaned_slug = part.strip().lower()
+                if cleaned_slug:
+                    raw_moods_list.append(cleaned_slug)
+        raw_note = request.POST.get("note", "")
+
+    deduped_slugs: list[str] = []
+    for slug in raw_moods_list:
+        if slug not in deduped_slugs:
+            deduped_slugs.append(slug)
+
+    if raw_note is None:
+        cleaned_note = ""
+    elif isinstance(raw_note, bool) or not isinstance(raw_note, str):
+        errors["note"] = "Personal note must be text."
+        cleaned_note = ""
+    else:
+        cleaned_note = raw_note.strip()
+        if len(cleaned_note) > 240:
+            errors["note"] = "Personal note must be 240 characters or fewer."
+
+    if "mood_slugs" not in errors:
+        if len(deduped_slugs) > 3:
+            errors["mood_slugs"] = "Select at most 3 mood tags."
+        elif deduped_slugs:
+            mood_objs_by_slug = {
+                m.slug: m for m in MoodTag.objects.filter(slug__in=deduped_slugs)
+            }
+            unknown_slugs = [slug for slug in deduped_slugs if slug not in mood_objs_by_slug]
+            if unknown_slugs:
+                errors["mood_slugs"] = f"Unknown mood slug(s): {', '.join(unknown_slugs)}."
+        else:
+            mood_objs_by_slug = {}
+    else:
+        mood_objs_by_slug = {}
+
+    if not errors and not deduped_slugs and not cleaned_note:
+        errors["__all__"] = "Select at least one mood or write a short note before saving."
+
+    if errors:
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Please select 1–3 valid moods or write a note (up to 240 characters).",
+                "errors": errors,
+            },
+            status=400,
+        )
+
+    selected_mood_objs = [mood_objs_by_slug[slug] for slug in deduped_slugs]
+
+    with transaction.atomic():
+        feeling = (
+            SongFeeling.objects.select_for_update()
+            .filter(listener=request.user, track=track)
+            .first()
+        )
+        if feeling is None:
+            feeling = SongFeeling(
+                listener=request.user,
+                track=track,
+                note=cleaned_note,
+            )
+            feeling.full_clean()
+            feeling.save()
+            feeling.moods.set(selected_mood_objs)
+            created = True
+        else:
+            if cleaned_note:
+                feeling.note = cleaned_note
+            feeling.full_clean()
+            feeling.save()
+            if selected_mood_objs:
+                feeling.moods.set(selected_mood_objs)
+            created = False
+
+        saved_slugs = [m.slug for m in feeling.moods.all()]
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "created": created,
+            "track_id": track.pk,
+            "feeling": {
+                "id": feeling.pk,
+                "track_id": track.pk,
+                "mood_slugs": saved_slugs,
+                "note": feeling.note,
+                "is_favorite": feeling.is_favorite,
+            },
+        },
+        status=201 if created else 200,
+    )
+
+
+@login_required
+@require_POST
+def mood_chat_api_view(request):
+    """
+    Authenticated POST endpoint (`/music/api/mood-chat/`) interpreting English/Taglish
+    mood prompts deterministically and returning personal-meaning-ranked `Track` recommendations.
+    """
+    if not _has_listener_privileges(request.user):
+        return _listener_forbidden_json()
+    content_type = (request.content_type or "").lower()
+    if "application/json" in content_type:
+        try:
+            raw_data = json.loads((request.body or b"{}").decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Malformed JSON request body.",
+                    "errors": {"__all__": ["Malformed JSON request body."]},
+                },
+                status=400,
+            )
+        if not isinstance(raw_data, dict):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Mood chat payload must be a JSON object.",
+                    "errors": {"__all__": ["Mood chat payload must be a JSON object."]},
+                },
+                status=400,
+            )
+    else:
+        raw_data = request.POST.dict()
+
+    raw_prompt_val = raw_data.get("prompt", "")
+    if raw_prompt_val is None:
+        raw_prompt = ""
+    elif isinstance(raw_prompt_val, bool) or not isinstance(raw_prompt_val, str):
+        return JsonResponse(
+            {
+                "status": "error",
+                "message": "Prompt must be text.",
+                "errors": {"prompt": "Prompt must be text."},
+            },
+            status=400,
+        )
+    else:
+        raw_prompt = raw_prompt_val.strip()[:500]
+
+    raw_feedback_val = raw_data.get("session_feedback", "")
+    session_feedback = ""
+    if raw_feedback_val not in (None, ""):
+        if isinstance(raw_feedback_val, bool) or not isinstance(raw_feedback_val, str):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Invalid session_feedback value.",
+                    "errors": {"session_feedback": "session_feedback must be 'yes', 'somewhat', or 'no'."},
+                },
+                status=400,
+            )
+        session_feedback = raw_feedback_val.strip().lower()
+        if session_feedback not in VALID_SESSION_FEEDBACK_RATINGS:
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Invalid session_feedback rating.",
+                    "errors": {
+                        "session_feedback": (
+                            "session_feedback must be one of: "
+                            + ", ".join(VALID_SESSION_FEEDBACK_RATINGS)
+                            + "."
+                        )
+                    },
+                },
+                status=400,
+            )
+
+    if session_feedback and not raw_prompt:
+        return JsonResponse(
+            {
+                "status": "ok",
+                "feedback_recorded": True,
+                "session_feedback": session_feedback,
+                "interpretation": None,
+                "needs_clarification": False,
+                "clarification_question": "",
+                "clarification_choices": [],
+                "recommendations": [],
+            },
+            status=200,
+        )
+
+    intent = interpret_listening_intent(raw_prompt)
+    recommendations = (
+        []
+        if intent["needs_clarification"]
+        else recommend_tracks_for_user(request.user, intent, limit=15)
+    )
+
+    interpretation_payload = {
+        "prompt": intent["prompt"],
+        "current_moods": intent["current_moods"],
+        "current_mood_labels": [
+            CANONICAL_MOOD_LABELS.get(slug, slug.title()) for slug in intent["current_moods"]
+        ],
+        "desired_moods": intent["desired_moods"],
+        "desired_mood_labels": [
+            CANONICAL_MOOD_LABELS.get(slug, slug.title()) for slug in intent["desired_moods"]
+        ],
+        "target_moods": intent["target_moods"],
+        "target_mood_labels": [
+            CANONICAL_MOOD_LABELS.get(slug, slug.title()) for slug in intent["target_moods"]
+        ],
+        "avoided_moods": intent["avoided_moods"],
+        "avoided_mood_labels": [
+            CANONICAL_MOOD_LABELS.get(slug, slug.title()) for slug in intent["avoided_moods"]
+        ],
+        "energy": intent["energy"],
+        "activity": intent["activity"],
+        "confidence": intent["confidence"],
+    }
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "interpretation": interpretation_payload,
+            "needs_clarification": intent["needs_clarification"],
+            "clarification_question": intent["clarification_question"],
+            "clarification_choices": intent["clarification_choices"],
+            "recommendations": recommendations,
+            "feedback_recorded": bool(session_feedback),
+            "session_feedback": session_feedback or None,
+        },
+        status=200,
+    )
+
+
+@login_required
+@require_POST
+def track_toggle_favorite_api_view(request, track_id: int):
+    """
+    Authenticated POST endpoint (`/music/api/tracks/<track_id>/toggle-favorite/`)
+    atomically toggling `is_favorite` on `request.user`'s `SongFeeling` (or creating
+    a favorite `SongFeeling` if none exists yet).
+    """
+    if not _has_listener_privileges(request.user):
+        return _listener_forbidden_json()
+    track = get_object_or_404(Track, pk=track_id)
+
+    with transaction.atomic():
+        feeling = (
+            SongFeeling.objects.select_for_update()
+            .filter(listener=request.user, track=track)
+            .first()
+        )
+        if feeling is None:
+            feeling = SongFeeling(
+                listener=request.user,
+                track=track,
+                is_favorite=True,
+            )
+            feeling.full_clean()
+            feeling.save()
+            created = True
+        else:
+            feeling.is_favorite = not feeling.is_favorite
+            feeling.full_clean()
+            feeling.save(update_fields=["is_favorite", "updated_at"])
+            created = False
+
+        favorites_count = SongFeeling.objects.filter(
+            listener=request.user,
+            is_favorite=True,
+        ).count()
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "created": created,
+            "track_id": track.pk,
+            "is_favorite": feeling.is_favorite,
+            "favorites_count": favorites_count,
+        },
+        status=200,
+    )
+
+

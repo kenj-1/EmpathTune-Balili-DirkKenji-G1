@@ -22,17 +22,61 @@
             </div>
 
             <!-- Target Track Summary Card -->
-            <div class="p-3 rounded mb-4 border border-secondary" style="background-color: #0f172a;">
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-                    <div>
-                        <div class="fw-bold fs-5 text-light">{{ track.title }}</div>
-                        <div class="text-muted">{{ track.artist }}{% if track.album %} — {{ track.album }}{% endif %}</div>
+            <div class="p-3 rounded mb-4 border border-secondary" style="background-color: #101522;">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+                    <div class="d-flex align-items-center gap-3">
+                        {% if track.safe_artwork_url %}
+                            <img src="{{ track.safe_artwork_url }}" alt="{{ track.title }} artwork" width="52" height="52" class="rounded border border-secondary" style="object-fit: cover;">
+                        {% endif %}
+                        <div>
+                            <div class="fw-bold fs-5 text-light">{{ track.title }}</div>
+                            <div class="text-muted">{{ track.artist }}{% if track.album %} — {{ track.album }}{% endif %}</div>
+                            {% if track.provider_attribution %}
+                                <div class="small text-muted mt-1">
+                                    {{ track.provider_attribution }}
+                                    {% if track.safe_store_url %}
+                                        · <a href="{{ track.safe_store_url }}" target="_blank" rel="noopener noreferrer" class="text-decoration-none" style="color: #a5b4fc;">Open in Apple Music ↗</a>
+                                    {% endif %}
+                                </div>
+                            {% endif %}
+                        </div>
                     </div>
-                    {% if track.safe_preview_url %}
-                        <a href="{{ track.safe_preview_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-info btn-sm">
-                            ▶ Listen Preview
-                        </a>
-                    {% endif %}
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        {% if track.safe_preview_url %}
+                            <button
+                                type="button"
+                                class="btn btn-sm empath-play-trigger"
+                                data-play-track
+                                data-track-id="{{ track.id }}"
+                                data-title="{{ track.title }}"
+                                data-artist="{{ track.artist }}"
+                                data-album="{{ track.album }}"
+                                data-artwork="{{ track.safe_artwork_url }}"
+                                data-preview-url="{{ track.safe_preview_url }}"
+                                data-provider="{{ track.source_provider }}"
+                                data-store-url="{{ track.safe_store_url }}"
+                            >
+                                ▶ Play Preview
+                            </button>
+                            <button
+                                type="button"
+                                class="btn btn-sm empath-queue-trigger"
+                                data-queue-track
+                                data-track-id="{{ track.id }}"
+                                data-title="{{ track.title }}"
+                                data-artist="{{ track.artist }}"
+                                data-album="{{ track.album }}"
+                                data-artwork="{{ track.safe_artwork_url }}"
+                                data-preview-url="{{ track.safe_preview_url }}"
+                                data-provider="{{ track.source_provider }}"
+                                data-store-url="{{ track.safe_store_url }}"
+                            >
+                                + Queue
+                            </button>
+                        {% else %}
+                            <span class="empath-preview-unavailable" aria-disabled="true">Preview unavailable</span>
+                        {% endif %}
+                    </div>
                 </div>
                 {% if track.moods.all %}
                     <div class="mt-2 pt-2 border-top border-secondary d-flex flex-wrap align-items-center gap-1">

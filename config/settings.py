@@ -1,20 +1,63 @@
+from collections.abc import Mapping
 import os
 from pathlib import Path
-from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
+
+from config.database import build_databases, resolve_db_mode
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
+
+def build_allowed_hosts(environ: Mapping[str, str] | None = None) -> list[str]:
+    """Build ALLOWED_HOSTS from local defaults, DJANGO_ALLOWED_HOSTS, and RENDER_EXTERNAL_HOSTNAME."""
+    env = os.environ if environ is None else environ
+    hosts = ["127.0.0.1", "localhost"]
+    hosts.extend(
+        host.strip()
+        for host in env.get("DJANGO_ALLOWED_HOSTS", "").split(",")
+        if host.strip()
+    )
+    render_hostname = env.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
+    if render_hostname:
+        hosts.append(render_hostname)
+    return list(dict.fromkeys(hosts))
+
+
+def build_csrf_trusted_origins(environ: Mapping[str, str] | None = None) -> list[str]:
+    """Build CSRF_TRUSTED_ORIGINS from RENDER_EXTERNAL_HOSTNAME and DJANGO_CSRF_TRUSTED_ORIGINS."""
+    env = os.environ if environ is None else environ
+    origins: list[str] = []
+    render_hostname = env.get("RENDER_EXTERNAL_HOSTNAME", "").strip().rstrip("/")
+    if render_hostname:
+        if render_hostname.startswith(("http://", "https://")):
+            origins.append(render_hostname)
+        else:
+            origins.append(f"https://{render_hostname}")
+    for raw_origin in env.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(","):
+        origin = raw_origin.strip().rstrip("/")
+        if origin:
+            if not origin.startswith(("http://", "https://")):
+                origin = f"https://{origin}"
+            origins.append(origin)
+    return list(dict.fromkeys(origins))
+
+
+def build_staticfiles_dirs(base_dir: Path) -> list[Path]:
+    """Include BASE_DIR / 'static' only when present so collectstatic works in clean builds."""
+    static_dir = Path(base_dir) / "static"
+    return [static_dir] if static_dir.is_dir() else []
+
+
 SECRET_KEY = os.environ.get("EMPATH_SECRET_KEY") or "django-insecure-dev-key-change-in-prod"
 DEBUG = os.environ.get("DJANGO_DEBUG", "0").strip().lower() in ("1", "true", "yes", "on")
 
-_extra_allowed_hosts = [
-    host.strip()
-    for host in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",")
-    if host.strip()
-]
-ALLOWED_HOSTS = list(dict.fromkeys(["127.0.0.1", "localhost", *_extra_allowed_hosts]))
+ALLOWED_HOSTS = build_allowed_hosts(os.environ)
+CSRF_TRUSTED_ORIGINS = build_csrf_trusted_origins(os.environ)
+
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -33,6 +76,7 @@ AUTH_USER_MODEL = "accounts.User"
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -62,34 +106,8 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 
 # Database Configuration (Supabase PostgreSQL Default, Optional Local Mode via EMPATH_DB_MODE)
-DB_MODE = os.environ.get("EMPATH_DB_MODE", "postgres").strip().lower()
-
-if DB_MODE in ("", "postgres", "postgresql", "supabase"):
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": os.environ.get("EMPATH_DB_NAME", "postgres"),
-            "USER": os.environ.get("EMPATH_DB_USER", "postgres"),
-            "PASSWORD": os.environ.get("EMPATH_DB_PASSWORD", ""),
-            "HOST": os.environ.get("EMPATH_DB_HOST", "127.0.0.1"),
-            "PORT": os.environ.get("EMPATH_DB_PORT", "5432"),
-            "OPTIONS": {
-                "sslmode": "require",
-                "connect_timeout": 15,
-            },
-        }
-    }
-elif DB_MODE in ("local", "sqlite"):
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
-        }
-    }
-else:
-    raise ImproperlyConfigured(
-        "EMPATH_DB_MODE must be 'postgres' (default) or 'local'."
-    )
+DB_MODE = resolve_db_mode(os.environ)
+DATABASES = build_databases(os.environ, BASE_DIR)
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -104,7 +122,17 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
-STATICFILES_DIRS = [BASE_DIR / "static"]
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STATICFILES_DIRS = build_staticfiles_dirs(BASE_DIR)
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+    },
+}
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
