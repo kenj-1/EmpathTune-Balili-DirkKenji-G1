@@ -1,0 +1,1303 @@
+/* ==========================================================================
+   EmpathTune Figma-Synced Midnight Indigo Streaming Design System (theme.css)
+   8pt Spacing Scale · Selective Chrome Glassmorphism · Solid #182034 Surfaces
+   ========================================================================== */
+
+:root {
+    /* Core Surface & Accent Hierarchy */
+    --bg-canvas: #101522;
+    --bg-surface: #182034;
+    --bg-elevated: #1E293B;
+    --border-subtle: rgba(148, 163, 184, 0.14);
+    --border-strong: rgba(148, 163, 184, 0.24);
+    --accent-primary: #6366F1;
+    --accent-primary-hover: #5558E6;
+    --accent-soft: #818CF8;
+    --accent-tint: rgba(99, 102, 241, 0.15);
+    --accent-glow: rgba(99, 102, 241, 0.28);
+    --text-primary: #F8FAFC;
+    --text-secondary: #94A3B8;
+    --danger-soft: #FCA5A5;
+    --danger-border: rgba(248, 113, 113, 0.36);
+    --success-soft: #86EFAC;
+    --warning-soft: #FDE047;
+
+    /* 8pt Spacing Scale */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 24px;
+    --space-6: 32px;
+
+    /* Radii & Layout */
+    --radius-card: 16px;
+    --radius-control: 12px;
+    --radius-pill: 9999px;
+    --sidebar-width: 248px;
+    --container-max: 1360px;
+
+    /* Floating Chrome Selective Glassmorphism */
+    --glass-bg: rgba(24, 32, 52, 0.78);
+    --glass-border: rgba(148, 163, 184, 0.14);
+    --glass-blur: 16px;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* Fluid Typography */
+h1,
+.h3 {
+    font-size: clamp(1.35rem, 1.1rem + 0.9vw, 1.85rem);
+    line-height: 1.2;
+    letter-spacing: -0.022em;
+}
+
+h2,
+.h4,
+.h5 {
+    font-size: clamp(1.04rem, 0.96rem + 0.35vw, 1.22rem);
+    line-height: 1.28;
+    letter-spacing: -0.015em;
+}
+
+a {
+    color: var(--accent-soft);
+    transition: color 0.15s ease;
+}
+
+a:hover {
+    color: #c7d2fe;
+}
+
+.text-muted,
+.form-text {
+    color: var(--text-secondary) !important;
+}
+
+.text-light {
+    color: var(--text-primary) !important;
+}
+
+.border-secondary {
+    border-color: var(--border-subtle) !important;
+}
+
+/* 8pt Layout Stack & Grid Gutters */
+.empath-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.row.g-4 {
+    --bs-gutter-x: 18px;
+    --bs-gutter-y: 20px;
+}
+
+.row.g-3 {
+    --bs-gutter-x: 16px;
+    --bs-gutter-y: 16px;
+}
+
+/* Overflow & Truncation Guards */
+.min-w-0,
+.empath-min-w-0 {
+    min-width: 0 !important;
+}
+
+.empath-truncate-1 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.empath-truncate-2 {
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+/* ==========================================================================
+   Four-Bar Brandmark ("EmpathTune.")
+   ========================================================================== */
+
+.empath-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    color: var(--text-primary);
+    font-weight: 800;
+    font-size: 1.16rem;
+    letter-spacing: -0.025em;
+}
+
+.empath-brand:hover,
+.empath-brand:focus-visible {
+    color: var(--text-primary);
+}
+
+.empath-eq-bars {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 20px;
+    flex-shrink: 0;
+}
+
+.empath-eq-bars span {
+    display: block;
+    width: 3px;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(180deg, var(--accent-soft) 0%, var(--accent-primary) 100%);
+}
+
+.empath-eq-bars span:nth-child(1) { height: 10px; }
+.empath-eq-bars span:nth-child(2) { height: 18px; }
+.empath-eq-bars span:nth-child(3) { height: 14px; }
+.empath-eq-bars span:nth-child(4) { height: 9px; }
+
+.empath-brand__dot {
+    color: var(--text-primary);
+}
+
+/* ==========================================================================
+   Authenticated Left Sidebar Rail & Glassmorphic Sticky Top Search Header
+   ========================================================================== */
+
+.empath-shell {
+    display: flex;
+    min-height: 100vh;
+    width: 100%;
+}
+
+.empath-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: var(--sidebar-width);
+    z-index: 1035;
+    background-color: var(--bg-surface);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    padding: 20px 14px;
+    overflow-y: auto;
+    transition: transform 0.22s ease;
+}
+
+body.has-empath-player .empath-sidebar {
+    padding-bottom: 92px;
+}
+
+.empath-sidebar__brand-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 10px 20px;
+}
+
+.empath-sidebar__nav {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    flex: 1 1 auto;
+}
+
+.empath-nav-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.empath-nav-group__label {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    padding: 0 12px;
+    margin-bottom: 4px;
+}
+
+.empath-nav-link {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: var(--radius-control);
+    color: var(--text-secondary);
+    text-decoration: none;
+    font-size: 0.88rem;
+    font-weight: 500;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.empath-nav-link:hover,
+.empath-nav-link:focus-visible {
+    background-color: var(--bg-elevated);
+    color: var(--text-primary);
+}
+
+.empath-nav-link.is-active {
+    background-color: var(--bg-elevated);
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.empath-nav-link.is-active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 3px;
+    border-radius: var(--radius-pill);
+    background-color: var(--accent-primary);
+    box-shadow: 0 0 10px var(--accent-soft);
+}
+
+.empath-nav-link__icon {
+    width: 18px;
+    text-align: center;
+    font-size: 0.92rem;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+
+.empath-nav-link.is-active .empath-nav-link__icon {
+    color: var(--accent-soft);
+}
+
+/* Sidebar "It starts with you" Card */
+.empath-explainer-card {
+    margin-top: auto;
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    padding: 14px 16px;
+}
+
+.empath-explainer-card__title {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-bottom: 4px;
+}
+
+.empath-explainer-card__steps {
+    font-size: 0.74rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    margin: 0;
+}
+
+.empath-explainer-card__cta {
+    display: inline-block;
+    margin-top: 2px;
+    color: var(--accent-soft);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.empath-sidebar__footer {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.empath-user-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.empath-user-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-pill);
+    background-color: rgba(99, 102, 241, 0.22);
+    border: 1px solid rgba(129, 140, 248, 0.35);
+    color: #c7d2fe;
+    font-weight: 700;
+    font-size: 0.8rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    text-transform: lowercase;
+}
+
+.empath-logout-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    font-weight: 500;
+    padding: 4px 8px;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.empath-logout-btn:hover,
+.empath-logout-btn:focus-visible {
+    color: var(--text-primary);
+    background-color: var(--bg-elevated);
+}
+
+.empath-sidebar-backdrop {
+    display: none;
+}
+
+.empath-main-wrap {
+    flex: 1 1 0%;
+    min-width: 0;
+    margin-left: var(--sidebar-width);
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+}
+
+/* Selective Glassmorphism Chrome 1: Sticky Top Search Header */
+.empath-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 1025;
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    border-bottom: 1px solid var(--glass-border);
+    padding: 12px clamp(16px, 2.5vw, 28px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.empath-topbar__left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.empath-topbar__title {
+    font-size: 1.12rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    letter-spacing: -0.015em;
+}
+
+.empath-sidebar-toggle {
+    display: none;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    border-radius: var(--radius-control);
+    padding: 6px 10px;
+    font-size: 0.95rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/* Topbar Global Search Pill */
+.empath-global-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: min(390px, 48vw);
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    padding: 6px 8px 6px 14px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.empath-global-search:focus-within {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 0.18rem var(--accent-glow);
+}
+
+.empath-global-search__icon {
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    flex-shrink: 0;
+}
+
+.empath-global-search__input {
+    flex: 1 1 0%;
+    min-width: 0;
+    background: transparent !important;
+    border: none !important;
+    color: var(--text-primary) !important;
+    font-size: 0.84rem;
+    padding: 2px 0;
+    outline: none;
+    box-shadow: none !important;
+}
+
+.empath-global-search__input::placeholder {
+    color: var(--text-secondary);
+}
+
+.empath-kbd-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    font-size: 0.7rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: var(--text-secondary);
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    flex-shrink: 0;
+    user-select: none;
+}
+
+.empath-content {
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: var(--container-max);
+    margin: 0 auto;
+    padding: 20px clamp(16px, 2.5vw, 28px) 32px;
+}
+
+@media (max-width: 991.98px) {
+    .empath-sidebar {
+        transform: translateX(-100%);
+        box-shadow: 16px 0 40px rgba(2, 6, 23, 0.75);
+    }
+
+    .empath-sidebar.is-open {
+        transform: translateX(0);
+    }
+
+    .empath-sidebar-backdrop.is-open {
+        display: block;
+        position: fixed;
+        inset: 0;
+        z-index: 1030;
+        background-color: rgba(2, 6, 23, 0.62);
+    }
+
+    .empath-main-wrap {
+        margin-left: 0;
+    }
+
+    .empath-sidebar-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .empath-global-search {
+        width: 100%;
+        max-width: 210px;
+    }
+    .empath-kbd-badge {
+        display: none;
+    }
+}
+
+/* ==========================================================================
+   Guest Ambient Shell, 440px Auth Cards & Role Selector Pills
+   ========================================================================== */
+
+.empath-guest-shell {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background:
+        radial-gradient(circle at 50% 18%, rgba(99, 102, 241, 0.22) 0%, rgba(16, 21, 34, 0) 54%),
+        var(--bg-canvas);
+}
+
+.empath-guest-header {
+    position: sticky;
+    top: 0;
+    z-index: 1025;
+    padding: 12px 24px;
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    border-bottom: 1px solid var(--glass-border);
+}
+
+.empath-guest-main {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 16px;
+}
+
+.empath-auth-card {
+    width: 100%;
+    max-width: 440px;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    padding: 28px 24px;
+    box-shadow: 0 24px 56px rgba(2, 6, 23, 0.56);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+/* Segmented Role Selector Pills (Sign Up) */
+.empath-role-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 4px;
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+}
+
+.empath-role-option {
+    position: relative;
+    margin: 0;
+}
+
+.empath-role-option input[type="radio"] {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.empath-role-option__pill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-radius: var(--radius-pill);
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+    text-align: center;
+}
+
+.empath-role-option input[type="radio"]:checked + .empath-role-option__pill {
+    background-color: var(--accent-primary);
+    color: #ffffff;
+    box-shadow: 0 2px 10px rgba(99, 102, 241, 0.35);
+}
+
+.empath-role-option input[type="radio"]:focus-visible + .empath-role-option__pill {
+    outline: 2px solid var(--accent-soft);
+    outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Solid #182034 Content Cards, Editorial Hero & KPI Stat Cards
+   ========================================================================== */
+
+.card,
+.empath-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    color: var(--text-primary);
+    padding: clamp(20px, 2vw, 24px);
+    box-shadow: 0 6px 20px rgba(2, 6, 23, 0.22);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.card.p-0 {
+    padding: 0 !important;
+}
+
+.empath-hero-card {
+    background:
+        radial-gradient(ellipse at 78% 20%, rgba(99, 102, 241, 0.22) 0%, rgba(30, 41, 59, 0.42) 42%, rgba(24, 32, 52, 0) 72%),
+        var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    padding: 24px;
+    box-shadow: 0 8px 24px rgba(2, 6, 23, 0.26);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.empath-stat-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    padding: 20px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+    transition: border-color 0.15s ease;
+}
+
+.empath-stat-card:hover {
+    border-color: rgba(129, 140, 248, 0.34);
+}
+
+.empath-stat-card__top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.empath-stat-card__label {
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+.empath-stat-card__icon {
+    color: var(--accent-soft);
+    font-size: 0.95rem;
+    line-height: 1;
+}
+
+.empath-stat-card__bottom {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.empath-stat-card__value {
+    font-size: clamp(1.55rem, 1.3rem + 0.8vw, 1.95rem);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    color: var(--text-primary);
+}
+
+.empath-stat-card__sub {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+.empath-inset-box {
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    padding: 12px 16px;
+}
+
+.empath-empty-state {
+    background-color: var(--bg-surface);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-card);
+    padding: 32px 24px;
+    text-align: center;
+}
+
+/* ==========================================================================
+   4-Column Discover Vertical Track Cards (Screen 2)
+   ========================================================================== */
+
+.empath-track-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 18px;
+    align-items: stretch;
+}
+
+.empath-track-grid > *,
+.empath-track-grid > [class*="col-"] {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+
+@media (max-width: 359.98px) {
+    .empath-track-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.empath-vtrack-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    padding: 16px;
+    height: 100%;
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.empath-vtrack-card:hover {
+    border-color: rgba(129, 140, 248, 0.38);
+}
+
+.empath-vtrack-card__art {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: var(--radius-control);
+    overflow: hidden;
+    background:
+        radial-gradient(circle at 30% 25%, rgba(129, 140, 248, 0.32) 0%, rgba(24, 32, 52, 0.85) 55%, #101522 100%);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent-soft);
+    font-size: 2rem;
+}
+
+.empath-vtrack-card__art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.empath-vtrack-card__unavail-overlay {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    padding: 5px 10px;
+    border-radius: var(--radius-pill);
+    background: rgba(16, 21, 34, 0.82);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 500;
+    text-align: center;
+}
+
+.empath-vtrack-card__body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.empath-vtrack-card__title {
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1.25;
+}
+
+.empath-vtrack-card__artist {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    line-height: 1.25;
+}
+
+.empath-vtrack-card__actions {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.empath-vtrack-card__subactions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.empath-vtrack-card__subactions > * {
+    flex: 1 1 0%;
+    text-align: center;
+    justify-content: center;
+}
+
+/* ==========================================================================
+   Compact Track Rows & Sound Profile Horizontal Bars (Screen 1 & Screen 3)
+   ========================================================================== */
+
+.empath-track-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-subtle);
+    min-width: 0;
+}
+
+.empath-track-row:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+
+.empath-track-row:first-child {
+    padding-top: 0;
+}
+
+.empath-track-row__thumb {
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: radial-gradient(circle at 35% 30%, rgba(129, 140, 248, 0.28), #101522);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent-soft);
+    font-size: 0.95rem;
+    flex-shrink: 0;
+}
+
+.empath-track-row__thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.empath-soundbar-row {
+    display: grid;
+    grid-template-columns: 118px minmax(0, 1fr) 48px;
+    align-items: center;
+    gap: 14px;
+}
+
+@media (max-width: 575.98px) {
+    .empath-soundbar-row {
+        grid-template-columns: 100px minmax(0, 1fr) 42px;
+        gap: 10px;
+    }
+}
+
+/* ==========================================================================
+   Unified Dark Forms, Buttons, Pills, Badges, Alerts & Tables
+   ========================================================================== */
+
+.form-label {
+    color: var(--text-primary);
+    font-size: 0.84rem;
+    font-weight: 600;
+    margin-bottom: 6px;
+}
+
+.form-control,
+.form-select {
+    background-color: var(--bg-canvas) !important;
+    border: 1px solid var(--border-subtle) !important;
+    border-radius: var(--radius-control);
+    color: var(--text-primary) !important;
+    padding: 10px 14px;
+    font-size: 0.88rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.form-control::placeholder {
+    color: var(--text-secondary) !important;
+    opacity: 0.85;
+}
+
+.form-control:focus,
+.form-select:focus {
+    background-color: var(--bg-canvas) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--accent-primary) !important;
+    box-shadow: 0 0 0 0.2rem var(--accent-glow) !important;
+    outline: none;
+}
+
+.form-control:disabled,
+.form-control[readonly] {
+    background-color: rgba(16, 21, 34, 0.55) !important;
+    color: var(--text-secondary) !important;
+    opacity: 0.85;
+}
+
+.form-select option {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+}
+
+.form-check-input {
+    background-color: var(--bg-canvas);
+    border-color: var(--border-strong);
+    cursor: pointer;
+}
+
+.form-check-input:checked {
+    background-color: var(--accent-primary);
+    border-color: var(--accent-primary);
+}
+
+.empath-check-tile {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: var(--radius-control);
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.empath-check-tile:hover {
+    background-color: var(--bg-elevated);
+    border-color: rgba(99, 102, 241, 0.42);
+}
+
+.empath-field-error {
+    color: var(--danger-soft);
+    font-size: 0.78rem;
+    margin-top: 4px;
+}
+
+/* Buttons & Pills */
+.btn {
+    border-radius: var(--radius-pill);
+    font-weight: 600;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-sm {
+    font-size: 0.78rem;
+    padding: 5px 13px;
+}
+
+.btn-pill {
+    border-radius: var(--radius-pill) !important;
+}
+
+.btn-primary {
+    background-color: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: #ffffff;
+}
+
+.btn-primary:hover,
+.btn-primary:focus-visible {
+    background-color: var(--accent-primary-hover);
+    border-color: var(--accent-primary-hover);
+    color: #ffffff;
+}
+
+.btn-outline-light,
+.btn-outline-secondary,
+.btn-outline-info {
+    background-color: rgba(16, 21, 34, 0.65);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+}
+
+.btn-outline-light:hover,
+.btn-outline-secondary:hover,
+.btn-outline-info:hover,
+.btn-outline-light:focus-visible,
+.btn-outline-secondary:focus-visible,
+.btn-outline-info:focus-visible {
+    background-color: var(--bg-elevated);
+    border-color: var(--accent-soft);
+    color: #ffffff;
+}
+
+.btn-outline-warning {
+    background-color: rgba(250, 204, 21, 0.08);
+    border: 1px solid rgba(250, 204, 21, 0.38);
+    color: var(--warning-soft);
+}
+
+.btn-outline-warning:hover {
+    background-color: rgba(250, 204, 21, 0.18);
+    color: #fef9c3;
+}
+
+.btn-outline-danger {
+    background-color: rgba(239, 68, 68, 0.08);
+    border: 1px solid var(--danger-border);
+    color: var(--danger-soft);
+}
+
+.btn-outline-danger:hover {
+    background-color: rgba(239, 68, 68, 0.2);
+    border-color: #f87171;
+    color: #fee2e2;
+}
+
+/* Filter & Mood Pills */
+.empath-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border-radius: var(--radius-pill);
+    font-size: 0.79rem;
+    font-weight: 500;
+    text-decoration: none;
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.empath-pill:hover,
+.empath-pill:focus-visible {
+    background-color: var(--bg-elevated);
+    border-color: rgba(129, 140, 248, 0.42);
+    color: var(--text-primary);
+}
+
+.empath-pill.is-active {
+    background-color: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.empath-pill--amber {
+    border-color: rgba(250, 204, 21, 0.4);
+    color: var(--warning-soft);
+}
+
+.empath-pill--amber.is-active {
+    background-color: rgba(250, 204, 21, 0.2);
+    border-color: rgba(250, 204, 21, 0.75);
+    color: #fef08a;
+}
+
+.empath-mood-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+    font-size: 0.72rem;
+    font-weight: 500;
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    color: #c7d2fe;
+    white-space: nowrap;
+}
+
+.empath-badge-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 11px;
+    border-radius: var(--radius-pill);
+    font-size: 0.71rem;
+    font-weight: 600;
+    background-color: var(--accent-tint);
+    border: 1px solid rgba(129, 140, 248, 0.32);
+    color: #c7d2fe;
+}
+
+.empath-badge-eyebrow--curator {
+    background-color: rgba(250, 204, 21, 0.14);
+    border-color: rgba(250, 204, 21, 0.38);
+    color: var(--warning-soft);
+}
+
+.empath-badge-eyebrow--danger {
+    background-color: rgba(239, 68, 68, 0.15);
+    border-color: var(--danger-border);
+    color: var(--danger-soft);
+}
+
+/* Streaming Search Bar (Discover) */
+.empath-search-pill-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    padding: 4px 5px 4px 16px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.empath-search-pill-bar:focus-within {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 0.2rem var(--accent-glow);
+}
+
+.empath-search-pill-bar__input {
+    flex: 1 1 0%;
+    min-width: 0;
+    background: transparent !important;
+    border: none !important;
+    color: var(--text-primary) !important;
+    padding: 6px 4px;
+    font-size: 0.88rem;
+    box-shadow: none !important;
+    outline: none;
+}
+
+.empath-search-pill-bar__input::placeholder {
+    color: var(--text-secondary);
+}
+
+/* Dark Alerts, Lists & Tables */
+.alert {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    color: var(--text-primary);
+}
+
+.alert-success {
+    background-color: rgba(22, 101, 52, 0.24);
+    border-color: rgba(74, 222, 128, 0.36);
+    color: #dcfce7;
+}
+
+.alert-danger {
+    background-color: rgba(153, 27, 27, 0.26);
+    border-color: var(--danger-border);
+    color: #fee2e2;
+}
+
+.alert-warning {
+    background-color: rgba(133, 77, 14, 0.26);
+    border-color: rgba(250, 204, 21, 0.36);
+    color: #fef9c3;
+}
+
+.alert-info {
+    background-color: rgba(30, 58, 138, 0.3);
+    border-color: rgba(99, 102, 241, 0.4);
+    color: #e0e7ff;
+}
+
+.alert .btn-close {
+    filter: invert(1) grayscale(100%) brightness(200%);
+    opacity: 0.75;
+}
+
+.list-group-item {
+    background-color: transparent;
+    color: var(--text-primary);
+    border-color: var(--border-subtle);
+}
+
+.empath-table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--text-primary);
+    --bs-table-border-color: var(--border-subtle);
+    --bs-table-hover-bg: rgba(30, 41, 59, 0.55);
+    --bs-table-hover-color: var(--text-primary);
+    color: var(--text-primary);
+    margin-bottom: 0;
+}
+
+.empath-table thead th {
+    font-size: 0.71rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-secondary);
+    background-color: rgba(16, 21, 34, 0.5);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+/* Error Stage Cards */
+.empath-error-card {
+    max-width: 460px;
+    margin: 32px auto;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    padding: 32px 24px;
+    text-align: center;
+    box-shadow: 0 20px 44px rgba(2, 6, 23, 0.48);
+}
+
+.empath-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 14px;
+    border-radius: var(--radius-pill);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    background-color: var(--accent-tint);
+    border: 1px solid rgba(129, 140, 248, 0.4);
+    color: #c7d2fe;
+    margin-bottom: 16px;
+}
+
+.empath-status-pill--danger {
+    background-color: rgba(239, 68, 68, 0.16);
+    border-color: var(--danger-border);
+    color: var(--danger-soft);
+}
+
+/* Selective Glassmorphism Chrome 5: #quick-feeling-popover */
+#quick-feeling-popover,
+.empath-feeling-popover {
+    position: fixed;
+    right: 16px;
+    bottom: 88px;
+    width: min(400px, calc(100vw - 32px));
+    z-index: 1046;
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-card);
+    padding: 20px;
+    box-shadow: 0 22px 48px rgba(2, 6, 23, 0.68);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    color: var(--text-primary);
+}
+
+.empath-feeling-popover[hidden] {
+    display: none !important;
+}
+
+@media (max-width: 767.98px) {
+    #quick-feeling-popover,
+    .empath-feeling-popover {
+        left: 12px;
+        right: 12px;
+        bottom: 140px;
+        width: auto;
+    }
+}

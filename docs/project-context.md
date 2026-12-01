@@ -285,6 +285,21 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - Documented `EMPATH_DB_MODE=auto`, `EMPATH_DB_FALLBACK_TIMEOUT=3`, and blank `EMPATH_BOOTSTRAP_ADMIN_*` placeholders in `.env.example` and `README.md`.
   - Expanded automated unit tests to **`50/50` passing tests** (`14` in `config/tests.py` + `2` in `accounts/tests.py` + `3` in `dashboard/tests.py` + `31` in `music/tests.py`).
 
+---
+
+## 12. Feature Branch: `feature/figma-ui-sync` (Branched from `develop`)
+
+### Figma Design System Sync: Midnight Indigo Streaming Layout & Components (Complete)
+
+- **Midnight Indigo Design Tokens & Selective Floating-Chrome Glassmorphism (`static/css/theme.css`, `static/css/player.css`):**
+  - Synced surface hierarchy (`#101522` canvas, `#182034` solid content cards & left sidebar, `#1E293B` hover/active pills, `#6366F1` primary indigo, `#818CF8` soft glow, `1px solid rgba(148, 163, 184, 0.14)` hairline borders) and 8pt spacing/scaling (`20px–24px` card padding, `16px–20px` gutters, `16px` card radius, `12px` inputs/art, `9999px` pills, `max-width: 1360px` container).
+  - Restricted translucent glassmorphism (`rgba(24, 32, 52, 0.78)`, `backdrop-filter: blur(16px)`) strictly to floating chrome: sticky top search header, fixed 3-zone bottom audio player bar, slide-over `Up Next` queue drawer, `#gentle-check-in`, and `#quick-feeling-popover`.
+- **Figma Screen Alignment Across Shell, Listener, Curator, Auth & Error Views (`templates/base.html`, `templates/dashboard/*.html`, `templates/music/*.html`, `templates/registration/*.html`, `templates/403.html`, `templates/404.html`, `templates/500.html`):**
+  - **App Shell & Slide-Over Drawer (`base.html`):** Left sidebar rail with four-bar `EmpathTune.` brandmark, active left-accent pill bar, *"It starts with you"* explainer card, user footer + `Log out`, sticky search header (`/` shortcut), `#quick-feeling-popover`, and right-side glassmorphic slide-over `Up Next` drawer.
+  - **Listener Dashboard (`listener_dashboard.html`, `mood_chat_card.html`):** Editorial hero banner, streamlined `"How are you feeling?"` card with 4 vibe pills, 4-card KPI stat row with subtle icons, and balanced `"Browse by Mood"` + `"Recent Song Meanings"` split.
+  - **Discover Music (`track_discover.html`):** Horizontal `All` / `Catalog` / `iTunes Previews` + 6 mood filter pills and equal-height 4-column (`repeat(auto-fill, minmax(220px, 1fr))`) square-artwork vertical track cards (`Play Preview`, `Play Next`, `+ Queue`, `+ Feeling`, 1-line Apple attribution + `target="_blank" rel="noopener noreferrer"`, and `Preview unavailable` overlay/badge).
+  - **Sound Profile, Library, History, Curator, Auth & Errors:** Synced horizontal indigo Sound Profile mood bars & resonated rows (`sound_profile.html`), `440px` Login/Sign Up cards with segmented Listener/Curator role selector pills (`login.html`, `signup.html`), Curator CRUD views, and `403`/`404`/`500` error stage cards (`50/50` automated tests passing).
+
 
 
 
