@@ -300,6 +300,28 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - **Discover Music (`track_discover.html`):** Horizontal `All` / `Catalog` / `iTunes Previews` + 6 mood filter pills and equal-height 4-column (`repeat(auto-fill, minmax(220px, 1fr))`) square-artwork vertical track cards (`Play Preview`, `Play Next`, `+ Queue`, `+ Feeling`, 1-line Apple attribution + `target="_blank" rel="noopener noreferrer"`, and `Preview unavailable` overlay/badge).
   - **Sound Profile, Library, History, Curator, Auth & Errors:** Synced horizontal indigo Sound Profile mood bars & resonated rows (`sound_profile.html`), `440px` Login/Sign Up cards with segmented Listener/Curator role selector pills (`login.html`, `signup.html`), Curator CRUD views, and `403`/`404`/`500` error stage cards (`50/50` automated tests passing).
 
+---
+
+## 13. Feature Branch: `feature/async-outbox-supabase-sync`
+
+### Asynchronous SQLite Outbox & Throttled Supabase Recovery Sync (Complete)
+
+- **Dual DB Alias & Exclusive Outbox Router (`config/database.py`, `config/settings.py`, `music/migrations/0002_seed_core_moods.py`):**
+  - Preserved `default` as Supabase PostgreSQL (Session Pooler port `5432`, `CONN_HEALTH_CHECKS=True`, `sslmode="require"`, `connect_timeout=15`) and registered `local_fallback` SQLite (`BASE_DIR / "db.sqlite3"`) across all DB modes (`auto`, `postgres`, `local`).
+  - Added `OutboxDatabaseRouter` (`DATABASE_ROUTERS = ["config.database.OutboxDatabaseRouter"]`) routing `music.SyncOutbox` reads, writes, and migrations exclusively to `local_fallback`, and updated `0002_seed_core_moods.py` to check `router.allow_migrate_model` so `local_fallback` migrations never seed or query `MoodTag`.
+- **`SyncOutbox` Model & `enqueue_or_write(...)` Fallback Service (`music/models.py`, `music/migrations/0007_syncoutbox.py`, `music/admin.py`, `music/services/outbox_sync.py`, `music/views.py`):**
+  - Added `SyncOutbox` (`event_type`, `natural_key`, `payload` JSON, `status` `pending`/`synced`/`failed`, `retry_count`, `last_error`, `created_at`, `updated_at`, `synced_at`).
+  - Wired `enqueue_or_write(...)` into `SongFeelingUpsertView`, `listening_event_api_view`, `track_quick_feeling_api_view`, and `track_toggle_favorite_api_view` so writes try `default` first and seamlessly buffer into `local_fallback` on `OperationalError` / `InterfaceError` (returning `202` JSON for API endpoints or a clean PRG redirect with status alert for `SongFeelingUpsertView`).
+- **Throttled Recovery Worker & Management Command (`music/management/commands/sync_outbox.py`, `music/apps.py`):**
+  - Added `py manage.py sync_outbox` (`--once` and continuous daemon mode, configurable `--interval`, `--batch-size`, `--delay`) plus an auto-starting daemon thread in `MusicConfig.ready()` (disabled during `test` runs, short-lived CLI commands, and outer `runserver` reloader process).
+  - Polls `default` connectivity (`SELECT 1`) every `20` seconds and drains `pending` rows in small batches (`max 5` per batch, `0.3s` delay between writes) using idempotent `update_or_create` lookups by natural keys (`username`, `track_id`).
+- **Navbar Sync Status Endpoint & Midnight Indigo Indicator (`music/views.py`, `music/urls.py`, `templates/base.html`, `static/css/theme.css`, `static/js/sync_status.js`, `static/js/player.js`):**
+  - Added authenticated `GET /music/api/sync-status/` returning `pending_count`, `failed_count`, `synced_count`, `is_syncing`, `db_healthy`, and `db_backend`.
+  - Added `#empath-sync-status-pill` in the `templates/base.html` navbar (hidden when idle, visible in Midnight Indigo when queued or syncing) driven by `static/js/sync_status.js`.
+- **Automated Tests (`config/tests.py`, `music/tests.py`):**
+  - Added `test_dual_db_alias_registers_local_fallback_and_outbox_router` (`config/tests.py`) and 5 `AsyncOutboxSupabaseSyncTests` methods (`music/tests.py`) covering `OperationalError`/`InterfaceError` outbox buffering, `sync_outbox --once` idempotent recovery replay, 5-row/0.3s throttled batching & offline deferral, `/music/api/sync-status/` + navbar pill rendering, and worker test-run guard (`56/56` tests passing).
+
+
 
 
 

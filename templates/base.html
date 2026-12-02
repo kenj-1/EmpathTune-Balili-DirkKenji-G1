@@ -167,6 +167,17 @@
                 </div>
 
                 <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                    <div
+                        id="empath-sync-status-pill"
+                        class="empath-sync-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium"
+                        data-sync-status-url="{% url 'music:api_sync_status' %}"
+                        role="status"
+                        aria-live="polite"
+                        hidden
+                    >
+                        <span class="empath-sync-pill__dot" aria-hidden="true"></span>
+                        <span id="empath-sync-status-text">Synced</span>
+                    </div>
                     {% if user.role == 'listener' or user.is_superuser %}
                         <form
                             id="empath-global-search-form"
@@ -504,6 +515,7 @@
     <script src="{% static 'js/player.js' %}" defer></script>
     <script src="{% static 'js/mood_chat.js' %}" defer></script>
     <script src="{% static 'js/discover.js' %}" defer></script>
+    <script src="{% static 'js/sync_status.js' %}" defer></script>
     <script>
     (function () {
         "use strict";
@@ -647,9 +659,14 @@
                             return;
                         }
                         if (popFeedback) {
-                            popFeedback.textContent = "Saved to My Meanings ✓";
+                            popFeedback.textContent = (res.d && res.d.queued)
+                                ? "Queued locally for sync ✓"
+                                : "Saved to My Meanings ✓";
                             popFeedback.classList.remove("is-error");
                             popFeedback.hidden = false;
+                        }
+                        if (res.d && res.d.queued) {
+                            document.dispatchEvent(new CustomEvent("empathtune:outbox-updated"));
                         }
                         window.setTimeout(closePopover, 750);
                     })
