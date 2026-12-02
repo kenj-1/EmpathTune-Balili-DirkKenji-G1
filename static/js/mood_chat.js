@@ -2,11 +2,6 @@
 (function () {
     "use strict";
 
-    var widgets = document.querySelectorAll("[data-mood-chat-widget]");
-    if (!widgets.length) {
-        return;
-    }
-
     function sanitizeHttpUrl(rawUrl) {
         if (typeof rawUrl !== "string") {
             return "";
@@ -603,7 +598,18 @@
         }
     }
 
-    for (var i = 0; i < widgets.length; i += 1) {
-        initMoodChatWidget(widgets[i]);
+    function initAllMoodChatWidgets() {
+        var widgets = document.querySelectorAll("[data-mood-chat-widget]");
+        for (var i = 0; i < widgets.length; i += 1) {
+            var widget = widgets[i];
+            if (widget.getAttribute("data-mood-chat-bound") === "1") {
+                continue;
+            }
+            widget.setAttribute("data-mood-chat-bound", "1");
+            initMoodChatWidget(widget);
+        }
     }
+
+    initAllMoodChatWidgets();
+    document.addEventListener("empathtune:page-loaded", initAllMoodChatWidgets);
 })();

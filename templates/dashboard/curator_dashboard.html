@@ -1,37 +1,36 @@
 {% extends 'base.html' %}
 
 {% block title %}Curator Dashboard | EmpathTune{% endblock %}
-{% block topbar_heading %}Curator Console{% endblock %}
+{% block topbar_heading %}Curator Dashboard{% endblock %}
 
 {% block content %}
 <div class="row g-4">
-    <!-- Curator Hero -->
+    <!-- Curator Welcome Banner (Figma Frame 3 · 29:2) -->
     <div class="col-12">
         <div class="empath-hero-card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div>
-                    <span class="empath-badge-eyebrow empath-badge-eyebrow--curator mb-2">✦ Curator Studio</span>
                     <h1 class="h3 fw-bold mb-1 text-light">Catalog Overview — {{ user.username }}</h1>
-                    <p class="text-muted small mb-0">Curate tracks and emotional mood tags.</p>
+                    <p class="text-muted small mb-0">Shape a catalog that connects with every listener.</p>
                 </div>
                 <div class="d-flex flex-wrap gap-2">
-                    <a href="{% url 'music:curator_track_list' %}" class="btn btn-primary btn-sm px-4 py-2">Manage Catalog</a>
-                    <a href="{% url 'music:curator_track_create' %}" class="btn btn-outline-light btn-sm px-4 py-2">+ Add Track</a>
+                    <a href="{% url 'music:curator_track_list' %}" class="btn btn-outline-light btn-sm px-4 py-2">Manage Catalog</a>
+                    <a href="{% url 'music:curator_track_create' %}" class="btn btn-primary btn-sm px-4 py-2">+ Add Track</a>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- Curator KPI Row -->
+    <!-- 3 Curator KPI Stat Cards (Figma Frame 3 · 29:2) -->
     <div class="col-md-4">
         <div class="empath-stat-card">
             <div class="empath-stat-card__top">
-                <span class="empath-stat-card__label">Curated Tracks</span>
-                <span class="empath-stat-card__icon" aria-hidden="true">☰</span>
+                <span class="empath-stat-card__label">Total Recordings</span>
+                <span class="empath-stat-card__icon" aria-hidden="true">▤</span>
             </div>
             <div class="empath-stat-card__bottom">
                 <span class="empath-stat-card__value">{{ catalog_stats.total_recordings }}</span>
-                <span class="empath-stat-card__sub">Published entries</span>
+                <span class="empath-stat-card__sub">Tracks in your catalog</span>
             </div>
         </div>
     </div>
@@ -39,12 +38,12 @@
     <div class="col-md-4">
         <div class="empath-stat-card">
             <div class="empath-stat-card__top">
-                <span class="empath-stat-card__label">Core Mood Tags</span>
+                <span class="empath-stat-card__label">Core Moods</span>
                 <span class="empath-stat-card__icon" aria-hidden="true">✦</span>
             </div>
             <div class="empath-stat-card__bottom">
                 <span class="empath-stat-card__value">{{ catalog_stats.mood_tags_count }}</span>
-                <span class="empath-stat-card__sub">Emotional states</span>
+                <span class="empath-stat-card__sub">Ways to connect</span>
             </div>
         </div>
     </div>
@@ -52,40 +51,63 @@
     <div class="col-md-4">
         <div class="empath-stat-card">
             <div class="empath-stat-card__top">
-                <span class="empath-stat-card__label">Listeners</span>
+                <span class="empath-stat-card__label">Registered Listeners</span>
                 <span class="empath-stat-card__icon" aria-hidden="true">♡</span>
             </div>
             <div class="empath-stat-card__bottom">
                 <span class="empath-stat-card__value">{{ catalog_stats.active_listeners }}</span>
-                <span class="empath-stat-card__sub">Registered members</span>
+                <span class="empath-stat-card__sub">People finding their sound</span>
             </div>
         </div>
     </div>
 
-    <!-- Recent Curated Tracks Table -->
+    <!-- Catalog Management Card (Figma Frame 3 · 29:2) -->
     <div class="col-12">
         <div class="card">
-            <div class="d-flex justify-content-between align-items-center mb-3">
-                <h2 class="h5 fw-bold mb-0 text-light">Recent Curated Tracks</h2>
-                <a href="{% url 'music:curator_track_list' %}" class="small fw-semibold text-decoration-none">Full catalog →</a>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h2 class="h5 fw-bold mb-0 text-light">Catalog Management</h2>
+                <span class="text-muted small">{{ catalog_stats.total_recordings }} recording{{ catalog_stats.total_recordings|pluralize }}</span>
             </div>
+
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div class="d-flex flex-wrap align-items-center gap-2" role="group" aria-label="Filter recent recordings by preview availability">
+                    <button type="button" class="empath-pill is-active" data-curator-filter="all">All tracks</button>
+                    <button type="button" class="empath-pill" data-curator-filter="active">Active previews</button>
+                    <button type="button" class="empath-pill" data-curator-filter="missing">Missing previews</button>
+                </div>
+                <a href="{% url 'music:curator_track_list' %}" class="empath-pill text-decoration-none">Full catalog →</a>
+            </div>
+
             {% if recent_tracks %}
                 <div class="table-responsive">
                     <table class="table table-hover align-middle empath-table">
                         <thead>
                             <tr>
-                                <th class="py-3">Track</th>
-                                <th class="py-3">Artist</th>
-                                <th class="py-3">Moods</th>
-                                <th class="py-3 text-end">Actions</th>
+                                <th class="py-2 ps-3 rounded-start">Track &amp; artist</th>
+                                <th class="py-2">Assigned moods</th>
+                                <th class="py-2">Preview status</th>
+                                <th class="py-2 pe-3 text-end rounded-end">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             {% for track in recent_tracks %}
-                                <tr>
-                                    <td class="fw-semibold text-light">{{ track.title }}</td>
-                                    <td class="text-muted">{{ track.artist }}</td>
-                                    <td>
+                                <tr data-curator-row data-preview-state="{% if track.safe_preview_url %}active{% else %}missing{% endif %}">
+                                    <td class="ps-3 py-3">
+                                        <div class="d-flex align-items-center gap-3 min-w-0">
+                                            <div class="empath-track-row__thumb">
+                                                {% if track.safe_artwork_url %}
+                                                    <img src="{{ track.safe_artwork_url }}" alt="{{ track.title }} artwork" loading="lazy">
+                                                {% else %}
+                                                    ♪
+                                                {% endif %}
+                                            </div>
+                                            <div class="min-w-0">
+                                                <div class="fw-semibold text-light empath-truncate-1" title="{{ track.title }}">{{ track.title }}</div>
+                                                <div class="small text-muted empath-truncate-1">{{ track.artist }}</div>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td class="py-3">
                                         <div class="d-flex flex-wrap gap-1">
                                             {% for mood in track.moods.all %}
                                                 <span class="empath-mood-tag">{{ mood.icon }} {{ mood.label }}</span>
@@ -94,8 +116,32 @@
                                             {% endfor %}
                                         </div>
                                     </td>
-                                    <td class="text-end">
-                                        <div class="d-inline-flex gap-1">
+                                    <td class="py-3">
+                                        {% if track.safe_preview_url %}
+                                            <span class="empath-preview-status empath-preview-status--active">Active</span>
+                                        {% else %}
+                                            <span class="empath-preview-status empath-preview-status--missing">Missing</span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="pe-3 py-3 text-end">
+                                        <div class="d-inline-flex flex-wrap justify-content-end gap-1">
+                                            {% if track.safe_preview_url %}
+                                                <button
+                                                    type="button"
+                                                    class="btn btn-sm empath-play-trigger"
+                                                    data-play-track
+                                                    data-track-id="{{ track.id }}"
+                                                    data-title="{{ track.title }}"
+                                                    data-artist="{{ track.artist }}"
+                                                    data-album="{{ track.album }}"
+                                                    data-artwork="{{ track.safe_artwork_url }}"
+                                                    data-preview-url="{{ track.safe_preview_url }}"
+                                                    data-provider="{{ track.source_provider }}"
+                                                    data-store-url="{{ track.safe_store_url }}"
+                                                >
+                                                    Play
+                                                </button>
+                                            {% endif %}
                                             <a href="{% url 'music:curator_track_update' track.pk %}" class="btn btn-outline-light btn-sm">Edit</a>
                                             <a href="{% url 'music:curator_track_delete' track.pk %}" class="btn btn-outline-danger btn-sm">Delete</a>
                                         </div>
@@ -104,6 +150,10 @@
                             {% endfor %}
                         </tbody>
                     </table>
+                </div>
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-3 mt-2 border-top border-secondary small text-muted">
+                    <span>Showing latest {{ recent_tracks|length }} of {{ catalog_stats.total_recordings }} recording{{ catalog_stats.total_recordings|pluralize }}</span>
+                    <a href="{% url 'music:curator_track_list' %}" class="fw-semibold text-decoration-none">Browse all tracks →</a>
                 </div>
             {% else %}
                 <div class="empath-empty-state">
