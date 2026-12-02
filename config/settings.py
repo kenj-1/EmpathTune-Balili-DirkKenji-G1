@@ -113,6 +113,7 @@ WSGI_APPLICATION = "config.wsgi.application"
 _DB_RESOLUTION = resolve_database_configuration(os.environ, BASE_DIR)
 DB_MODE = _DB_RESOLUTION.requested_mode
 DATABASES = _DB_RESOLUTION.databases
+DATABASE_ROUTERS = ["config.database.OutboxDatabaseRouter"]
 ACTIVE_DB_BACKEND = _DB_RESOLUTION.active_backend
 DB_FALLBACK_ACTIVE = _DB_RESOLUTION.used_fallback
 DB_FALLBACK_REASON = _DB_RESOLUTION.fallback_reason

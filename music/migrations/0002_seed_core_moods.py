@@ -1,4 +1,4 @@
-from django.db import migrations
+from django.db import migrations, router
 
 
 CORE_MOODS = [
@@ -13,8 +13,11 @@ CORE_MOODS = [
 
 def seed_core_moods(apps, schema_editor):
     MoodTag = apps.get_model("music", "MoodTag")
+    db_alias = schema_editor.connection.alias
+    if not router.allow_migrate_model(db_alias, MoodTag):
+        return
     for slug, label, icon in CORE_MOODS:
-        MoodTag.objects.update_or_create(
+        MoodTag.objects.using(db_alias).update_or_create(
             slug=slug,
             defaults={"label": label, "icon": icon},
         )
@@ -22,8 +25,11 @@ def seed_core_moods(apps, schema_editor):
 
 def unseed_core_moods(apps, schema_editor):
     MoodTag = apps.get_model("music", "MoodTag")
+    db_alias = schema_editor.connection.alias
+    if not router.allow_migrate_model(db_alias, MoodTag):
+        return
     slugs = [slug for slug, _, _ in CORE_MOODS]
-    MoodTag.objects.filter(slug__in=slugs).delete()
+    MoodTag.objects.using(db_alias).filter(slug__in=slugs).delete()
 
 
 class Migration(migrations.Migration):

@@ -358,7 +358,8 @@
                 });
             })
             .then(function (res) {
-                if (!res.ok || !res.body || res.body.status !== "ok") {
+                var isOkStatus = res.body && (res.body.status === "ok" || res.body.status === "queued");
+                if (!res.ok || !isOkStatus) {
                     var msg =
                         (res.body && res.body.message) ||
                         "Could not save your feeling right now.";
@@ -368,7 +369,12 @@
                 answeredTracks[String(targetTrackId)] = true;
                 persistState();
                 hideGentleCheckIn();
-                setStatus("Personal meaning saved ✓", false);
+                if (res.body.queued) {
+                    setStatus("Feeling queued locally for sync", false);
+                    document.dispatchEvent(new CustomEvent("empathtune:outbox-updated"));
+                } else {
+                    setStatus("Personal meaning saved ✓", false);
+                }
             })
             .catch(function () {
                 setCheckInFeedback("Network error while saving. Playback continues.", true);
@@ -401,9 +407,15 @@
                     event_type: eventType,
                     listened_seconds: clampedSeconds,
                 }),
-            }).catch(function () {
-                /* Silent telemetry failure so playback never breaks */
-            });
+            })
+                .then(function (resp) {
+                    if (resp && resp.status === 202) {
+                        document.dispatchEvent(new CustomEvent("empathtune:outbox-updated"));
+                    }
+                })
+                .catch(function () {
+                    /* Silent telemetry failure so playback never breaks */
+                });
         } catch (_err) {
             /* Ignore fetch unavailability */
         }

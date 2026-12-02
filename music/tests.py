@@ -1,3 +1,4 @@
+from datetime import timedelta
 import io
 import json
 from unittest.mock import patch
@@ -7,16 +8,24 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages import get_messages
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.core.management import call_command
+from django.db import IntegrityError, InterfaceError, OperationalError, transaction
 from django.template.loader import render_to_string
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from django.views.defaults import permission_denied, server_error
 
 from .forms import SongFeelingForm, TrackForm
-from .models import ListeningEvent, MoodTag, SongFeeling, Track
+from .models import ListeningEvent, MoodTag, SongFeeling, SyncOutbox, Track
 from .services.itunes import ITUNES_ATTRIBUTION
 from .services.mood_nlp import interpret_listening_intent, score_note_mood_associations
+from .services.outbox_sync import (
+    build_listening_event_natural_key,
+    drain_outbox_batch,
+    enqueue_outbox_event,
+    should_start_outbox_worker,
+)
 from .services.recommender import recommend_tracks_for_user
 
 User = get_user_model()
@@ -1906,6 +1915,264 @@ class EndToEndLifecycleAndSecurityPhase5Tests(TestCase):
         del_attempt = self.client.post(reverse("music:song_feeling_delete", args=[feeling_a.pk]))
         self.assertEqual(del_attempt.status_code, 404)
         self.assertTrue(SongFeeling.objects.filter(pk=feeling_a.pk).exists())
+
+
+class AsyncOutboxSupabaseSyncTests(TestCase):
+    """Tests for dual-DB local_fallback outbox buffering and throttled recovery sync."""
+
+    databases = "__all__"
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="outbox_curator",
+            email="outbox_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener = User.objects.create_user(
+            username="outbox_listener",
+            email="outbox_listener@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.mood_calm = MoodTag.objects.get(slug="calm")
+        cls.mood_focus = MoodTag.objects.get(slug="focus")
+        cls.track = Track.objects.create(
+            title="Midnight Outbox Echo",
+            artist="Resilient Ensemble",
+            album="Offline Sessions",
+            genre="Ambient",
+            preview_url="https://audio-ssl.itunes.apple.com/preview-outbox.m4a",
+            store_url="https://music.apple.com/ph/album/midnight-outbox/1",
+            source_provider=Track.SOURCE_ITUNES,
+            external_id="outbox-itunes-1",
+            created_by=cls.curator,
+        )
+
+    def test_song_feeling_save_queues_in_local_fallback_on_operational_error_and_syncs_on_recovery(self):
+        """
+        Simulated Supabase OperationalError during SongFeeling creation buffers in local_fallback
+        SyncOutbox, and `sync_outbox --once` replays it cleanly and idempotently upon recovery.
+        """
+        self.client.force_login(self.listener)
+        upsert_url = reverse("music:song_feeling_upsert", args=[self.track.pk])
+
+        with patch.object(
+            SongFeeling,
+            "save",
+            side_effect=OperationalError("Simulated Supabase pooler disconnect"),
+        ):
+            response = self.client.post(
+                upsert_url,
+                {
+                    "moods": [self.mood_calm.pk, self.mood_focus.pk],
+                    "note": "Buffered safely while Supabase was unreachable",
+                    "is_favorite": "on",
+                },
+                follow=True,
+            )
+
+        self.assertRedirects(response, reverse("music:my_feelings_list"))
+        messages_list = [str(m) for m in get_messages(response.wsgi_request)]
+        self.assertTrue(any("queued locally" in msg for msg in messages_list))
+
+        # Primary DB has zero SongFeeling rows; local_fallback outbox holds 1 pending row
+        self.assertEqual(SongFeeling.objects.using("default").count(), 0)
+        pending_entries = SyncOutbox.objects.using("local_fallback").filter(
+            status=SyncOutbox.Status.PENDING
+        )
+        self.assertEqual(pending_entries.count(), 1)
+        entry = pending_entries.first()
+        self.assertEqual(entry.event_type, SyncOutbox.EventType.SONG_FEELING_UPSERT)
+        self.assertEqual(
+            entry.natural_key,
+            f"song_feeling:{self.listener.username}:{self.track.pk}",
+        )
+        self.assertEqual(entry.payload["username"], self.listener.username)
+        self.assertEqual(entry.payload["track_id"], self.track.pk)
+        self.assertEqual(entry.payload["mood_slugs"], ["calm", "focus"])
+        self.assertTrue(entry.payload["is_favorite"])
+
+        # Once Supabase recovers, `sync_outbox --once` replays it cleanly into default
+        stdout_buf = io.StringIO()
+        call_command("sync_outbox", "--once", "--delay", "0", stdout=stdout_buf)
+
+        self.assertEqual(SongFeeling.objects.using("default").count(), 1)
+        synced_feeling = SongFeeling.objects.using("default").get(
+            listener=self.listener,
+            track=self.track,
+        )
+        self.assertEqual(synced_feeling.note, "Buffered safely while Supabase was unreachable")
+        self.assertTrue(synced_feeling.is_favorite)
+        self.assertCountEqual(
+            list(synced_feeling.moods.all()),
+            [self.mood_calm, self.mood_focus],
+        )
+
+        entry.refresh_from_db(using="local_fallback")
+        self.assertEqual(entry.status, SyncOutbox.Status.SYNCED)
+        self.assertIsNotNone(entry.synced_at)
+
+        # Re-running sync_outbox --once remains idempotent
+        call_command("sync_outbox", "--once", "--delay", "0", stdout=io.StringIO())
+        self.assertEqual(SongFeeling.objects.using("default").count(), 1)
+
+    def test_listening_event_and_quick_feeling_fallback_on_interface_error_and_sync(self):
+        """InterfaceError on JSON API writes returns 202 queued and replays via sync_outbox --once."""
+        self.client.force_login(self.listener)
+
+        with patch.object(
+            ListeningEvent,
+            "save",
+            side_effect=InterfaceError("Simulated closed PostgreSQL connection"),
+        ):
+            ev_resp = self.client.post(
+                reverse("music:api_listening_events"),
+                data=json.dumps(
+                    {
+                        "track_id": self.track.pk,
+                        "event_type": ListeningEvent.EventType.MEANINGFUL_LISTEN,
+                        "listened_seconds": 18,
+                    }
+                ),
+                content_type="application/json",
+            )
+
+        self.assertEqual(ev_resp.status_code, 202)
+        ev_body = ev_resp.json()
+        self.assertEqual(ev_body["status"], "queued")
+        self.assertTrue(ev_body["queued"])
+
+        with patch.object(
+            SongFeeling,
+            "save",
+            side_effect=InterfaceError("Simulated closed PostgreSQL connection"),
+        ):
+            qf_resp = self.client.post(
+                reverse("music:api_track_quick_feeling", args=[self.track.pk]),
+                data=json.dumps({"mood_slugs": ["calm"], "note": "Quick offline check-in"}),
+                content_type="application/json",
+            )
+
+        self.assertEqual(qf_resp.status_code, 202)
+        self.assertTrue(qf_resp.json()["queued"])
+        self.assertEqual(
+            SyncOutbox.objects.using("local_fallback")
+            .filter(status=SyncOutbox.Status.PENDING)
+            .count(),
+            2,
+        )
+
+        call_command("sync_outbox", "--once", "--delay", "0", stdout=io.StringIO())
+
+        self.assertEqual(ListeningEvent.objects.using("default").count(), 1)
+        self.assertEqual(SongFeeling.objects.using("default").count(), 1)
+        self.assertEqual(
+            SyncOutbox.objects.using("local_fallback")
+            .filter(status=SyncOutbox.Status.PENDING)
+            .count(),
+            0,
+        )
+        self.assertEqual(
+            SyncOutbox.objects.using("local_fallback")
+            .filter(status=SyncOutbox.Status.SYNCED)
+            .count(),
+            2,
+        )
+
+    def test_throttled_batch_drain_and_deferral_when_primary_unreachable(self):
+        """Batch worker caps at 5 items per batch, sleeps 0.3s between writes, and defers if offline."""
+        base_dt = timezone.now()
+        for idx in range(7):
+            event_ts = (base_dt + timedelta(seconds=idx)).isoformat()
+            enqueue_outbox_event(
+                event_type=SyncOutbox.EventType.LISTENING_EVENT_CREATE,
+                natural_key=build_listening_event_natural_key(
+                    self.listener.username,
+                    self.track.pk,
+                    ListeningEvent.EventType.PLAY_START,
+                    event_ts,
+                    nonce=f"n{idx}",
+                ),
+                payload={
+                    "username": self.listener.username,
+                    "track_id": self.track.pk,
+                    "event_type": ListeningEvent.EventType.PLAY_START,
+                    "listened_seconds": idx + 1,
+                    "recorded_at": event_ts,
+                },
+            )
+
+        with patch(
+            "music.services.outbox_sync.is_primary_db_reachable",
+            return_value=(False, "Primary database unreachable"),
+        ):
+            deferred_res = drain_outbox_batch(batch_size=5, write_delay=0.3)
+
+        self.assertFalse(deferred_res.reachable)
+        self.assertEqual(deferred_res.synced, 0)
+        self.assertEqual(deferred_res.deferred, 5)
+        self.assertEqual(ListeningEvent.objects.using("default").count(), 0)
+
+        with patch("music.services.outbox_sync.time.sleep") as mock_sleep:
+            batch_one = drain_outbox_batch(batch_size=5, write_delay=0.3)
+
+        self.assertTrue(batch_one.reachable)
+        self.assertEqual(batch_one.synced, 5)
+        self.assertEqual(mock_sleep.call_count, 4)
+        mock_sleep.assert_called_with(0.3)
+        self.assertEqual(
+            SyncOutbox.objects.using("local_fallback")
+            .filter(status=SyncOutbox.Status.PENDING)
+            .count(),
+            2,
+        )
+
+        with patch("music.services.outbox_sync.time.sleep") as mock_sleep_two:
+            batch_two = drain_outbox_batch(batch_size=5, write_delay=0.3)
+
+        self.assertEqual(batch_two.synced, 2)
+        self.assertEqual(mock_sleep_two.call_count, 1)
+        self.assertEqual(ListeningEvent.objects.using("default").count(), 7)
+
+    def test_sync_status_api_and_navbar_pill_rendering(self):
+        """Sync status endpoint requires auth, reports queue counts/DB health, and base.html renders pill."""
+        sync_url = reverse("music:api_sync_status")
+        self.assertEqual(self.client.get(sync_url).status_code, 302)
+
+        self.client.force_login(self.listener)
+        enqueue_outbox_event(
+            event_type=SyncOutbox.EventType.SONG_FEELING_TOGGLE_FAVORITE,
+            natural_key=f"song_feeling:{self.listener.username}:{self.track.pk}",
+            payload={"username": self.listener.username, "track_id": self.track.pk},
+        )
+
+        status_resp = self.client.get(sync_url)
+        self.assertEqual(status_resp.status_code, 200)
+        status_json = status_resp.json()
+        self.assertEqual(status_json["status"], "ok")
+        self.assertEqual(status_json["pending_count"], 1)
+        self.assertTrue(status_json["db_healthy"])
+
+        page_html = self.client.get(reverse("dashboard:listener")).content.decode("utf-8")
+        self.assertIn('id="empath-sync-status-pill"', page_html)
+        self.assertIn(f'data-sync-status-url="{sync_url}"', page_html)
+        self.assertIn("js/sync_status.js", page_html)
+
+    def test_background_worker_disabled_during_test_runs(self):
+        """Auto-starting AppConfig outbox thread is disabled during test runs and CLI commands."""
+        self.assertFalse(should_start_outbox_worker(["manage.py", "test"], {}))
+        self.assertFalse(should_start_outbox_worker(["pytest"], {}))
+        self.assertFalse(should_start_outbox_worker(["manage.py", "sync_outbox"], {}))
+        self.assertFalse(
+            should_start_outbox_worker(
+                ["gunicorn", "config.wsgi:application"],
+                {"EMPATH_DISABLE_OUTBOX_WORKER": "1"},
+            )
+        )
+        self.assertTrue(should_start_outbox_worker(["gunicorn", "config.wsgi:application"], {}))
+
 
 
 

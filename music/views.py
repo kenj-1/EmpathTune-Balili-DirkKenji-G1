@@ -10,14 +10,21 @@ from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.views import View
 from django.views.decorators.http import require_GET, require_POST
 from django.views.generic import CreateView, DeleteView, ListView, TemplateView, UpdateView
 
 from .forms import SongFeelingForm, TrackForm
-from .models import ListeningEvent, MoodTag, SongFeeling, Track
+from .models import ListeningEvent, MoodTag, SongFeeling, SyncOutbox, Track
 from .services.itunes import search_itunes_tracks
 from .services.mood_nlp import CANONICAL_MOOD_LABELS, interpret_listening_intent
+from .services.outbox_sync import (
+    build_listening_event_natural_key,
+    build_song_feeling_natural_key,
+    enqueue_or_write,
+    get_sync_status_snapshot,
+)
 from .services.recommender import recommend_tracks_for_user
 
 
@@ -247,22 +254,35 @@ class SongFeelingUpsertView(ListenerRequiredMixin, View):
         )
 
         if form.is_valid():
-            try:
+            mood_slugs = [m.slug for m in (form.cleaned_data.get("moods") or [])]
+            note_val = form.cleaned_data.get("note", "")
+            is_favorite_val = bool(form.cleaned_data.get("is_favorite", False))
+            natural_key = build_song_feeling_natural_key(request.user.username, track.pk)
+            payload = {
+                "username": request.user.username,
+                "track_id": track.pk,
+                "mood_slugs": mood_slugs,
+                "note": note_val,
+                "is_favorite": is_favorite_val,
+                "partial_update": False,
+            }
+
+            def _write_song_feeling():
                 with transaction.atomic():
-                    if existing_feeling is None:
-                        feeling = form.save(commit=False)
-                        feeling.listener = request.user
-                        feeling.track = track
-                        feeling.save()
-                        form.save_m2m()
-                        created = True
-                    else:
-                        feeling = form.save(commit=False)
-                        feeling.listener = request.user
-                        feeling.track = track
-                        feeling.save()
-                        form.save_m2m()
-                        created = False
+                    feeling = form.save(commit=False)
+                    feeling.listener = request.user
+                    feeling.track = track
+                    feeling.save()
+                    form.save_m2m()
+                    return feeling, existing_feeling is None
+
+            try:
+                result = enqueue_or_write(
+                    event_type=SyncOutbox.EventType.SONG_FEELING_UPSERT,
+                    natural_key=natural_key,
+                    payload=payload,
+                    write_fn=_write_song_feeling,
+                )
             except IntegrityError:
                 form.add_error(
                     None,
@@ -283,11 +303,17 @@ class SongFeelingUpsertView(ListenerRequiredMixin, View):
                     },
                 )
 
-            action_word = "saved" if created else "updated"
-            messages.success(
-                request,
-                f'Your personal meaning for "{track.title}" has been {action_word}.',
-            )
+            if result.queued:
+                messages.info(
+                    request,
+                    f'Primary database is temporarily unavailable. Your personal meaning for "{track.title}" has been queued locally and will sync automatically.',
+                )
+            else:
+                action_word = "saved" if result.created else "updated"
+                messages.success(
+                    request,
+                    f'Your personal meaning for "{track.title}" has been {action_word}.',
+                )
             return redirect("music:my_feelings_list")
 
         messages.error(request, "Please correct the errors highlighted below.")
@@ -900,25 +926,63 @@ def listening_event_api_view(request):
             status=400,
         )
 
-    track = get_object_or_404(Track, pk=parsed_track_id)
+    recorded_at_iso = timezone.now().isoformat()
+    natural_key = build_listening_event_natural_key(
+        request.user.username,
+        parsed_track_id,
+        event_type,
+        recorded_at_iso,
+    )
+    payload = {
+        "username": request.user.username,
+        "track_id": parsed_track_id,
+        "event_type": event_type,
+        "listened_seconds": clamped_seconds,
+        "recorded_at": recorded_at_iso,
+    }
 
-    with transaction.atomic():
-        event = ListeningEvent(
-            listener=request.user,
-            track=track,
-            event_type=event_type,
-            listened_seconds=clamped_seconds,
+    def _write_listening_event():
+        track = get_object_or_404(Track, pk=parsed_track_id)
+        with transaction.atomic():
+            event = ListeningEvent(
+                listener=request.user,
+                track=track,
+                event_type=event_type,
+                listened_seconds=clamped_seconds,
+            )
+            event.full_clean()
+            event.save()
+            return event, True
+
+    result = enqueue_or_write(
+        event_type=SyncOutbox.EventType.LISTENING_EVENT_CREATE,
+        natural_key=natural_key,
+        payload=payload,
+        write_fn=_write_listening_event,
+    )
+
+    if result.queued:
+        return JsonResponse(
+            {
+                "status": "queued",
+                "queued": True,
+                "outbox_id": result.outbox_entry.pk if result.outbox_entry else None,
+                "event_type": event_type,
+                "listened_seconds": clamped_seconds,
+                "track_id": parsed_track_id,
+            },
+            status=202,
         )
-        event.full_clean()
-        event.save()
 
+    event = result.instance
     return JsonResponse(
         {
             "status": "ok",
+            "queued": False,
             "id": event.pk,
             "event_type": event.event_type,
             "listened_seconds": event.listened_seconds,
-            "track_id": track.pk,
+            "track_id": parsed_track_id,
         },
         status=201,
     )
@@ -1072,38 +1136,70 @@ def track_quick_feeling_api_view(request, track_id: int):
         )
 
     selected_mood_objs = [mood_objs_by_slug[slug] for slug in deduped_slugs]
+    natural_key = build_song_feeling_natural_key(request.user.username, track.pk)
+    payload = {
+        "username": request.user.username,
+        "track_id": track.pk,
+        "mood_slugs": deduped_slugs,
+        "note": cleaned_note,
+        "is_favorite": False,
+        "partial_update": True,
+    }
 
-    with transaction.atomic():
-        feeling = (
-            SongFeeling.objects.select_for_update()
-            .filter(listener=request.user, track=track)
-            .first()
-        )
-        if feeling is None:
-            feeling = SongFeeling(
-                listener=request.user,
-                track=track,
-                note=cleaned_note,
+    def _write_quick_feeling():
+        with transaction.atomic():
+            feeling = (
+                SongFeeling.objects.select_for_update()
+                .filter(listener=request.user, track=track)
+                .first()
             )
-            feeling.full_clean()
-            feeling.save()
-            feeling.moods.set(selected_mood_objs)
-            created = True
-        else:
-            if cleaned_note:
-                feeling.note = cleaned_note
-            feeling.full_clean()
-            feeling.save()
-            if selected_mood_objs:
+            if feeling is None:
+                feeling = SongFeeling(
+                    listener=request.user,
+                    track=track,
+                    note=cleaned_note,
+                )
+                feeling.full_clean()
+                feeling.save()
                 feeling.moods.set(selected_mood_objs)
-            created = False
+                created = True
+            else:
+                if cleaned_note:
+                    feeling.note = cleaned_note
+                feeling.full_clean()
+                feeling.save()
+                if selected_mood_objs:
+                    feeling.moods.set(selected_mood_objs)
+                created = False
+            return feeling, created
 
-        saved_slugs = [m.slug for m in feeling.moods.all()]
+    result = enqueue_or_write(
+        event_type=SyncOutbox.EventType.SONG_FEELING_UPSERT,
+        natural_key=natural_key,
+        payload=payload,
+        write_fn=_write_quick_feeling,
+    )
+
+    if result.queued:
+        return JsonResponse(
+            {
+                "status": "queued",
+                "queued": True,
+                "outbox_id": result.outbox_entry.pk if result.outbox_entry else None,
+                "track_id": track.pk,
+                "message": "Primary database unavailable; feeling queued locally for sync.",
+            },
+            status=202,
+        )
+
+    feeling = result.instance
+    saved_slugs = [m.slug for m in feeling.moods.all()]
 
     return JsonResponse(
         {
             "status": "ok",
-            "created": created,
+            "queued": False,
+            "created": result.created,
             "track_id": track.pk,
             "feeling": {
                 "id": feeling.pk,
@@ -1113,7 +1209,7 @@ def track_quick_feeling_api_view(request, track_id: int):
                 "is_favorite": feeling.is_favorite,
             },
         },
-        status=201 if created else 200,
+        status=201 if result.created else 200,
     )
 
 
@@ -1267,41 +1363,79 @@ def track_toggle_favorite_api_view(request, track_id: int):
         return _listener_forbidden_json()
     track = get_object_or_404(Track, pk=track_id)
 
-    with transaction.atomic():
-        feeling = (
-            SongFeeling.objects.select_for_update()
-            .filter(listener=request.user, track=track)
-            .first()
-        )
-        if feeling is None:
-            feeling = SongFeeling(
-                listener=request.user,
-                track=track,
-                is_favorite=True,
+    natural_key = build_song_feeling_natural_key(request.user.username, track.pk)
+    payload = {
+        "username": request.user.username,
+        "track_id": track.pk,
+    }
+    captured_favorites_count = 0
+
+    def _write_toggle_favorite():
+        nonlocal captured_favorites_count
+        with transaction.atomic():
+            feeling = (
+                SongFeeling.objects.select_for_update()
+                .filter(listener=request.user, track=track)
+                .first()
             )
-            feeling.full_clean()
-            feeling.save()
-            created = True
-        else:
-            feeling.is_favorite = not feeling.is_favorite
-            feeling.full_clean()
-            feeling.save(update_fields=["is_favorite", "updated_at"])
-            created = False
+            if feeling is None:
+                feeling = SongFeeling(
+                    listener=request.user,
+                    track=track,
+                    is_favorite=True,
+                )
+                feeling.full_clean()
+                feeling.save()
+                created = True
+            else:
+                feeling.is_favorite = not feeling.is_favorite
+                feeling.full_clean()
+                feeling.save(update_fields=["is_favorite", "updated_at"])
+                created = False
 
-        favorites_count = SongFeeling.objects.filter(
-            listener=request.user,
-            is_favorite=True,
-        ).count()
+            captured_favorites_count = SongFeeling.objects.filter(
+                listener=request.user,
+                is_favorite=True,
+            ).count()
+            return feeling, created
 
+    result = enqueue_or_write(
+        event_type=SyncOutbox.EventType.SONG_FEELING_TOGGLE_FAVORITE,
+        natural_key=natural_key,
+        payload=payload,
+        write_fn=_write_toggle_favorite,
+    )
+
+    if result.queued:
+        return JsonResponse(
+            {
+                "status": "queued",
+                "queued": True,
+                "outbox_id": result.outbox_entry.pk if result.outbox_entry else None,
+                "track_id": track.pk,
+                "message": "Favorite update queued locally for sync.",
+            },
+            status=202,
+        )
+
+    feeling = result.instance
     return JsonResponse(
         {
             "status": "ok",
-            "created": created,
+            "queued": False,
+            "created": result.created,
             "track_id": track.pk,
             "is_favorite": feeling.is_favorite,
-            "favorites_count": favorites_count,
+            "favorites_count": captured_favorites_count,
         },
         status=200,
     )
+
+
+@login_required
+@require_GET
+def sync_status_api_view(request):
+    """Lightweight JSON endpoint (`/music/api/sync-status/`) reporting outbox queue & DB health."""
+    return JsonResponse(get_sync_status_snapshot(check_db_health=True), status=200)
 
 

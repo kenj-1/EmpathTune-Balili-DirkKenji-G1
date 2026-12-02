@@ -850,3 +850,63 @@
   - `git commit -m "feat: sync Midnight Indigo UI layout and streaming motion across Figma frames"`
 
 
+---
+
+## Entry 22 — Asynchronous SQLite Outbox & Throttled Supabase Recovery Sync
+
+- **Date:** 2026-12-03
+- **Branch:** `feature/async-outbox-supabase-sync`
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Register dual database alias (`default` Supabase PostgreSQL port `5432` with `CONN_HEALTH_CHECKS=True` + `local_fallback` SQLite `BASE_DIR / "db.sqlite3"`) and DB router; add `SyncOutbox` model routed to `local_fallback` and `enqueue_or_write(...)` outbox fallback service for `SongFeeling` saves and `ListeningEvent` logs; implement `py manage.py sync_outbox` (`--once` and continuous daemon mode) plus auto-starting throttled daemon thread in `MusicConfig.ready()` (disabled during `test` runs); expose `/music/api/sync-status/` JSON endpoint and Midnight Indigo navbar sync status pill in `templates/base.html`; and add unit tests + update `docs/project-context.md` and `docs/ai-work-log.md`.
+
+### Deliverables Implemented
+1. **Dual DB Alias & Exclusive Outbox Router (`config/database.py`, `config/settings.py`, `music/migrations/0002_seed_core_moods.py`):**
+   - Preserved `default` as Supabase PostgreSQL (port `5432`, `CONN_HEALTH_CHECKS=True`, `sslmode="require"`) and registered `local_fallback` SQLite (`BASE_DIR / "db.sqlite3"`) in `build_databases` / `resolve_database_configuration`.
+   - Added `OutboxDatabaseRouter` (`DATABASE_ROUTERS = ["config.database.OutboxDatabaseRouter"]`) routing `music.SyncOutbox` reads, writes, and migrations exclusively to `local_fallback` while updating `0002_seed_core_moods.py` to respect `router.allow_migrate_model`.
+2. **`SyncOutbox` Model & `enqueue_or_write(...)` Service (`music/models.py`, `music/migrations/0007_syncoutbox.py`, `music/admin.py`, `music/services/outbox_sync.py`, `music/views.py`):**
+   - Added `SyncOutbox` (`event_type`, `natural_key`, `payload`, `status` `pending`/`synced`/`failed`, `retry_count`, `last_error`, `created_at`, `updated_at`, `synced_at`) and registered `SyncOutboxAdmin`.
+   - Implemented `enqueue_or_write(...)` and wired it into `SongFeelingUpsertView`, `listening_event_api_view`, `track_quick_feeling_api_view`, and `track_toggle_favorite_api_view` to try `default` first and seamlessly queue in `local_fallback` on `OperationalError` / `InterfaceError`.
+3. **Throttled Background Sync Worker & Management Command (`music/management/commands/sync_outbox.py`, `music/apps.py`):**
+   - Added `py manage.py sync_outbox` (`--once` and continuous daemon mode) and `MusicConfig.ready()` auto-starting daemon thread (`should_start_outbox_worker` disabled during `test` runs and short-lived CLI commands).
+   - Polls `default` connectivity (`SELECT 1`) every `20` seconds and drains `pending` outbox rows in throttled batches (`max 5` per batch, `0.3s` sleep between writes) via idempotent `update_or_create` lookups by natural keys (`username`, `track_id`).
+4. **Sync Status API & Midnight Indigo Navbar Indicator (`music/views.py`, `music/urls.py`, `templates/base.html`, `static/css/theme.css`, `static/js/sync_status.js`, `static/js/player.js`):**
+   - Exposed authenticated `GET /music/api/sync-status/` returning pending/failed/synced counts and primary DB health (`db_healthy`, `db_backend`, `is_syncing`).
+   - Added `#empath-sync-status-pill` in `templates/base.html` styled with Midnight Indigo tokens + Tailwind-style pill classes, hidden when idle and visible when items are queued or syncing.
+5. **Automated Unit Tests & Documentation (`config/tests.py`, `music/tests.py`, `docs/project-context.md`, `docs/ai-work-log.md`):**
+   - Added `test_dual_db_alias_registers_local_fallback_and_outbox_router` (`config/tests.py`) and 5 `AsyncOutboxSupabaseSyncTests` methods (`music/tests.py`) simulating `OperationalError`/`InterfaceError` buffering, `sync_outbox --once` idempotent replay, 5-per-batch/0.3s throttling, `/music/api/sync-status/` + navbar pill rendering, and worker test-run disabling.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `config/database.py`
+- `config/settings.py`
+- `config/tests.py`
+- `music/apps.py`
+- `music/models.py`
+- `music/admin.py`
+- `music/migrations/0002_seed_core_moods.py`
+- `music/migrations/0007_syncoutbox.py` (new)
+- `music/services/outbox_sync.py` (new)
+- `music/management/__init__.py` (new)
+- `music/management/commands/__init__.py` (new)
+- `music/management/commands/sync_outbox.py` (new)
+- `music/views.py`
+- `music/urls.py`
+- `music/tests.py`
+- `static/css/theme.css`
+- `static/js/player.js`
+- `static/js/sync_status.js` (new)
+- `templates/base.html`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `node --check static/js/player.js; node --check static/js/sync_status.js`: Exited `0`.
+- `.\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `133 static files copied ... 133 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up): **`Ran 56 tests in 31.942s — OK`**.
+- Explicit manual staging & commit commands:
+  - `git add config/database.py config/settings.py config/tests.py music/apps.py music/models.py music/admin.py music/migrations/0002_seed_core_moods.py music/migrations/0007_syncoutbox.py music/services/outbox_sync.py music/management/__init__.py music/management/commands/__init__.py music/management/commands/sync_outbox.py music/views.py music/urls.py music/tests.py static/css/theme.css static/js/player.js static/js/sync_status.js templates/base.html docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add asynchronous SQLite outbox and throttled Supabase recovery sync"`
+
+
+
