@@ -755,3 +755,45 @@
 - Explicit manual staging & commit commands:
   - `git add static/css/theme.css static/css/player.css templates/base.html templates/dashboard/listener_dashboard.html templates/dashboard/curator_dashboard.html templates/dashboard/profile.html templates/music/partials/mood_chat_card.html templates/music/track_discover.html templates/music/sound_profile.html templates/music/my_feelings_list.html templates/music/listening_history.html templates/music/song_feeling_form.html templates/music/song_feeling_confirm_delete.html templates/music/curator_track_list.html templates/music/curator_track_form.html templates/music/curator_track_confirm_delete.html templates/registration/login.html templates/registration/signup.html templates/403.html templates/404.html templates/500.html docs/project-context.md docs/ai-work-log.md`
   - `git commit -m "feat: sync Midnight Indigo UI layout and components with Figma design system"`
+
+
+---
+
+## Entry 20 — Fix: Continuous Cross-Page Audio Playback (PJAX Main Swap + Playback Resume)
+
+- **Date:** 2026-12-02
+- **Branch:** `fix/continuous-cross-page-audio-playback` (branched from `develop` at `9836c4d`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Wrap authenticated swappable content in `<main id="empath-main">` inside `templates/base.html` outside the persistent bottom player bar, queue drawer, and `<audio id="empath-audio">`; implement safe same-origin PJAX `<a>` navigation (with `X-Requested-With: EmpathTune-PJAX`, `DOMParser`, title/topbar/sidebar active sync, `history.pushState`/`popstate`, and `empathtune:page-loaded` event dispatch) plus `sessionStorage` `currentTime` + `wasPlaying` fallback resume in `static/js/player.js`; extract/re-bind page-specific initializers (`static/js/discover.js`, `static/js/mood_chat.js`) across PJAX swaps without duplicating global listeners.
+
+### Deliverables Implemented
+1. **Persistent Player Shell Separation (`templates/base.html`):**
+   - Wrapped authenticated swappable page content in `<main id="empath-main" class="empath-content">` while keeping `#empath-queue-panel`, `#gentle-check-in`, `#quick-feeling-popover`, `#empath-player-bar`, and `<audio id="empath-audio">` outside the swap target.
+   - Loaded `static/js/discover.js` with `defer`, fixed `#empath-quick-feeling-btn` track lookup (`state.track || state.activeTrack`), and wired `empathtune:page-loaded` to close transient mobile sidebar / popover overlays on swap.
+2. **Safe Same-Origin PJAX & Resume Fallback (`static/js/player.js`):**
+   - Added same-origin `<a>` click and GET-form submit interception skipping modified clicks, `target="_blank"`, `download`, hash-only `#` links, `/accounts/logout/`, `/accounts/login/`, `/accounts/signup/`, `/admin/`, `/music/api/`, and `data-no-pjax` links; fetches with `X-Requested-With: EmpathTune-PJAX`, parses via `DOMParser`, swaps `#empath-main`, updates `document.title`, `.empath-topbar__title`, `#empath-global-search-input`, and active sidebar `.empath-nav-link` highlights, pushes history state, scrolls appropriately, syncs `[data-play-track]` highlights, and dispatches `empathtune:page-loaded`.
+   - Added `window.addEventListener("popstate", ...)` for Back/Forward navigation without interrupting playback, plus `window.EmpathPlayer.navigate(url)`.
+   - Extended `sessionStorage` (`empathtune_player_state_v2`) to store `currentTime` and `wasPlaying` (throttled on `timeupdate` and flushed on `play`/`playing`/`pause`/`seeked`/`ended`/`pagehide`), restoring `audio.currentTime` once `loadedmetadata` fires and attempting `audio.play()` with graceful `"Paused — Press Play to resume"` fallback if autoplay is blocked.
+3. **Idempotent Page Initializers Across Swaps (`static/js/discover.js`, `static/js/mood_chat.js`, `templates/music/track_discover.html`):**
+   - Extracted Discover source tabs & iTunes Live Music Search controller into `static/js/discover.js` (`data-discover-bound` guard + `empathtune:page-loaded` hook + PJAX redirect on `+ Feeling`), and added `data-mood-chat-bound` + `empathtune:page-loaded` re-initialization to `static/js/mood_chat.js`.
+4. **Automated Regression Test (`music/tests.py`):**
+   - Added `test_authenticated_pages_preserve_player_outside_pjax_main_and_resume_hooks` verifying `<main id="empath-main">` placement outside queue/player/`<audio>`, static JS loading, and PJAX/resume contract tokens (`51/51` tests passing).
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `templates/base.html`
+- `templates/music/track_discover.html`
+- `static/js/player.js`
+- `static/js/mood_chat.js`
+- `static/js/discover.js` (new)
+- `music/tests.py`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `node --check static/js/player.js; node --check static/js/mood_chat.js; node --check static/js/discover.js`: Exited `0`.
+- `.\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up): **`Ran 51 tests in 22.846s — OK`**.
+- Explicit manual staging & commit commands:
+  - `git add templates/base.html templates/music/track_discover.html static/js/player.js static/js/mood_chat.js static/js/discover.js music/tests.py docs/ai-work-log.md`
+  - `git commit -m "fix: preserve continuous cross-page audio playback with PJAX main swap and resume fallback"`
+

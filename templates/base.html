@@ -186,7 +186,7 @@
                 </div>
             </header>
 
-            <main class="empath-content">
+            <main id="empath-main" class="empath-content">
     {% else %}
     <!-- Guest Ambient Shell -->
     <div class="empath-guest-shell">
@@ -456,6 +456,7 @@
     {% if user.is_authenticated %}
     <script src="{% static 'js/player.js' %}" defer></script>
     <script src="{% static 'js/mood_chat.js' %}" defer></script>
+    <script src="{% static 'js/discover.js' %}" defer></script>
     <script>
     (function () {
         "use strict";
@@ -532,7 +533,7 @@
                 var state = window.EmpathPlayer && typeof window.EmpathPlayer.getState === "function"
                     ? window.EmpathPlayer.getState()
                     : null;
-                var current = state && state.activeTrack ? state.activeTrack : null;
+                var current = state ? (state.track || state.activeTrack || null) : null;
                 var label = current ? (current.title + (current.artist ? " — " + current.artist : "")) : "Play a catalog track first";
                 openPopover(current && current.id ? Number(current.id) : null, label);
             });
@@ -615,6 +616,11 @@
                     .finally(function () { popSave.disabled = false; });
             });
         }
+
+        document.addEventListener("empathtune:page-loaded", function () {
+            closePopover();
+            setSidebar(false);
+        });
 
         document.addEventListener("keydown", function (ev) {
             var tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : "";
