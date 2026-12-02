@@ -47,6 +47,11 @@
     var queueSummaryEl = document.getElementById("empath-queue-summary");
     var queueClearBtn = document.getElementById("empath-queue-clear-btn");
     var queueCloseBtn = document.getElementById("empath-queue-close-btn");
+    var queueNowPlayingEl = document.getElementById("empath-queue-now-playing");
+    var queueNowArtEl = document.getElementById("empath-queue-now-art");
+    var queueNowTitleEl = document.getElementById("empath-queue-now-title");
+    var queueNowArtistEl = document.getElementById("empath-queue-now-artist");
+    var queueNowTimeEl = document.getElementById("empath-queue-now-time");
     var autoplayToggleEl = document.getElementById("empath-autoplay-toggle");
     var checkinsToggleEl = document.getElementById("empath-checkins-toggle");
 
@@ -510,6 +515,8 @@
         var hasPlayableTrack = Boolean(activeTrack && activeTrack.previewUrl);
         var isPlaying = hasPlayableTrack && !audio.paused && !audio.ended;
 
+        document.body.classList.toggle("is-playing", isPlaying);
+
         if (playBtn) {
             playBtn.disabled = !hasPlayableTrack;
             playBtn.textContent = isPlaying ? "❚❚" : "▶";
@@ -612,6 +619,23 @@
             indexSpan.className = "empath-queue-item__index";
             indexSpan.textContent = String(idx + 1) + ".";
 
+            var thumbEl = document.createElement("div");
+            thumbEl.className = "empath-queue-item__art";
+            thumbEl.setAttribute("aria-hidden", "true");
+            var safeItemArt = sanitizeHttpUrl(item.artworkUrl);
+            if (safeItemArt) {
+                var thumbImg = document.createElement("img");
+                thumbImg.src = safeItemArt;
+                thumbImg.alt = "";
+                thumbImg.loading = "lazy";
+                thumbImg.addEventListener("error", function () {
+                    thumbEl.textContent = "♪";
+                });
+                thumbEl.appendChild(thumbImg);
+            } else {
+                thumbEl.textContent = "♪";
+            }
+
             var textWrap = document.createElement("div");
             textWrap.className = "empath-queue-item__text";
 
@@ -626,6 +650,7 @@
             textWrap.appendChild(titleDiv);
             textWrap.appendChild(artistDiv);
             mainBtn.appendChild(indexSpan);
+            mainBtn.appendChild(thumbEl);
             mainBtn.appendChild(textWrap);
 
             var actionsWrap = document.createElement("div");
@@ -951,6 +976,44 @@
         }
     }
 
+    function syncQueueNowPlaying(track, currentSec, durationSec) {
+        if (!queueNowPlayingEl) {
+            return;
+        }
+        if (!track || !track.title) {
+            queueNowPlayingEl.hidden = true;
+            return;
+        }
+        queueNowPlayingEl.hidden = false;
+        if (queueNowTitleEl) {
+            queueNowTitleEl.textContent = track.title;
+        }
+        if (queueNowArtistEl) {
+            queueNowArtistEl.textContent = track.artist || "Unknown Artist";
+        }
+        if (queueNowArtEl) {
+            queueNowArtEl.textContent = "";
+            var safeQueueArt = sanitizeHttpUrl(track.artworkUrl);
+            if (safeQueueArt) {
+                var qImg = document.createElement("img");
+                qImg.src = safeQueueArt;
+                qImg.alt = "";
+                qImg.loading = "lazy";
+                qImg.addEventListener("error", function () {
+                    queueNowArtEl.textContent = "♪";
+                });
+                queueNowArtEl.appendChild(qImg);
+            } else {
+                queueNowArtEl.textContent = "♪";
+            }
+        }
+        if (queueNowTimeEl) {
+            var cur = Number.isFinite(currentSec) && currentSec >= 0 ? currentSec : 0;
+            var dur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 30;
+            queueNowTimeEl.textContent = formatTime(cur) + " / " + formatTime(dur);
+        }
+    }
+
     function applyTrackMetadataToBar(track) {
         if (titleEl) {
             titleEl.textContent = track.title;
@@ -960,6 +1023,7 @@
         }
         renderArtwork(track.artworkUrl, track.title);
         renderAttribution(track.provider, track.storeUrl);
+        syncQueueNowPlaying(track, 0, 30);
     }
 
     function attemptPlay(capturedSelection, pausedFallbackStatus) {
@@ -1176,6 +1240,7 @@
                 seekEl.max = String(audio.duration);
                 seekEl.disabled = false;
             }
+            syncQueueNowPlaying(activeTrack, audio.currentTime, audio.duration);
             if (pendingRestoreTime !== null && pendingRestoreTime > 0) {
                 var safeResumeTime = Math.min(pendingRestoreTime, Math.max(0, audio.duration - 0.15));
                 pendingRestoreTime = null;
@@ -1190,6 +1255,7 @@
                 if (seekEl) {
                     seekEl.value = String(safeResumeTime);
                 }
+                syncQueueNowPlaying(activeTrack, safeResumeTime, audio.duration);
             } else {
                 pendingRestoreTime = null;
             }
@@ -1246,6 +1312,7 @@
             if (seekEl) {
                 seekEl.value = String(audio.currentTime);
             }
+            syncQueueNowPlaying(activeTrack, audio.currentTime, audio.duration);
         }
         var nowMs = Date.now();
         if (nowMs - lastTimePersistAt >= RESUME_PERSIST_THROTTLE_MS) {
@@ -1718,6 +1785,9 @@
                 }
 
                 mainContentEl.innerHTML = nextMain.innerHTML;
+                mainContentEl.classList.remove("is-pjax-entered");
+                void mainContentEl.offsetWidth;
+                mainContentEl.classList.add("is-pjax-entered");
                 updateChromeAfterSwap(fetchedDoc, result.finalUrl);
 
                 var swappedParsed = new URL(result.finalUrl, window.location.href);
@@ -1870,6 +1940,22 @@
                 .finally(function () {
                     favTrigger.disabled = false;
                 });
+            return;
+        }
+
+        var curatorFilterBtn = event.target.closest("[data-curator-filter]");
+        if (curatorFilterBtn) {
+            event.preventDefault();
+            var filterMode = curatorFilterBtn.getAttribute("data-curator-filter") || "all";
+            var allCuratorBtns = document.querySelectorAll("[data-curator-filter]");
+            for (var cIdx = 0; cIdx < allCuratorBtns.length; cIdx += 1) {
+                allCuratorBtns[cIdx].classList.toggle("is-active", allCuratorBtns[cIdx] === curatorFilterBtn);
+            }
+            var curatorRows = document.querySelectorAll("[data-curator-row]");
+            for (var rIdx = 0; rIdx < curatorRows.length; rIdx += 1) {
+                var rowState = curatorRows[rIdx].getAttribute("data-preview-state") || "missing";
+                curatorRows[rIdx].hidden = filterMode !== "all" && rowState !== filterMode;
+            }
             return;
         }
 

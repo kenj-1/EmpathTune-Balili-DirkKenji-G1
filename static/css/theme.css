@@ -34,13 +34,17 @@
     --radius-card: 16px;
     --radius-control: 12px;
     --radius-pill: 9999px;
-    --sidebar-width: 248px;
+    --sidebar-width: 240px;
     --container-max: 1360px;
 
     /* Floating Chrome Selective Glassmorphism */
     --glass-bg: rgba(24, 32, 52, 0.78);
     --glass-border: rgba(148, 163, 184, 0.14);
     --glass-blur: 16px;
+
+    /* Streaming Motion Tokens */
+    --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --motion-duration: 200ms;
 }
 
 *,
@@ -167,12 +171,28 @@ a:hover {
     width: 3px;
     border-radius: var(--radius-pill);
     background: linear-gradient(180deg, var(--accent-soft) 0%, var(--accent-primary) 100%);
+    transform-origin: center bottom;
 }
 
 .empath-eq-bars span:nth-child(1) { height: 10px; }
 .empath-eq-bars span:nth-child(2) { height: 18px; }
 .empath-eq-bars span:nth-child(3) { height: 14px; }
 .empath-eq-bars span:nth-child(4) { height: 9px; }
+
+body.is-playing .empath-eq-bars span {
+    animation: empathEqPulse 900ms var(--motion-ease) infinite alternate;
+    will-change: transform;
+}
+
+body.is-playing .empath-eq-bars span:nth-child(1) { animation-duration: 620ms; }
+body.is-playing .empath-eq-bars span:nth-child(2) { animation-duration: 480ms; animation-delay: 90ms; }
+body.is-playing .empath-eq-bars span:nth-child(3) { animation-duration: 720ms; animation-delay: 160ms; }
+body.is-playing .empath-eq-bars span:nth-child(4) { animation-duration: 540ms; animation-delay: 45ms; }
+
+@keyframes empathEqPulse {
+    0% { transform: scaleY(0.55); opacity: 0.85; }
+    100% { transform: scaleY(1.18); opacity: 1; }
+}
 
 .empath-brand__dot {
     color: var(--text-primary);
@@ -485,6 +505,26 @@ body.has-empath-player .empath-sidebar {
     max-width: var(--container-max);
     margin: 0 auto;
     padding: 20px clamp(16px, 2.5vw, 28px) 32px;
+    transition: opacity 160ms var(--motion-ease);
+}
+
+.empath-content.is-pjax-loading {
+    opacity: 0.72;
+}
+
+.empath-content.is-pjax-entered {
+    animation: empathViewEnter 220ms var(--motion-ease) both;
+}
+
+@keyframes empathViewEnter {
+    0% {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    100% {
+        opacity: 1;
+        transform: translateY(0);
+    }
 }
 
 @media (max-width: 991.98px) {
@@ -660,11 +700,13 @@ body.has-empath-player .empath-sidebar {
     flex-direction: column;
     justify-content: space-between;
     gap: 12px;
-    transition: border-color 0.15s ease;
+    transition: border-color var(--motion-duration) var(--motion-ease), transform var(--motion-duration) var(--motion-ease), box-shadow var(--motion-duration) var(--motion-ease);
 }
 
 .empath-stat-card:hover {
     border-color: rgba(129, 140, 248, 0.34);
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px rgba(2, 6, 23, 0.32);
 }
 
 .empath-stat-card__top {
@@ -751,7 +793,7 @@ body.has-empath-player .empath-sidebar {
     background-color: var(--bg-surface);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-card);
-    padding: 16px;
+    padding: 18px;
     height: 100%;
     width: 100%;
     min-width: 0;
@@ -759,11 +801,13 @@ body.has-empath-player .empath-sidebar {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    transition: border-color 0.15s ease, transform 0.15s ease;
+    transition: border-color var(--motion-duration) var(--motion-ease), transform var(--motion-duration) var(--motion-ease), box-shadow var(--motion-duration) var(--motion-ease);
 }
 
 .empath-vtrack-card:hover {
-    border-color: rgba(129, 140, 248, 0.38);
+    border-color: rgba(129, 140, 248, 0.42);
+    transform: translateY(-2px);
+    box-shadow: 0 12px 28px rgba(2, 6, 23, 0.38);
 }
 
 .empath-vtrack-card__art {
@@ -787,6 +831,11 @@ body.has-empath-player .empath-sidebar {
     height: 100%;
     object-fit: cover;
     display: block;
+    transition: transform 280ms var(--motion-ease);
+}
+
+.empath-vtrack-card:hover .empath-vtrack-card__art img {
+    transform: scale(1.03);
 }
 
 .empath-vtrack-card__unavail-overlay {
@@ -991,7 +1040,11 @@ body.has-empath-player .empath-sidebar {
 .btn {
     border-radius: var(--radius-pill);
     font-weight: 600;
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    transition: background-color 160ms var(--motion-ease), border-color 160ms var(--motion-ease), color 160ms var(--motion-ease), transform 140ms var(--motion-ease), box-shadow 160ms var(--motion-ease);
+}
+
+.btn:active:not(:disabled) {
+    transform: scale(0.97);
 }
 
 .btn-sm {
@@ -1072,7 +1125,7 @@ body.has-empath-player .empath-sidebar {
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    transition: background-color 160ms var(--motion-ease), border-color 160ms var(--motion-ease), color 160ms var(--motion-ease), transform 140ms var(--motion-ease);
 }
 
 .empath-pill:hover,
@@ -1080,6 +1133,11 @@ body.has-empath-player .empath-sidebar {
     background-color: var(--bg-elevated);
     border-color: rgba(129, 140, 248, 0.42);
     color: var(--text-primary);
+    transform: translateY(-1px);
+}
+
+.empath-pill:active {
+    transform: scale(0.97);
 }
 
 .empath-pill.is-active {
@@ -1299,5 +1357,122 @@ body.has-empath-player .empath-sidebar {
         right: 12px;
         bottom: 140px;
         width: auto;
+    }
+}
+
+/* ==========================================================================
+   Frame 3 (Curator Preview Status), Frame 4 (Error Waveform), Shimmer & Reduced Motion
+   ========================================================================== */
+
+.empath-preview-status {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 12px;
+    border-radius: var(--radius-pill);
+    font-size: 0.72rem;
+    font-weight: 600;
+    border: 1px solid var(--border-subtle);
+    white-space: nowrap;
+}
+
+.empath-preview-status--active {
+    background-color: var(--bg-elevated);
+    color: var(--accent-soft);
+}
+
+.empath-preview-status--missing {
+    background-color: var(--bg-surface);
+    color: var(--text-secondary);
+}
+
+/* Frame 4 (29:41) Muted Indigo Waveform on 403/404 Error Cards */
+.empath-error-waveform {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 52px;
+    margin-bottom: 20px;
+}
+
+.empath-error-waveform span {
+    display: block;
+    width: 6px;
+    border-radius: 4px;
+    background-color: rgba(129, 140, 248, 0.55);
+    animation: empathMutedWave 2.4s var(--motion-ease) infinite alternate;
+}
+
+.empath-error-waveform span:nth-child(1) { height: 24px; animation-delay: 0ms; }
+.empath-error-waveform span:nth-child(2) { height: 48px; animation-delay: 180ms; }
+.empath-error-waveform span:nth-child(3) { height: 36px; animation-delay: 320ms; }
+.empath-error-waveform span:nth-child(4) { height: 16px; animation-delay: 120ms; }
+
+@keyframes empathMutedWave {
+    0% { opacity: 0.55; transform: scaleY(0.88); }
+    100% { opacity: 0.92; transform: scaleY(1.06); }
+}
+
+.empath-error-cta {
+    min-width: min(260px, 100%);
+    padding: 11px 24px;
+}
+
+/* Skeleton Loading Shimmer (Live Search & Async States) */
+.empath-skeleton {
+    position: relative;
+    overflow: hidden;
+    background-color: var(--bg-elevated);
+    border-radius: var(--radius-control);
+}
+
+.empath-skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(148, 163, 184, 0.14) 50%,
+        transparent 100%
+    );
+    animation: empathShimmer 1.35s infinite;
+}
+
+.empath-skeleton-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+@keyframes empathShimmer {
+    100% {
+        transform: translateX(100%);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    .empath-vtrack-card:hover,
+    .empath-vtrack-card:hover .empath-vtrack-card__art img,
+    .empath-stat-card:hover,
+    .empath-pill:hover,
+    .btn:active:not(:disabled),
+    .empath-pill:active {
+        transform: none !important;
     }
 }

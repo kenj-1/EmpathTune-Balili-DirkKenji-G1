@@ -328,7 +328,7 @@ body.has-empath-player {
     color: var(--empath-muted);
 }
 
-/* Slide-Over Up Next Queue Drawer (Selective Glassmorphism Chrome 3 — Figma Screen 3) */
+/* Slide-Over Up Next Queue Drawer (Selective Glassmorphism Chrome 3 — Figma Screen 2 / 25:252) */
 #empath-queue-panel,
 #up-next-drawer,
 .empath-queue-panel {
@@ -336,7 +336,7 @@ body.has-empath-player {
     top: 68px;
     right: 16px;
     bottom: 84px;
-    width: min(370px, calc(100vw - 32px));
+    width: min(344px, calc(100vw - 32px));
     max-height: none;
     z-index: 1045;
     background: rgba(24, 32, 52, 0.78);
@@ -349,6 +349,67 @@ body.has-empath-player {
     flex-direction: column;
     overflow: hidden;
     color: var(--empath-text);
+}
+
+#empath-queue-panel:not([hidden]),
+.empath-queue-panel:not([hidden]) {
+    animation: empathDrawerIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes empathDrawerIn {
+    0% {
+        opacity: 0;
+        transform: translateX(18px);
+    }
+    100% {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+.empath-queue-now-playing {
+    margin: 12px 14px 4px;
+    padding: 12px;
+    border-radius: 14px;
+    background-color: #1E293B;
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.empath-queue-now-playing[hidden] {
+    display: none !important;
+}
+
+.empath-queue-item__art {
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+    background-color: var(--empath-surface);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #818cf8;
+    font-size: 0.9rem;
+}
+
+.empath-queue-item__art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.empath-queue-panel__footer {
+    padding: 10px 16px 12px;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+    font-size: 0.74rem;
+    color: var(--empath-muted);
+    background-color: rgba(16, 21, 34, 0.35);
 }
 
 .empath-queue-panel[hidden] {
@@ -758,6 +819,24 @@ body.has-empath-player {
     display: none !important;
 }
 
+#gentle-check-in:not([hidden]),
+.empath-checkin-card:not([hidden]),
+#quick-feeling-popover:not([hidden]),
+.empath-feeling-popover:not([hidden]) {
+    animation: empathFloatUp 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes empathFloatUp {
+    0% {
+        opacity: 0;
+        transform: translateY(12px) scale(0.98);
+    }
+    100% {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
 .empath-checkin-card__header {
     display: flex;
     align-items: flex-start;
@@ -1039,4 +1118,18 @@ body.has-empath-player {
     border-color: rgba(129, 140, 248, 0.55);
     color: #818CF8;
     font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .empath-player *,
+    #empath-queue-panel:not([hidden]),
+    .empath-queue-panel:not([hidden]),
+    #gentle-check-in:not([hidden]),
+    .empath-checkin-card:not([hidden]),
+    #quick-feeling-popover:not([hidden]),
+    .empath-feeling-popover:not([hidden]),
+    .empath-mood-bar__fill {
+        animation: none !important;
+        transition: none !important;
+    }
 }
