@@ -663,3 +663,95 @@
   - `git add music/views.py templates/base.html templates/music/curator_track_list.html music/tests.py dashboard/tests.py docs/RELEASE_QA_CHECKLIST.md docs/project-context.md README.md docs/ai-work-log.md`
   - `git commit -m "chore: complete Phase 5 end-to-end QA, security audit, and release readiness checklist"`
 
+
+
+---
+
+## Entry 18 — Automatic Database Fallback (`network` Supabase → `local` SQLite) & Superuser Bootstrap
+
+- **Date:** 2026-12-01
+- **Branch:** `feature/db-auto-fallback-and-bootstrap-admin` (branched from `develop` at `aed8aec`)
+- **Status:** `Complete`
+- **Summary of Completed Work:**
+  - **Automatic Database Fallback & Backend Diagnostics (`config/database.py`, `config/settings.py`):**
+    - Implemented `DatabaseResolution`, `resolve_database_configuration()`, `check_postgres_reachability()`, `resolve_fallback_timeout()`, and `get_active_database_summary()`.
+    - Updated `EMPATH_DB_MODE` (case-insensitive) so `"auto"` (new default when unset or `"auto"`) attempts **Supabase PostgreSQL** first (supporting `EMPATH_DB_HOST`/`PORT`/`NAME`/`USER`/`PASSWORD` or `DATABASE_URL` on Session Pooler port `5432` while rejecting port `6543`), checks socket/PostgreSQL handshake reachability within `EMPATH_DB_FALLBACK_TIMEOUT` (default `3` seconds), and falls back cleanly with a secret-free stderr warning to `django.db.backends.sqlite3` (`BASE_DIR / "db.sqlite3"`) if credentials are missing/placeholders or unreachable.
+    - Preserved strict `"postgres"` / `"postgresql"` / `"supabase"` mode (raises `ImproperlyConfigured` / `OperationalError` with zero silent fallback) and immediate `"local"` / `"sqlite"` / `"sqlite3"` mode, exposing `ACTIVE_DB_BACKEND`, `DB_FALLBACK_ACTIVE`, and `DB_FALLBACK_REASON` on `config/settings.py`.
+  - **Idempotent Superuser Bootstrap & Retrieval (`accounts/management/commands/bootstrap_superuser.py`, `accounts/apps.py`):**
+    - Created `py manage.py bootstrap_superuser` reading `EMPATH_BOOTSTRAP_ADMIN_USERNAME` (`BOOTSTRAP_ADMIN_USERNAME`, default `"admin"`), `EMPATH_BOOTSTRAP_ADMIN_EMAIL` (`BOOTSTRAP_ADMIN_EMAIL`, default `"admin@empathtune.local"`), and `EMPATH_BOOTSTRAP_ADMIN_PASSWORD` (`BOOTSTRAP_ADMIN_PASSWORD`), idempotently creating/syncing a `role="curator"` superuser (`is_superuser=True`, `is_staff=True`, `is_active=True`) inside `transaction.atomic()` and printing a secret-free summary of active DB engine, superuser fields, and stored `User` / `MoodTag` / `Track` counts.
+    - Wired `_post_migrate_bootstrap_superuser` on `post_migrate` in `accounts/apps.py` (skipping `sys.argv` `test` invocations) so `py manage.py migrate` automatically runs the bootstrap whenever a bootstrap password is configured.
+  - **Documentation & Automated Tests (`.env.example`, `README.md`, `config/tests.py`, `accounts/tests.py`):**
+    - Updated `.env.example` (with `EMPATH_DB_MODE=auto`, `EMPATH_DB_FALLBACK_TIMEOUT=3`, and blank `EMPATH_BOOTSTRAP_ADMIN_*` placeholders) and `README.md`.
+    - Added unit tests in `config/tests.py` and `accounts/tests.py` verifying `auto` reachable vs offline/unconfigured fallback, strict `postgres` vs `local`, `DATABASE_URL` parsing, idempotent `curator` superuser bootstrap, `post_migrate` behavior, and zero password leakage.
+
+### Changed & Created Files on `feature/db-auto-fallback-and-bootstrap-admin` (Unstaged for Manual Commit)
+- `config/database.py`
+- `config/settings.py`
+- `config/tests.py`
+- `accounts/apps.py`
+- `accounts/tests.py`
+- `accounts/management/__init__.py` (new)
+- `accounts/management/commands/__init__.py` (new)
+- `accounts/management/commands/bootstrap_superuser.py` (new)
+- `.env.example`
+- `README.md`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; py manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and temporary `db.sqlite3` cleaned up afterward): **`Ran 50 tests in 71.895s — OK`** (`31` in `music.tests` + `3` in `dashboard.tests` + `2` in `accounts.tests` + `14` in `config.tests`).
+- Explicit manual staging & commit commands:
+  - `git add config/database.py config/settings.py config/tests.py accounts/apps.py accounts/tests.py accounts/management/__init__.py accounts/management/commands/__init__.py accounts/management/commands/bootstrap_superuser.py .env.example README.md docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add automatic Supabase-to-SQLite DB fallback and curator superuser bootstrap"`
+
+
+---
+
+## Entry 19 — Figma Design System Sync: Refine Midnight Indigo Streaming Layout & Components
+
+- **Date:** 2026-12-02
+- **Branch:** `feature/figma-ui-sync` (branched from `develop` at `937d3e7`)
+- **Status:** `Complete`
+- **Summary of Completed Work:**
+  - **Midnight Indigo Design Tokens & Selective Glassmorphism (`static/css/theme.css`, `static/css/player.css`):** Created `static/css/theme.css` and refined `static/css/player.css` to enforce the Figma surface hierarchy (`#101522` canvas, `#182034` solid content cards & left sidebar, `#1E293B` hover/active pills, `#6366F1` primary indigo, `#818CF8` soft glow, `1px solid rgba(148, 163, 184, 0.14)` hairline borders), explicit 8pt spacing tokens (`20px–24px` card padding, `16px–20px` grid gutters, `16px` card radius, `12px` inputs/art, `9999px` pill chips/play buttons, `max-width: 1360px` container), and selective `rgba(24, 32, 52, 0.78)` + `blur(16px)` glassmorphism strictly on floating chrome (sticky top search header, 3-zone bottom player bar, slide-over `Up Next` drawer, `#gentle-check-in`, and `#quick-feeling-popover`).
+  - **Listener Dashboard, Discover 4-Column Grid, Sound Profile & Slide-Over `Up Next` Drawer (`templates/base.html`, `templates/dashboard/listener_dashboard.html`, `templates/music/partials/mood_chat_card.html`, `templates/music/track_discover.html`, `templates/music/sound_profile.html`):**
+    - Upgraded `templates/base.html` with the solid `#182034` left sidebar rail (four-bar `EmpathTune.` brandmark, active left-bar pill highlight, *"It starts with you"* card, user avatar footer + `Log out`), glassmorphic sticky top search bar (`/` shortcut submitting to `/music/discover/?q=`), `#quick-feeling-popover` (`Tag Feeling` button), and right-side slide-over `Up Next` drawer.
+    - Synced `listener_dashboard.html` and `mood_chat_card.html` with the editorial hero banner, streamlined `"How are you feeling?"` English/Taglish card + 4 vibe pills, 4-card KPI stat row, and balanced `"Browse by Mood"` + `"Recent Song Meanings"` split.
+    - Synced `track_discover.html` with `"Find your next feeling"`, horizontal `All` / `Catalog` / `iTunes Previews` + 6 mood filter pills, and equal-height 4-column (`repeat(auto-fill, minmax(220px, 1fr))`) square-artwork vertical cards (`Play Preview`, `Play Next`, `+ Queue`, `+ Feeling`, 1-line Apple attribution + `target="_blank" rel="noopener noreferrer"`, and `Preview unavailable` overlay/badge).
+    - Synced `sound_profile.html` with 5 KPI stat cards, horizontal indigo mood-distribution bars (`Your Emotional Sound Profile`), and compact `Top Resonated Tracks` rows.
+  - **Curator, Auth (`440px` + Role Selector Pills), Library, History, Profile & Error Pages:** Propagated consistent Midnight Indigo styling and decluttered copy across `login.html`, `signup.html` (with segmented `♡ Listener` / `✦ Curator` role selector pills), `curator_dashboard.html`, `profile.html`, `my_feelings_list.html`, `listening_history.html`, `song_feeling_form.html`, `song_feeling_confirm_delete.html`, `curator_track_list.html`, `curator_track_form.html`, `curator_track_confirm_delete.html`, `403.html`, `404.html`, and zero-context-safe `500.html`.
+
+### Changed & Created Files on `feature/figma-ui-sync` (Unstaged for Manual Commit)
+- `static/css/theme.css` (new)
+- `static/css/player.css`
+- `templates/base.html`
+- `templates/dashboard/listener_dashboard.html`
+- `templates/dashboard/curator_dashboard.html`
+- `templates/dashboard/profile.html`
+- `templates/music/partials/mood_chat_card.html`
+- `templates/music/track_discover.html`
+- `templates/music/sound_profile.html`
+- `templates/music/my_feelings_list.html`
+- `templates/music/listening_history.html`
+- `templates/music/song_feeling_form.html`
+- `templates/music/song_feeling_confirm_delete.html`
+- `templates/music/curator_track_list.html`
+- `templates/music/curator_track_form.html`
+- `templates/music/curator_track_confirm_delete.html`
+- `templates/registration/login.html`
+- `templates/registration/signup.html`
+- `templates/403.html`
+- `templates/404.html`
+- `templates/500.html`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `py manage.py check`: `System check identified no issues (0 silenced).`
+- `py manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `131 static files copied ... 131 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; py manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and temporary `db.sqlite3` cleaned up afterward): **`Ran 50 tests in 121.571s — OK`** (`31` in `music.tests` + `3` in `dashboard.tests` + `2` in `accounts.tests` + `14` in `config.tests`).
+- Explicit manual staging & commit commands:
+  - `git add static/css/theme.css static/css/player.css templates/base.html templates/dashboard/listener_dashboard.html templates/dashboard/curator_dashboard.html templates/dashboard/profile.html templates/music/partials/mood_chat_card.html templates/music/track_discover.html templates/music/sound_profile.html templates/music/my_feelings_list.html templates/music/listening_history.html templates/music/song_feeling_form.html templates/music/song_feeling_confirm_delete.html templates/music/curator_track_list.html templates/music/curator_track_form.html templates/music/curator_track_confirm_delete.html templates/registration/login.html templates/registration/signup.html templates/403.html templates/404.html templates/500.html docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: sync Midnight Indigo UI layout and components with Figma design system"`

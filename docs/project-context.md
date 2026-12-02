@@ -265,6 +265,41 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - Added `EndToEndLifecycleAndSecurityPhase5Tests` (`2` integration/security test methods in `music/tests.py`) and `test_cold_start_new_listener_zero_state_and_curator_rbac_on_dashboard` (`1` test method in `dashboard/tests.py`), bringing the total automated suite to **`45/45` passing tests**.
   - Created `docs/RELEASE_QA_CHECKLIST.md` with stack verification, complete PD1–PD3 + Phases 1–5 feature matrix, Curator & Listener live demo walkthrough, and pre-release Gitflow/security checklist.
 
+---
+
+## 11. Feature Branch: `feature/db-auto-fallback-and-bootstrap-admin` (Branched from `develop`)
+
+### Automatic Database Fallback (`network` Supabase → `local` SQLite) & Superuser Bootstrap (Complete)
+
+- **Automatic Database Fallback & Backend Diagnostics (`config/database.py`, `config/settings.py`):**
+  - Updated `resolve_db_mode()` and `resolve_database_configuration()` (`DatabaseResolution` dataclass) to support case-insensitive `EMPATH_DB_MODE`:
+    - `"auto"` (new default when unset, blank, or `"auto"`): Attempts **Supabase PostgreSQL** first (supporting `EMPATH_DB_HOST`/`PORT`/`NAME`/`USER`/`PASSWORD` or `DATABASE_URL` on Session Pooler port `5432`, strictly rejecting Transaction Pooler port `6543`) via `check_postgres_reachability()` (`EMPATH_DB_FALLBACK_TIMEOUT`, default `3` seconds). When configured and reachable, uses `django.db.backends.postgresql` (`CONN_HEALTH_CHECKS=True`, `sslmode="require"`); when credentials are missing/placeholders or the TCP/PostgreSQL handshake fails/times out, prints a non-secret warning and automatically falls back to `django.db.backends.sqlite3` (`BASE_DIR / "db.sqlite3"`).
+    - `"postgres"` / `"postgresql"` / `"supabase"`: Strict Supabase PostgreSQL mode with fail-fast `ImproperlyConfigured` validation and no silent fallback.
+    - `"local"` / `"sqlite"` / `"sqlite3"`: Immediate offline SQLite mode without network connection probes.
+  - Exposed `DB_MODE`, `ACTIVE_DB_BACKEND` (`"postgresql"` vs `"sqlite3"`), `DB_FALLBACK_ACTIVE`, and `DB_FALLBACK_REASON` on `config/settings.py` alongside `get_active_database_summary()`.
+- **Environment-Driven Superuser Bootstrap & Retrieval (`accounts/management/commands/bootstrap_superuser.py`, `accounts/apps.py`):**
+  - Added `py manage.py bootstrap_superuser` reading `EMPATH_BOOTSTRAP_ADMIN_USERNAME` (`BOOTSTRAP_ADMIN_USERNAME`, default `"admin"`), `EMPATH_BOOTSTRAP_ADMIN_EMAIL` (`BOOTSTRAP_ADMIN_EMAIL`, default `"admin@empathtune.local"`), and `EMPATH_BOOTSTRAP_ADMIN_PASSWORD` (`BOOTSTRAP_ADMIN_PASSWORD`).
+  - Idempotently creates or syncs the `accounts.User` superuser (`role="curator"`, `is_superuser=True`, `is_staff=True`, `is_active=True`) inside `transaction.atomic()` and prints a secret-free status summary (active DB engine, fallback state, username, email, role, `is_superuser`, and stored `User` / `MoodTag` / `Track` counts).
+  - Connected a `post_migrate` signal in `AccountsConfig.ready()` (skipping `test` runs automatically) so `py manage.py migrate` runs the idempotent superuser bootstrap whenever `EMPATH_BOOTSTRAP_ADMIN_PASSWORD` (or `BOOTSTRAP_ADMIN_PASSWORD`) is configured.
+- **Documentation & Automated Tests (`.env.example`, `README.md`, `config/tests.py`, `accounts/tests.py`):**
+  - Documented `EMPATH_DB_MODE=auto`, `EMPATH_DB_FALLBACK_TIMEOUT=3`, and blank `EMPATH_BOOTSTRAP_ADMIN_*` placeholders in `.env.example` and `README.md`.
+  - Expanded automated unit tests to **`50/50` passing tests** (`14` in `config/tests.py` + `2` in `accounts/tests.py` + `3` in `dashboard/tests.py` + `31` in `music/tests.py`).
+
+---
+
+## 12. Feature Branch: `feature/figma-ui-sync` (Branched from `develop`)
+
+### Figma Design System Sync: Midnight Indigo Streaming Layout & Components (Complete)
+
+- **Midnight Indigo Design Tokens & Selective Floating-Chrome Glassmorphism (`static/css/theme.css`, `static/css/player.css`):**
+  - Synced surface hierarchy (`#101522` canvas, `#182034` solid content cards & left sidebar, `#1E293B` hover/active pills, `#6366F1` primary indigo, `#818CF8` soft glow, `1px solid rgba(148, 163, 184, 0.14)` hairline borders) and 8pt spacing/scaling (`20px–24px` card padding, `16px–20px` gutters, `16px` card radius, `12px` inputs/art, `9999px` pills, `max-width: 1360px` container).
+  - Restricted translucent glassmorphism (`rgba(24, 32, 52, 0.78)`, `backdrop-filter: blur(16px)`) strictly to floating chrome: sticky top search header, fixed 3-zone bottom audio player bar, slide-over `Up Next` queue drawer, `#gentle-check-in`, and `#quick-feeling-popover`.
+- **Figma Screen Alignment Across Shell, Listener, Curator, Auth & Error Views (`templates/base.html`, `templates/dashboard/*.html`, `templates/music/*.html`, `templates/registration/*.html`, `templates/403.html`, `templates/404.html`, `templates/500.html`):**
+  - **App Shell & Slide-Over Drawer (`base.html`):** Left sidebar rail with four-bar `EmpathTune.` brandmark, active left-accent pill bar, *"It starts with you"* explainer card, user footer + `Log out`, sticky search header (`/` shortcut), `#quick-feeling-popover`, and right-side glassmorphic slide-over `Up Next` drawer.
+  - **Listener Dashboard (`listener_dashboard.html`, `mood_chat_card.html`):** Editorial hero banner, streamlined `"How are you feeling?"` card with 4 vibe pills, 4-card KPI stat row with subtle icons, and balanced `"Browse by Mood"` + `"Recent Song Meanings"` split.
+  - **Discover Music (`track_discover.html`):** Horizontal `All` / `Catalog` / `iTunes Previews` + 6 mood filter pills and equal-height 4-column (`repeat(auto-fill, minmax(220px, 1fr))`) square-artwork vertical track cards (`Play Preview`, `Play Next`, `+ Queue`, `+ Feeling`, 1-line Apple attribution + `target="_blank" rel="noopener noreferrer"`, and `Preview unavailable` overlay/badge).
+  - **Sound Profile, Library, History, Curator, Auth & Errors:** Synced horizontal indigo Sound Profile mood bars & resonated rows (`sound_profile.html`), `440px` Login/Sign Up cards with segmented Listener/Curator role selector pills (`login.html`, `signup.html`), Curator CRUD views, and `403`/`404`/`500` error stage cards (`50/50` automated tests passing).
+
 
 
 

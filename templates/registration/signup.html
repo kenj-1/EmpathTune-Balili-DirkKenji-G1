@@ -3,40 +3,71 @@
 {% block title %}Sign Up | EmpathTune{% endblock %}
 
 {% block content %}
-<div class="row justify-content-center">
-    <div class="col-md-6 col-lg-5">
-        <div class="card shadow p-4">
-            <h3 class="card-title text-center mb-3">Create Account</h3>
-            <p class="text-center text-muted small mb-4">Join EmpathTune as a Listener or Curator</p>
-
-            <form method="post" novalidate>
-                {% csrf_token %}
-                {% if form.non_field_errors %}
-                    <div class="alert alert-danger py-2 small" role="alert">
-                        {% for error in form.non_field_errors %}
-                            <div>{{ error }}</div>
-                        {% endfor %}
-                    </div>
-                {% endif %}
-                {% for field in form %}
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
-                        {{ field }}
-                        {% if field.help_text %}
-                            <div class="form-text text-muted small">{{ field.help_text }}</div>
-                        {% endif %}
-                        {% for error in field.errors %}
-                            <div class="text-danger small mt-1">{{ error }}</div>
-                        {% endfor %}
-                    </div>
-                {% endfor %}
-                <button type="submit" class="btn btn-primary w-100 mt-2">Create Account</button>
-            </form>
-
-            <div class="text-center mt-3 small text-muted">
-                Already registered? <a href="{% url 'login' %}" class="text-info text-decoration-none">Log in here</a>
-            </div>
+<div class="empath-auth-card mx-auto">
+    <div class="text-center mb-4">
+        <div class="d-inline-flex justify-content-center mb-2">
+            <span class="empath-brand">
+                <span class="empath-eq-bars" aria-hidden="true">
+                    <span></span><span></span><span></span><span></span>
+                </span>
+                <span>EmpathTune<span class="empath-brand__dot">.</span></span>
+            </span>
         </div>
+        <h1 class="h4 fw-bold text-light mb-1">Create Account</h1>
+        <p class="text-muted small mb-0">Choose your role to get started.</p>
+    </div>
+
+    <form method="post" novalidate>
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+            <div class="alert alert-danger py-2 px-3 small mb-3" role="alert">
+                {% for error in form.non_field_errors %}
+                    <div>{{ error }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
+
+        {% for field in form %}
+            <div class="mb-3">
+                {% if field.name == 'role' %}
+                    <label class="form-label d-block">Role</label>
+                    <div class="empath-role-switch" role="radiogroup" aria-label="Account role">
+                        <label class="empath-role-option">
+                            <input
+                                type="radio"
+                                name="role"
+                                value="listener"
+                                {% if field.value != 'curator' %}checked{% endif %}
+                            >
+                            <span class="empath-role-option__pill">♡ Listener</span>
+                        </label>
+                        <label class="empath-role-option">
+                            <input
+                                type="radio"
+                                name="role"
+                                value="curator"
+                                {% if field.value == 'curator' %}checked{% endif %}
+                            >
+                            <span class="empath-role-option__pill">✦ Curator</span>
+                        </label>
+                    </div>
+                {% else %}
+                    <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                    {{ field }}
+                {% endif %}
+                {% for error in field.errors %}
+                    <div class="empath-field-error">{{ error }}</div>
+                {% endfor %}
+            </div>
+        {% endfor %}
+
+        <button type="submit" class="btn btn-primary w-100 py-2 mt-2">Create Account</button>
+    </form>
+
+    <div class="text-center mt-4 pt-3 border-top border-secondary small text-muted">
+        Have an account?
+        <a href="{% url 'login' %}" class="fw-semibold text-decoration-none ms-1">Log in →</a>
     </div>
 </div>
 {% endblock %}
