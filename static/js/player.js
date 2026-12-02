@@ -74,6 +74,18 @@
     var autoplayQueue = true;
     var gentleCheckInsEnabled = true;
 
+    /* Timestamp & Auto-Resume Fallback State */
+    var RESUME_PERSIST_THROTTLE_MS = 1000;
+    var pendingRestoreTime = null;
+    var pendingResumePlay = false;
+    var lastTimePersistAt = 0;
+
+    /* Cross-Page PJAX Container & Navigation State */
+    var mainContentEl = document.getElementById("empath-main");
+    var pjaxRequestSeq = 0;
+    var pjaxAbortController = null;
+    var currentPjaxPathKey = window.location.pathname + window.location.search;
+
     /* Gentle Check-In Cooldown & Eligibility State */
     var lastCheckInPromptAt = 0;
     var snoozedUntilByTrack = {};
@@ -662,8 +674,24 @@
 
     function persistState() {
         try {
+            var rawCurrentTime = Number.isFinite(audio.currentTime) ? Math.max(0, audio.currentTime) : 0;
+            var resolvedTime =
+                pendingRestoreTime !== null && pendingRestoreTime > 0 && rawCurrentTime === 0
+                    ? pendingRestoreTime
+                    : rawCurrentTime;
+            if (audio.ended) {
+                resolvedTime = 0;
+            }
+            var isCurrentlyPlaying = Boolean(
+                activeTrack &&
+                    activeTrack.previewUrl &&
+                    !audio.ended &&
+                    (!audio.paused || pendingResumePlay)
+            );
             var payload = {
                 track: activeTrack,
+                currentTime: resolvedTime,
+                wasPlaying: isCurrentlyPlaying,
                 queue: queue.slice(0, MAX_QUEUE_ITEMS),
                 history: history.slice(0, MAX_HISTORY_ITEMS),
                 autoplayQueue: autoplayQueue,
@@ -934,45 +962,12 @@
         renderAttribution(track.provider, track.storeUrl);
     }
 
-    function loadTrack(rawTrack, shouldAutoplay) {
-        var currentSelection = ++selectionId;
-        var track = normalizeTrackInput(rawTrack);
-
-        audio.pause();
-        resetTimelineUI();
-        resetListeningSession();
-        if (checkInTrackId && (!track.id || checkInTrackId !== track.id)) {
-            hideGentleCheckIn();
-        }
-        activeTrack = track;
-        applyTrackMetadataToBar(track);
-        persistState();
-
-        // Never substitute demo audio when previewUrl is missing or invalid
-        if (!track.previewUrl) {
-            audio.removeAttribute("src");
-            audio.load();
-            setStatus("Preview unavailable for this track", true);
-            updateTransportUI();
-            return;
-        }
-
-        audio.src = track.previewUrl;
-        audio.load();
-        updateMediaSession(track);
-        updateTransportUI();
-
-        if (!shouldAutoplay) {
-            setStatus("Ready", false);
-            return;
-        }
-
-        setStatus("Loading...", false);
+    function attemptPlay(capturedSelection, pausedFallbackStatus) {
         var playPromise;
         try {
             playPromise = audio.play();
         } catch (_syncErr) {
-            if (currentSelection === selectionId) {
+            if (capturedSelection === selectionId) {
                 setStatus("Preview unavailable", true);
                 updateTransportUI();
             }
@@ -982,14 +977,15 @@
         if (playPromise && typeof playPromise.then === "function") {
             playPromise
                 .then(function () {
-                    if (currentSelection !== selectionId) {
+                    if (capturedSelection !== selectionId) {
                         return;
                     }
                     setStatus("Playing", false);
                     updateTransportUI();
+                    persistState();
                 })
                 .catch(function (err) {
-                    if (currentSelection !== selectionId) {
+                    if (capturedSelection !== selectionId) {
                         return;
                     }
                     var errName = err && err.name ? err.name : "";
@@ -998,14 +994,74 @@
                         return;
                     }
                     if (errName === "NotAllowedError") {
-                        setStatus("Press Play", false);
+                        setStatus(pausedFallbackStatus || "Press Play", false);
                         updateTransportUI();
+                        persistState();
                         return;
                     }
                     setStatus("Preview unavailable", true);
                     updateTransportUI();
                 });
         }
+    }
+
+    function loadTrack(rawTrack, shouldAutoplay, restoreOptions) {
+        var currentSelection = ++selectionId;
+        var track = normalizeTrackInput(rawTrack);
+        var opts = restoreOptions || null;
+
+        audio.pause();
+        pendingRestoreTime = null;
+        pendingResumePlay = false;
+        resetTimelineUI();
+        resetListeningSession();
+        if (checkInTrackId && (!track.id || checkInTrackId !== track.id)) {
+            hideGentleCheckIn();
+        }
+        activeTrack = track;
+        applyTrackMetadataToBar(track);
+
+        if (opts) {
+            var savedTime = Number(opts.currentTime);
+            pendingRestoreTime = Number.isFinite(savedTime) && savedTime > 0 ? savedTime : null;
+            pendingResumePlay = Boolean(opts.wasPlaying && track.previewUrl);
+        }
+
+        persistState();
+
+        // Never substitute demo audio when previewUrl is missing or invalid
+        if (!track.previewUrl) {
+            pendingRestoreTime = null;
+            pendingResumePlay = false;
+            audio.removeAttribute("src");
+            audio.load();
+            setStatus("Preview unavailable for this track", true);
+            updateTransportUI();
+            return;
+        }
+
+        if (pendingRestoreTime && currentTimeEl) {
+            currentTimeEl.textContent = formatTime(pendingRestoreTime);
+        }
+
+        audio.src = track.previewUrl;
+        audio.load();
+        updateMediaSession(track);
+        updateTransportUI();
+
+        if (!shouldAutoplay) {
+            if (pendingResumePlay) {
+                setStatus("Resuming...", false);
+            } else if (pendingRestoreTime) {
+                setStatus("Paused", false);
+            } else {
+                setStatus("Ready", false);
+            }
+            return;
+        }
+
+        setStatus("Loading...", false);
+        attemptPlay(currentSelection, "Press Play");
     }
 
     function playTrack(rawTrack) {
@@ -1120,6 +1176,27 @@
                 seekEl.max = String(audio.duration);
                 seekEl.disabled = false;
             }
+            if (pendingRestoreTime !== null && pendingRestoreTime > 0) {
+                var safeResumeTime = Math.min(pendingRestoreTime, Math.max(0, audio.duration - 0.15));
+                pendingRestoreTime = null;
+                try {
+                    audio.currentTime = safeResumeTime;
+                } catch (_seekErr) {
+                    /* Ignore transient browser seek failure */
+                }
+                if (currentTimeEl) {
+                    currentTimeEl.textContent = formatTime(safeResumeTime);
+                }
+                if (seekEl) {
+                    seekEl.value = String(safeResumeTime);
+                }
+            } else {
+                pendingRestoreTime = null;
+            }
+            if (pendingResumePlay) {
+                pendingResumePlay = false;
+                attemptPlay(capturedSelection, "Paused — Press Play to resume");
+            }
         }
     });
 
@@ -1134,6 +1211,7 @@
         }
         setStatus("Playing", false);
         updateTransportUI();
+        persistState();
     });
 
     audio.addEventListener("play", function () {
@@ -1156,18 +1234,23 @@
         if (!audio.paused && !audio.ended) {
             lastListeningTimestamp = Date.now();
         }
+        persistState();
     });
 
     audio.addEventListener("timeupdate", function () {
         tickActualListeningClock();
-        if (!hasLoadedMetadata || isScrubbing) {
-            return;
+        if (hasLoadedMetadata && !isScrubbing) {
+            if (currentTimeEl) {
+                currentTimeEl.textContent = formatTime(audio.currentTime);
+            }
+            if (seekEl) {
+                seekEl.value = String(audio.currentTime);
+            }
         }
-        if (currentTimeEl) {
-            currentTimeEl.textContent = formatTime(audio.currentTime);
-        }
-        if (seekEl) {
-            seekEl.value = String(audio.currentTime);
+        var nowMs = Date.now();
+        if (nowMs - lastTimePersistAt >= RESUME_PERSIST_THROTTLE_MS) {
+            lastTimePersistAt = nowMs;
+            persistState();
         }
     });
 
@@ -1178,6 +1261,7 @@
             setStatus("Paused", false);
         }
         updateTransportUI();
+        persistState();
     });
 
     audio.addEventListener("ended", function () {
@@ -1193,6 +1277,7 @@
         }
         setStatus("Preview finished", false);
         updateTransportUI();
+        persistState();
     });
 
     audio.addEventListener("error", function () {
@@ -1398,7 +1483,322 @@
         };
     }
 
-    /* Delegated [data-play-track] & [data-queue-track] Click Handlers */
+    /* Cross-Page PJAX Navigation (Preserves <audio id="empath-audio"> & Player Chrome) */
+    function isExcludedPjaxPath(pathname) {
+        if (!pathname) {
+            return true;
+        }
+        return (
+            pathname.indexOf("/accounts/logout") === 0 ||
+            pathname.indexOf("/accounts/login") === 0 ||
+            pathname.indexOf("/accounts/signup") === 0 ||
+            pathname.indexOf("/admin") === 0 ||
+            pathname.indexOf("/music/api/") === 0
+        );
+    }
+
+    function shouldSkipPjaxAnchor(anchor, event) {
+        if (!anchor || !mainContentEl || typeof window.DOMParser !== "function") {
+            return true;
+        }
+        if (!window.history || typeof window.history.pushState !== "function") {
+            return true;
+        }
+        if (event.defaultPrevented || event.button !== 0) {
+            return true;
+        }
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+            return true;
+        }
+        if (anchor.hasAttribute("download") || anchor.hasAttribute("data-no-pjax")) {
+            return true;
+        }
+        if (anchor.closest("#empath-player-bar")) {
+            return true;
+        }
+        var targetAttr = (anchor.getAttribute("target") || "").trim().toLowerCase();
+        if (targetAttr && targetAttr !== "_self") {
+            return true;
+        }
+        var rawHref = (anchor.getAttribute("href") || "").trim();
+        if (!rawHref || rawHref.charAt(0) === "#") {
+            return true;
+        }
+        var parsed;
+        try {
+            parsed = new URL(anchor.href, window.location.href);
+        } catch (_err) {
+            return true;
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            return true;
+        }
+        if (parsed.origin !== window.location.origin) {
+            return true;
+        }
+        if (isExcludedPjaxPath(parsed.pathname)) {
+            return true;
+        }
+        if (
+            parsed.pathname === window.location.pathname &&
+            parsed.search === window.location.search &&
+            parsed.hash
+        ) {
+            return true;
+        }
+        return false;
+    }
+
+    function updateChromeAfterSwap(fetchedDoc, finalUrl) {
+        if (fetchedDoc.title) {
+            document.title = fetchedDoc.title;
+        }
+
+        var nextHeadingEl = fetchedDoc.querySelector(".empath-topbar__title");
+        var liveHeadingEl = document.querySelector(".empath-topbar__title");
+        if (nextHeadingEl && liveHeadingEl) {
+            liveHeadingEl.textContent = nextHeadingEl.textContent;
+        }
+
+        var liveSearchEl = document.getElementById("empath-global-search-input");
+        var nextSearchEl = fetchedDoc.getElementById("empath-global-search-input");
+        if (liveSearchEl) {
+            if (nextSearchEl) {
+                liveSearchEl.value = nextSearchEl.value || "";
+            } else {
+                try {
+                    liveSearchEl.value = new URL(finalUrl).searchParams.get("q") || "";
+                } catch (_err) {
+                    liveSearchEl.value = "";
+                }
+            }
+        }
+
+        var activePaths = Object.create(null);
+        var fetchedActiveLinks = fetchedDoc.querySelectorAll("#empath-sidebar .empath-nav-link.is-active");
+        for (var i = 0; i < fetchedActiveLinks.length; i += 1) {
+            try {
+                var activeParsed = new URL(
+                    fetchedActiveLinks[i].getAttribute("href") || fetchedActiveLinks[i].href,
+                    window.location.origin
+                );
+                activePaths[activeParsed.pathname] = true;
+            } catch (_err2) {
+                /* Ignore malformed href */
+            }
+        }
+
+        var liveNavLinks = document.querySelectorAll("#empath-sidebar .empath-nav-link");
+        var hasFetchedMatches = Object.keys(activePaths).length > 0;
+        var finalPathname = "";
+        try {
+            finalPathname = new URL(finalUrl, window.location.origin).pathname;
+        } catch (_err3) {
+            finalPathname = window.location.pathname;
+        }
+
+        for (var j = 0; j < liveNavLinks.length; j += 1) {
+            var navLink = liveNavLinks[j];
+            var linkPath = "";
+            try {
+                linkPath = new URL(navLink.getAttribute("href") || navLink.href, window.location.origin).pathname;
+            } catch (_err4) {
+                linkPath = "";
+            }
+            var shouldHighlight = hasFetchedMatches
+                ? Boolean(activePaths[linkPath])
+                : Boolean(linkPath && linkPath === finalPathname);
+            navLink.classList.toggle("is-active", shouldHighlight);
+        }
+    }
+
+    function scrollAfterPjaxSwap(finalUrl) {
+        var hash = "";
+        try {
+            hash = new URL(finalUrl, window.location.href).hash || "";
+        } catch (_err) {
+            hash = "";
+        }
+        if (hash && hash.length > 1) {
+            var targetEl = document.getElementById(hash.slice(1));
+            if (targetEl && typeof targetEl.scrollIntoView === "function") {
+                targetEl.scrollIntoView();
+                return;
+            }
+        }
+        if (mainContentEl) {
+            mainContentEl.scrollTop = 0;
+        }
+        window.scrollTo(0, 0);
+    }
+
+    function pjaxNavigate(rawUrl, options) {
+        var opts = options || {};
+        var pushHistory = opts.pushState !== false;
+
+        var parsedTarget;
+        try {
+            parsedTarget = new URL(rawUrl, window.location.href);
+        } catch (_err) {
+            window.location.assign(rawUrl);
+            return Promise.resolve(false);
+        }
+
+        if (
+            !mainContentEl ||
+            typeof window.DOMParser !== "function" ||
+            parsedTarget.origin !== window.location.origin ||
+            isExcludedPjaxPath(parsedTarget.pathname)
+        ) {
+            window.location.assign(parsedTarget.href);
+            return Promise.resolve(false);
+        }
+
+        var seq = ++pjaxRequestSeq;
+        if (pjaxAbortController) {
+            pjaxAbortController.abort();
+        }
+        if (typeof window.AbortController === "function") {
+            pjaxAbortController = new window.AbortController();
+        }
+
+        mainContentEl.setAttribute("aria-busy", "true");
+        mainContentEl.classList.add("is-pjax-loading");
+
+        var fetchOpts = {
+            method: "GET",
+            credentials: "same-origin",
+            headers: {
+                "X-Requested-With": "EmpathTune-PJAX",
+                Accept: "text/html,application/xhtml+xml",
+            },
+        };
+        if (pjaxAbortController) {
+            fetchOpts.signal = pjaxAbortController.signal;
+        }
+
+        return fetch(parsedTarget.href, fetchOpts)
+            .then(function (resp) {
+                var finalUrl = resp.url || parsedTarget.href;
+                var finalParsed;
+                try {
+                    finalParsed = new URL(finalUrl, window.location.href);
+                } catch (_err) {
+                    finalParsed = parsedTarget;
+                }
+                if (finalParsed.origin !== window.location.origin || isExcludedPjaxPath(finalParsed.pathname)) {
+                    window.location.assign(finalUrl);
+                    return null;
+                }
+                var contentType = (resp.headers.get("Content-Type") || "").toLowerCase();
+                if (contentType && contentType.indexOf("text/html") === -1) {
+                    window.location.assign(finalUrl);
+                    return null;
+                }
+                return resp.text().then(function (htmlText) {
+                    return {
+                        htmlText: htmlText,
+                        finalUrl:
+                            !finalParsed.hash && parsedTarget.hash && finalParsed.pathname === parsedTarget.pathname
+                                ? finalParsed.href + parsedTarget.hash
+                                : finalUrl,
+                    };
+                });
+            })
+            .then(function (result) {
+                if (!result || seq !== pjaxRequestSeq) {
+                    return false;
+                }
+                var parser = new window.DOMParser();
+                var fetchedDoc = parser.parseFromString(result.htmlText, "text/html");
+                var nextMain = fetchedDoc ? fetchedDoc.getElementById("empath-main") : null;
+                if (!nextMain) {
+                    window.location.assign(result.finalUrl);
+                    return false;
+                }
+
+                mainContentEl.innerHTML = nextMain.innerHTML;
+                updateChromeAfterSwap(fetchedDoc, result.finalUrl);
+
+                var swappedParsed = new URL(result.finalUrl, window.location.href);
+                currentPjaxPathKey = swappedParsed.pathname + swappedParsed.search;
+                if (pushHistory && result.finalUrl !== window.location.href) {
+                    window.history.pushState(
+                        { empathPjax: true, url: result.finalUrl },
+                        "",
+                        result.finalUrl
+                    );
+                }
+
+                scrollAfterPjaxSwap(result.finalUrl);
+                syncTriggerHighlights();
+                document.dispatchEvent(
+                    new window.CustomEvent("empathtune:page-loaded", {
+                        detail: {
+                            url: result.finalUrl,
+                            isPopState: Boolean(opts.isPopState),
+                        },
+                    })
+                );
+                return true;
+            })
+            .catch(function (err) {
+                if (err && err.name === "AbortError") {
+                    return false;
+                }
+                window.location.assign(parsedTarget.href);
+                return false;
+            })
+            .finally(function () {
+                if (seq === pjaxRequestSeq && mainContentEl) {
+                    mainContentEl.removeAttribute("aria-busy");
+                    mainContentEl.classList.remove("is-pjax-loading");
+                }
+            });
+    }
+
+    window.addEventListener("popstate", function () {
+        if (!mainContentEl) {
+            return;
+        }
+        var nextPathKey = window.location.pathname + window.location.search;
+        if (nextPathKey === currentPjaxPathKey) {
+            return;
+        }
+        currentPjaxPathKey = nextPathKey;
+        pjaxNavigate(window.location.href, { pushState: false, isPopState: true });
+    });
+
+    window.addEventListener("pagehide", function () {
+        persistState();
+    });
+
+    document.addEventListener("submit", function (event) {
+        var form = event.target;
+        if (!form || form.tagName !== "FORM" || !mainContentEl) {
+            return;
+        }
+        var method = (form.getAttribute("method") || "get").trim().toLowerCase();
+        if (method !== "get" || form.hasAttribute("data-no-pjax")) {
+            return;
+        }
+        var actionRaw = form.getAttribute("action") || window.location.href;
+        var actionUrl;
+        try {
+            actionUrl = new URL(actionRaw, window.location.href);
+        } catch (_err) {
+            return;
+        }
+        if (actionUrl.origin !== window.location.origin || isExcludedPjaxPath(actionUrl.pathname)) {
+            return;
+        }
+        event.preventDefault();
+        var formParams = new URLSearchParams(new FormData(form));
+        actionUrl.search = formParams.toString();
+        pjaxNavigate(actionUrl.href, { pushState: true });
+    });
+
+    /* Delegated [data-play-track], [data-queue-track], Favorite & Same-Origin PJAX Click Handlers */
     document.addEventListener("click", function (event) {
         var playTrigger = event.target.closest("[data-play-track]");
         if (playTrigger && !playTrigger.disabled) {
@@ -1470,10 +1870,17 @@
                 .finally(function () {
                     favTrigger.disabled = false;
                 });
+            return;
+        }
+
+        var navAnchor = event.target.closest("a[href]");
+        if (navAnchor && !shouldSkipPjaxAnchor(navAnchor, event)) {
+            event.preventDefault();
+            pjaxNavigate(navAnchor.href, { pushState: true });
         }
     });
 
-    /* Restore Session State Across Server-Rendered Page Navigations */
+    /* Restore Session State Across Full-Page Reloads / POST Redirects */
     (function restoreSessionState() {
         try {
             var raw =
@@ -1525,7 +1932,15 @@
             renderQueueUI();
 
             if (saved && saved.track && saved.track.title) {
-                loadTrack(saved.track, false);
+                var savedResumeTime =
+                    typeof saved.currentTime === "number" && Number.isFinite(saved.currentTime)
+                        ? Math.max(0, saved.currentTime)
+                        : 0;
+                var wasPlayingSaved = Boolean(saved.wasPlaying && saved.track.previewUrl);
+                loadTrack(saved.track, false, {
+                    currentTime: savedResumeTime,
+                    wasPlaying: wasPlayingSaved,
+                });
             } else {
                 updateTransportUI();
             }
@@ -1546,11 +1961,15 @@
         playNext: function () { return playNext(true); },
         playPrevious: playPrevious,
         syncHighlights: syncTriggerHighlights,
+        navigate: function (url) { return pjaxNavigate(url, { pushState: true }); },
         getState: function () {
             return {
                 selectionId: selectionId,
                 hasLoadedMetadata: hasLoadedMetadata,
                 track: activeTrack,
+                activeTrack: activeTrack,
+                currentTime: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+                wasPlaying: Boolean(activeTrack && activeTrack.previewUrl && !audio.paused && !audio.ended),
                 queue: queue.slice(),
                 autoplayQueue: autoplayQueue,
                 gentleCheckInsEnabled: gentleCheckInsEnabled,
