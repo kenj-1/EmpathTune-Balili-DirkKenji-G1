@@ -797,3 +797,56 @@
   - `git add templates/base.html templates/music/track_discover.html static/js/player.js static/js/mood_chat.js static/js/discover.js music/tests.py docs/ai-work-log.md`
   - `git commit -m "fix: preserve continuous cross-page audio playback with PJAX main swap and resume fallback"`
 
+
+---
+
+## Entry 21 — Figma MCP Multi-Frame Sync & Motion Polish (`25-180`, `25-252`, `29-2`, `29-41`)
+
+- **Date:** 2026-12-03
+- **Branch:** `feature/figma-frames-motion-sync` (branched from `develop` at `865fe18`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Figma Frames Inspected (`lDuhEp2a3OoKqvTUovoeLZ`):**
+  1. `25:180` (`Discover Music`) -> `templates/music/track_discover.html`, `static/js/discover.js`
+  2. `25:252` (`Sound Profile & History` + `Up Next` Drawer) -> `templates/music/sound_profile.html`, `templates/music/listening_history.html`, `templates/base.html`, `static/js/player.js`
+  3. `29:2` (`Curator Dashboard` + `Curator Sidebar`) -> `templates/dashboard/curator_dashboard.html`, `templates/music/curator_track_list.html`, `templates/base.html`
+  4. `29:41` (`404 Error State`) -> `templates/404.html`, `templates/403.html`, `templates/500.html`
+- **Motion Context Finding:** `get_motion_context(..., recursive=true)` returned `{"nodes": []}` across all 4 frames; purposeful streaming motion (`cubic-bezier(0.22, 1, 0.36, 1)`) and `@media (prefers-reduced-motion: reduce)` guards were authored in `static/css/theme.css` and `static/css/player.css`.
+
+### Deliverables Implemented
+1. **Midnight Indigo CSS Tokens, Glassmorphism & Streaming Motion (`static/css/theme.css`, `static/css/player.css`):**
+   - Set `--sidebar-width: 240px`, `--motion-ease: cubic-bezier(0.22, 1, 0.36, 1)`, and preserved `#101522` canvas / `#182034` solid content cards / `#1E293B` elevated hover states / `#6366F1` & `#818CF8` accents, restricting `rgba(24, 32, 52, 0.78)` + `blur(16px)` strictly to floating chrome (sticky top header, 3-zone bottom player bar, `344px` slide-over `Up Next` drawer, `#gentle-check-in`, and `#quick-feeling-popover`).
+   - Added GPU-friendly motion: `body.is-playing` 4-bar equalizer pulse (`empathEqPulse`), PJAX swap view entrance (`empathViewEnter`), card & image hover elevation (`-2px` + `scale(1.03)`), filter pill/button hover & press micro-interactions, `Up Next` slide-over drawer entrance (`empathDrawerIn`), check-in/popover slide-up (`empathFloatUp`), muted indigo error waveform ambient pulse (`empathMutedWave`), live search skeleton shimmer (`empathShimmer`), and full `@media (prefers-reduced-motion: reduce)` fallbacks.
+2. **Shell, Up Next Queue Drawer & Discover Sync (`templates/base.html`, `templates/music/track_discover.html`, `static/js/discover.js`, `static/js/mood_chat.js`, `static/js/player.js`):**
+   - Synced Curator sidebar (`Curator workspace`, `Catalog Tracks`, `＋ Add Track`, `Curate with meaning` guide card) and enabled topbar search for Curators targeting `music:curator_track_list`.
+   - Upgraded `#empath-queue-panel` with the live `#empath-queue-now-playing` card (`Now playing`, artwork thumbnail, title, artist, live `0:12 / 0:30` clock), `"Keep the feeling going"` Autoplay helper copy, `38px` queue item artwork thumbnails, and reorder footer.
+   - Created `static/js/discover.js` (with skeleton loading shimmer during iTunes live search, `empathtune:page-loaded` initialization, and PJAX navigation on `+ Feeling`), removed duplicate inline script from `templates/music/track_discover.html`, and hooked `empathtune:page-loaded` in `static/js/mood_chat.js`.
+3. **Curator Dashboard & Error Stage Alignment (`templates/dashboard/curator_dashboard.html`, `templates/music/curator_track_list.html`, `templates/404.html`, `templates/403.html`, `templates/500.html`):**
+   - Aligned `curator_dashboard.html` with Frame 3 (`29:2`): `"Curator Dashboard"` heading, compact `"Catalog Overview — {{ user.username }}"` banner, 3 KPIs (`Total Recordings`, `Core Moods`, `Registered Listeners`), and `Catalog Management` card with `All tracks` / `Active previews` / `Missing previews` filter pills, artwork thumbnails, and `Active`/`Missing` preview status pills.
+   - Aligned `404.html`, `403.html`, and `500.html` with Frame 4 (`29:41`) featuring the 4-bar muted indigo waveform (`empath-error-waveform`), status pill badge, and `"Back to Dashboard"` primary CTA while preserving existing RBAC/error test assertions.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `static/css/theme.css`
+- `static/css/player.css`
+- `static/js/player.js`
+- `static/js/mood_chat.js`
+- `static/js/discover.js` (new)
+- `templates/base.html`
+- `templates/dashboard/curator_dashboard.html`
+- `templates/music/track_discover.html`
+- `templates/music/curator_track_list.html`
+- `templates/404.html`
+- `templates/403.html`
+- `templates/500.html`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `node --check static/js/player.js; node --check static/js/mood_chat.js; node --check static/js/discover.js`: Exited `0`.
+- `.\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `132 static files copied ... 132 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up): **`Ran 50 tests in 39.548s — OK`**.
+- Explicit manual staging & commit commands:
+  - `git add static/css/theme.css static/css/player.css static/js/player.js static/js/mood_chat.js static/js/discover.js templates/base.html templates/dashboard/curator_dashboard.html templates/music/track_discover.html templates/music/curator_track_list.html templates/404.html templates/403.html templates/500.html docs/ai-work-log.md`
+  - `git commit -m "feat: sync Midnight Indigo UI layout and streaming motion across Figma frames"`
+
+
