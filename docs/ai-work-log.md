@@ -909,4 +909,43 @@
   - `git commit -m "feat: add asynchronous SQLite outbox and throttled Supabase recovery sync"`
 
 
+---
+
+## Entry 23 — Figma MCP Finish: Port Completed Desktop & Mobile (`390×844`) Glassmorphism Layout
+
+- **Date:** 2026-12-04
+- **Branch:** `feature/figma-mcp-finish-ui` (branched from `develop` at `7d81066`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Figma Page & Frames Inspected (`lDuhEp2a3OoKqvTUovoeLZ`, `node-id=0-1`):**
+  1. `3:1142` (`EmpathTune Home` Desktop `1440×900`)
+  2. `25:180` (`Discover Music` `1440×900`)
+  3. `25:252` (`Sound Profile & History` + Open Glass `Up Next` Drawer `1440×900`)
+  4. `29:2` (`Curator Dashboard` `1440×900`)
+  5. `29:39` (`Login & Sign Up` Frosted Auth Card `1440×900`)
+  6. `29:41` (`404 Error State` Frosted Empty-Stage Card `1440×900`)
+  7. `44:2` (`EmpathTune Home · Mobile` `390×844` — Collapsed Sidebar Drawer, Two-Row Sticky Header, Stacked KPI/Track Cards, Fixed Two-Row Bottom Player)
+- **Scope:** Port exact Figma frosted glassmorphism (`rgba(24, 32, 52, 0.72)`, `blur(16px)`, `1px solid rgba(148, 163, 184, 0.18)`, specular `inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 12px 32px rgba(5, 8, 18, 0.45)`) on floating chrome + Auth + Error cards while keeping content cards solid `#182034`; enforce `1360px` desktop Auto-Layout container, `4 -> 2 (<=1024px) -> 1 (<=640px)` responsive KPI/track grids, and `390×844` mobile two-row sticky header + two-row fixed bottom player across `static/css/theme.css`, `static/css/player.css`, and `templates/**/*.html`.
+- **Modified Files:**
+  - `static/css/theme.css` (exact `--glass-bg` / `--glass-border` / `--glass-shadow` frosted glass tokens on `.empath-topbar`, `.empath-guest-header`, `.empath-auth-card`, `.empath-error-card`, and `#quick-feeling-popover`; solid `#182034` cards with `backdrop-filter: none`; `max-width: 1360px` + `clamp(16px, 2.5vw, 32px)` `.empath-content`; deterministic `.empath-kpi-grid` and `.empath-track-grid` `4 -> 2 <=1024px -> 1 <=640px` reflow; `<=1024px` off-canvas sidebar drawer + `.empath-sidebar__close`; `<=768px` two-row mobile sticky header; `<=640px` stacked `.empath-track-row` actions with zero horizontal overflow)
+  - `static/css/player.css` (exact frosted glass stack on `.empath-player`, `#empath-queue-panel` / `#up-next-drawer`, and `#gentle-check-in`; `.empath-player__actions-group`; `<=768px` two-row mobile bottom player grid matching `44:458` with `40×40` artwork/play button, Row 1 track + transport, Row 2 seek timeline + `Tag Feeling` / `Up Next`, `7.75rem` `body.has-empath-player` bottom clearance, and `bottom: 112px` mobile floating sheet offset)
+  - `templates/base.html` (mobile brandmark + mobile profile avatar in `.empath-topbar__left`, `.empath-topbar__right`, `.empath-sidebar__close`, `data-drawer="up-next"` on `#empath-queue-panel`, and `.empath-player__actions-group` wrapper inside `.empath-player__volume`)
+  - `templates/dashboard/listener_dashboard.html` (`.empath-kpi-grid` 4-card row + `"Your soundtrack, understood."` footer sign-off while preserving all empty-state and activity IDs/strings)
+  - `templates/dashboard/curator_dashboard.html` (`.empath-kpi-grid.empath-kpi-grid--3` responsive 3-card row)
+  - `templates/music/sound_profile.html` (`.empath-kpi-grid.empath-kpi-grid--5` responsive 5-card row)
+  - `templates/registration/login.html` & `templates/registration/signup.html` (Frame 5 `29:39` left-aligned brandmark + heading, `48px` auth inputs/CTA, and `"Choose your role"` `Listener` / `Music Curator` segmented `40px` pills preserving `name="role"` and `value="listener|curator"`)
+  - `templates/500.html` (standalone frosted glass header and `.error-card` matching `403.html` / `404.html`)
+  - `docs/ai-work-log.md` (Entry 23 recorded `In progress` -> `Complete`)
+- **Database Migrations:** None (`makemigrations --check --dry-run` -> `No changes detected`).
+- **Verification:**
+  - `node --check` passed on `static/js/player.js`, `static/js/mood_chat.js`, `static/js/discover.js`, and `static/js/sync_status.js`.
+  - `.\.venv\Scripts\python.exe manage.py check` -> `System check identified no issues (0 silenced).`
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py collectstatic --noinput` (with `staticfiles/` removed afterward) -> `133 static files copied ... 133 post-processed`.
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward) -> **`Ran 56 tests in 20.101s — OK`**.
+- **Explicit Manual Git Staging & Commit Commands:**
+  - `git add static/css/theme.css static/css/player.css templates/base.html templates/dashboard/listener_dashboard.html templates/dashboard/curator_dashboard.html templates/music/sound_profile.html templates/registration/login.html templates/registration/signup.html templates/500.html docs/ai-work-log.md`
+  - `git commit -m "feat: port finished Figma desktop and mobile glassmorphism UI layout"`
+
+
+
+
 

@@ -27,7 +27,7 @@
                 <button
                     id="empath-sidebar-close"
                     type="button"
-                    class="empath-queue-mini-btn d-lg-none"
+                    class="empath-queue-mini-btn empath-sidebar__close"
                     aria-label="Close sidebar navigation"
                 >
                     ×
@@ -161,12 +161,23 @@
                     >
                         ☰
                     </button>
+                    <a class="empath-brand empath-topbar__mobile-brand" href="{% url 'dashboard:router' %}">
+                        <span class="empath-eq-bars" aria-hidden="true">
+                            <span></span><span></span><span></span><span></span>
+                        </span>
+                        <span>EmpathTune<span class="empath-brand__dot">.</span></span>
+                    </a>
                     <div class="empath-topbar__title empath-truncate-1">
                         {% block topbar_heading %}Dashboard{% endblock %}
                     </div>
+                    <a
+                        href="{% url 'dashboard:profile' %}"
+                        class="empath-user-avatar empath-topbar__mobile-avatar"
+                        aria-label="Account profile"
+                    >{{ user.username|slice:":1" }}</a>
                 </div>
 
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                <div class="empath-topbar__right">
                     <div
                         id="empath-sync-status-pill"
                         class="empath-sync-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium"
@@ -275,6 +286,7 @@
     <section
         id="empath-queue-panel"
         class="empath-queue-panel"
+        data-drawer="up-next"
         role="region"
         aria-label="Up Next queue"
         hidden
@@ -480,28 +492,30 @@
 
             <!-- Right Zone: Tag Feeling, Up Next Queue & Volume -->
             <div class="empath-player__volume">
-                {% if user.role == 'listener' or user.is_superuser %}
-                <button
-                    id="empath-quick-feeling-btn"
-                    type="button"
-                    class="empath-btn-icon"
-                    aria-label="Tag personal feeling for current track"
-                    aria-expanded="false"
-                    aria-controls="quick-feeling-popover"
-                >
-                    Tag Feeling
-                </button>
-                {% endif %}
-                <button
-                    id="empath-queue-toggle-btn"
-                    type="button"
-                    class="empath-btn-icon"
-                    aria-expanded="false"
-                    aria-controls="empath-queue-panel"
-                >
-                    <span>Up Next</span>
-                    <span id="empath-queue-count" class="empath-queue-badge">0</span>
-                </button>
+                <div class="empath-player__actions-group">
+                    {% if user.role == 'listener' or user.is_superuser %}
+                    <button
+                        id="empath-quick-feeling-btn"
+                        type="button"
+                        class="empath-btn-icon"
+                        aria-label="Tag personal feeling for current track"
+                        aria-expanded="false"
+                        aria-controls="quick-feeling-popover"
+                    >
+                        Tag Feeling
+                    </button>
+                    {% endif %}
+                    <button
+                        id="empath-queue-toggle-btn"
+                        type="button"
+                        class="empath-btn-icon"
+                        aria-expanded="false"
+                        aria-controls="empath-queue-panel"
+                    >
+                        <span>Up Next</span>
+                        <span id="empath-queue-count" class="empath-queue-badge">0</span>
+                    </button>
+                </div>
                 <button id="empath-mute-btn" type="button" class="empath-btn-icon" aria-label="Mute audio" aria-pressed="false">♪</button>
                 <input id="empath-volume" type="range" class="empath-range" min="0" max="1" step="0.05" value="1" aria-label="Audio volume">
                 <span id="empath-volume-value" class="empath-player__volume-value visually-hidden">100%</span>

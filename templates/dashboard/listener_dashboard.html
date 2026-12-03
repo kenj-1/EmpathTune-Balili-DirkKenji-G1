@@ -26,55 +26,51 @@
         {% include 'music/partials/mood_chat_card.html' %}
     </div>
 
-    <!-- 4-Card KPI Stat Row -->
-    <div class="col-6 col-lg-3">
-        <div class="empath-stat-card">
-            <div class="empath-stat-card__top">
-                <span class="empath-stat-card__label">Saved Meanings</span>
-                <span class="empath-stat-card__icon" aria-hidden="true">♡</span>
+    <!-- 4-Card KPI Stat Row (4 -> 2 <=1024px -> 1 <=640px) -->
+    <div class="col-12">
+        <div class="empath-kpi-grid">
+            <div class="empath-stat-card">
+                <div class="empath-stat-card__top">
+                    <span class="empath-stat-card__label">Saved Meanings</span>
+                    <span class="empath-stat-card__icon" aria-hidden="true">♡</span>
+                </div>
+                <div class="empath-stat-card__bottom">
+                    <span class="empath-stat-card__value">{{ listener_stats.saved_meanings_count }}</span>
+                    <span class="empath-stat-card__sub">Personal reflections</span>
+                </div>
             </div>
-            <div class="empath-stat-card__bottom">
-                <span class="empath-stat-card__value">{{ listener_stats.saved_meanings_count }}</span>
-                <span class="empath-stat-card__sub">Personal reflections</span>
-            </div>
-        </div>
-    </div>
 
-    <div class="col-6 col-lg-3">
-        <div class="empath-stat-card">
-            <div class="empath-stat-card__top">
-                <span class="empath-stat-card__label">Favorites</span>
-                <span class="empath-stat-card__icon" aria-hidden="true">☆</span>
+            <div class="empath-stat-card">
+                <div class="empath-stat-card__top">
+                    <span class="empath-stat-card__label">Favorites</span>
+                    <span class="empath-stat-card__icon" aria-hidden="true">☆</span>
+                </div>
+                <div class="empath-stat-card__bottom">
+                    <span class="empath-stat-card__value" data-favorites-total>{{ listener_stats.favorites_count }}</span>
+                    <span class="empath-stat-card__sub">Songs close to you</span>
+                </div>
             </div>
-            <div class="empath-stat-card__bottom">
-                <span class="empath-stat-card__value" data-favorites-total>{{ listener_stats.favorites_count }}</span>
-                <span class="empath-stat-card__sub">Songs close to you</span>
-            </div>
-        </div>
-    </div>
 
-    <div class="col-6 col-lg-3">
-        <div class="empath-stat-card">
-            <div class="empath-stat-card__top">
-                <span class="empath-stat-card__label">Meaningful Listens</span>
-                <span class="empath-stat-card__icon" aria-hidden="true">≈</span>
+            <div class="empath-stat-card">
+                <div class="empath-stat-card__top">
+                    <span class="empath-stat-card__label">Meaningful Listens</span>
+                    <span class="empath-stat-card__icon" aria-hidden="true">≈</span>
+                </div>
+                <div class="empath-stat-card__bottom">
+                    <span class="empath-stat-card__value">{{ listener_stats.meaningful_listens_count }}</span>
+                    <span class="empath-stat-card__sub">Moments that resonated</span>
+                </div>
             </div>
-            <div class="empath-stat-card__bottom">
-                <span class="empath-stat-card__value">{{ listener_stats.meaningful_listens_count }}</span>
-                <span class="empath-stat-card__sub">Moments that resonated</span>
-            </div>
-        </div>
-    </div>
 
-    <div class="col-6 col-lg-3">
-        <div class="empath-stat-card">
-            <div class="empath-stat-card__top">
-                <span class="empath-stat-card__label">Catalog Tracks</span>
-                <span class="empath-stat-card__icon" aria-hidden="true">▤</span>
-            </div>
-            <div class="empath-stat-card__bottom">
-                <span class="empath-stat-card__value">{{ listener_stats.available_tracks_count }}</span>
-                <span class="empath-stat-card__sub">More to connect with</span>
+            <div class="empath-stat-card">
+                <div class="empath-stat-card__top">
+                    <span class="empath-stat-card__label">Catalog Tracks</span>
+                    <span class="empath-stat-card__icon" aria-hidden="true">▤</span>
+                </div>
+                <div class="empath-stat-card__bottom">
+                    <span class="empath-stat-card__value">{{ listener_stats.available_tracks_count }}</span>
+                    <span class="empath-stat-card__sub">More to connect with</span>
+                </div>
             </div>
         </div>
     </div>
@@ -260,6 +256,10 @@
                 </div>
             {% endif %}
         </div>
+    </div>
+
+    <div class="col-12">
+        <p class="small text-muted mb-0">Your soundtrack, understood.</p>
     </div>
 </div>
 {% endblock %}

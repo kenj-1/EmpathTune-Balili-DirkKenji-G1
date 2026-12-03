@@ -21,42 +21,40 @@
         </div>
     </div>
 
-    <!-- 3 Curator KPI Stat Cards (Figma Frame 3 · 29:2) -->
-    <div class="col-md-4">
-        <div class="empath-stat-card">
-            <div class="empath-stat-card__top">
-                <span class="empath-stat-card__label">Total Recordings</span>
-                <span class="empath-stat-card__icon" aria-hidden="true">▤</span>
+    <!-- 3 Curator KPI Stat Cards (Figma Frame 4 · 29:2) -->
+    <div class="col-12">
+        <div class="empath-kpi-grid empath-kpi-grid--3">
+            <div class="empath-stat-card">
+                <div class="empath-stat-card__top">
+                    <span class="empath-stat-card__label">Total Recordings</span>
+                    <span class="empath-stat-card__icon" aria-hidden="true">▤</span>
+                </div>
+                <div class="empath-stat-card__bottom">
+                    <span class="empath-stat-card__value">{{ catalog_stats.total_recordings }}</span>
+                    <span class="empath-stat-card__sub">Tracks in your catalog</span>
+                </div>
             </div>
-            <div class="empath-stat-card__bottom">
-                <span class="empath-stat-card__value">{{ catalog_stats.total_recordings }}</span>
-                <span class="empath-stat-card__sub">Tracks in your catalog</span>
-            </div>
-        </div>
-    </div>
 
-    <div class="col-md-4">
-        <div class="empath-stat-card">
-            <div class="empath-stat-card__top">
-                <span class="empath-stat-card__label">Core Moods</span>
-                <span class="empath-stat-card__icon" aria-hidden="true">✦</span>
+            <div class="empath-stat-card">
+                <div class="empath-stat-card__top">
+                    <span class="empath-stat-card__label">Core Moods</span>
+                    <span class="empath-stat-card__icon" aria-hidden="true">✦</span>
+                </div>
+                <div class="empath-stat-card__bottom">
+                    <span class="empath-stat-card__value">{{ catalog_stats.mood_tags_count }}</span>
+                    <span class="empath-stat-card__sub">Ways to connect</span>
+                </div>
             </div>
-            <div class="empath-stat-card__bottom">
-                <span class="empath-stat-card__value">{{ catalog_stats.mood_tags_count }}</span>
-                <span class="empath-stat-card__sub">Ways to connect</span>
-            </div>
-        </div>
-    </div>
 
-    <div class="col-md-4">
-        <div class="empath-stat-card">
-            <div class="empath-stat-card__top">
-                <span class="empath-stat-card__label">Registered Listeners</span>
-                <span class="empath-stat-card__icon" aria-hidden="true">♡</span>
-            </div>
-            <div class="empath-stat-card__bottom">
-                <span class="empath-stat-card__value">{{ catalog_stats.active_listeners }}</span>
-                <span class="empath-stat-card__sub">People finding their sound</span>
+            <div class="empath-stat-card">
+                <div class="empath-stat-card__top">
+                    <span class="empath-stat-card__label">Registered Listeners</span>
+                    <span class="empath-stat-card__icon" aria-hidden="true">♡</span>
+                </div>
+                <div class="empath-stat-card__bottom">
+                    <span class="empath-stat-card__value">{{ catalog_stats.active_listeners }}</span>
+                    <span class="empath-stat-card__sub">People finding their sound</span>
+                </div>
             </div>
         </div>
     </div>
