@@ -4,8 +4,8 @@
 
 {% block content %}
 <div class="empath-auth-card mx-auto">
-    <div class="text-center mb-4">
-        <div class="d-inline-flex justify-content-center mb-2">
+    <div class="mb-4">
+        <div class="mb-3">
             <span class="empath-brand">
                 <span class="empath-eq-bars" aria-hidden="true">
                     <span></span><span></span><span></span><span></span>
@@ -13,7 +13,7 @@
                 <span>EmpathTune<span class="empath-brand__dot">.</span></span>
             </span>
         </div>
-        <h1 class="h4 fw-bold text-light mb-1">Welcome Back</h1>
+        <h1 class="h3 fw-bold text-light mb-1">Welcome back</h1>
         <p class="text-muted small mb-0">Sign in to your listening sanctuary.</p>
     </div>
 
@@ -50,10 +50,10 @@
             >
         </div>
 
-        <button type="submit" class="btn btn-primary w-100 py-2">Log In</button>
+        <button type="submit" class="btn btn-primary empath-auth-submit w-100">Log In</button>
     </form>
 
-    <div class="text-center mt-4 pt-3 border-top border-secondary small text-muted">
+    <div class="text-center mt-4 small text-muted">
         New here?
         <a href="{% url 'signup' %}" class="fw-semibold text-decoration-none ms-1">Sign up →</a>
     </div>

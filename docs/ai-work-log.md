@@ -850,3 +850,150 @@
   - `git commit -m "feat: sync Midnight Indigo UI layout and streaming motion across Figma frames"`
 
 
+---
+
+## Entry 22 — Asynchronous SQLite Outbox & Throttled Supabase Recovery Sync
+
+- **Date:** 2026-12-03
+- **Branch:** `feature/async-outbox-supabase-sync`
+- **Status Transition:** `In progress` -> `Complete`
+- **Scope:** Register dual database alias (`default` Supabase PostgreSQL port `5432` with `CONN_HEALTH_CHECKS=True` + `local_fallback` SQLite `BASE_DIR / "db.sqlite3"`) and DB router; add `SyncOutbox` model routed to `local_fallback` and `enqueue_or_write(...)` outbox fallback service for `SongFeeling` saves and `ListeningEvent` logs; implement `py manage.py sync_outbox` (`--once` and continuous daemon mode) plus auto-starting throttled daemon thread in `MusicConfig.ready()` (disabled during `test` runs); expose `/music/api/sync-status/` JSON endpoint and Midnight Indigo navbar sync status pill in `templates/base.html`; and add unit tests + update `docs/project-context.md` and `docs/ai-work-log.md`.
+
+### Deliverables Implemented
+1. **Dual DB Alias & Exclusive Outbox Router (`config/database.py`, `config/settings.py`, `music/migrations/0002_seed_core_moods.py`):**
+   - Preserved `default` as Supabase PostgreSQL (port `5432`, `CONN_HEALTH_CHECKS=True`, `sslmode="require"`) and registered `local_fallback` SQLite (`BASE_DIR / "db.sqlite3"`) in `build_databases` / `resolve_database_configuration`.
+   - Added `OutboxDatabaseRouter` (`DATABASE_ROUTERS = ["config.database.OutboxDatabaseRouter"]`) routing `music.SyncOutbox` reads, writes, and migrations exclusively to `local_fallback` while updating `0002_seed_core_moods.py` to respect `router.allow_migrate_model`.
+2. **`SyncOutbox` Model & `enqueue_or_write(...)` Service (`music/models.py`, `music/migrations/0007_syncoutbox.py`, `music/admin.py`, `music/services/outbox_sync.py`, `music/views.py`):**
+   - Added `SyncOutbox` (`event_type`, `natural_key`, `payload`, `status` `pending`/`synced`/`failed`, `retry_count`, `last_error`, `created_at`, `updated_at`, `synced_at`) and registered `SyncOutboxAdmin`.
+   - Implemented `enqueue_or_write(...)` and wired it into `SongFeelingUpsertView`, `listening_event_api_view`, `track_quick_feeling_api_view`, and `track_toggle_favorite_api_view` to try `default` first and seamlessly queue in `local_fallback` on `OperationalError` / `InterfaceError`.
+3. **Throttled Background Sync Worker & Management Command (`music/management/commands/sync_outbox.py`, `music/apps.py`):**
+   - Added `py manage.py sync_outbox` (`--once` and continuous daemon mode) and `MusicConfig.ready()` auto-starting daemon thread (`should_start_outbox_worker` disabled during `test` runs and short-lived CLI commands).
+   - Polls `default` connectivity (`SELECT 1`) every `20` seconds and drains `pending` outbox rows in throttled batches (`max 5` per batch, `0.3s` sleep between writes) via idempotent `update_or_create` lookups by natural keys (`username`, `track_id`).
+4. **Sync Status API & Midnight Indigo Navbar Indicator (`music/views.py`, `music/urls.py`, `templates/base.html`, `static/css/theme.css`, `static/js/sync_status.js`, `static/js/player.js`):**
+   - Exposed authenticated `GET /music/api/sync-status/` returning pending/failed/synced counts and primary DB health (`db_healthy`, `db_backend`, `is_syncing`).
+   - Added `#empath-sync-status-pill` in `templates/base.html` styled with Midnight Indigo tokens + Tailwind-style pill classes, hidden when idle and visible when items are queued or syncing.
+5. **Automated Unit Tests & Documentation (`config/tests.py`, `music/tests.py`, `docs/project-context.md`, `docs/ai-work-log.md`):**
+   - Added `test_dual_db_alias_registers_local_fallback_and_outbox_router` (`config/tests.py`) and 5 `AsyncOutboxSupabaseSyncTests` methods (`music/tests.py`) simulating `OperationalError`/`InterfaceError` buffering, `sync_outbox --once` idempotent replay, 5-per-batch/0.3s throttling, `/music/api/sync-status/` + navbar pill rendering, and worker test-run disabling.
+
+### Changed & Created Files (Unstaged for Manual Commit)
+- `config/database.py`
+- `config/settings.py`
+- `config/tests.py`
+- `music/apps.py`
+- `music/models.py`
+- `music/admin.py`
+- `music/migrations/0002_seed_core_moods.py`
+- `music/migrations/0007_syncoutbox.py` (new)
+- `music/services/outbox_sync.py` (new)
+- `music/management/__init__.py` (new)
+- `music/management/commands/__init__.py` (new)
+- `music/management/commands/sync_outbox.py` (new)
+- `music/views.py`
+- `music/urls.py`
+- `music/tests.py`
+- `static/css/theme.css`
+- `static/js/player.js`
+- `static/js/sync_status.js` (new)
+- `templates/base.html`
+- `docs/project-context.md`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `node --check static/js/player.js; node --check static/js/sync_status.js`: Exited `0`.
+- `.\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `133 static files copied ... 133 post-processed`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up): **`Ran 56 tests in 31.942s — OK`**.
+- Explicit manual staging & commit commands:
+  - `git add config/database.py config/settings.py config/tests.py music/apps.py music/models.py music/admin.py music/migrations/0002_seed_core_moods.py music/migrations/0007_syncoutbox.py music/services/outbox_sync.py music/management/__init__.py music/management/commands/__init__.py music/management/commands/sync_outbox.py music/views.py music/urls.py music/tests.py static/css/theme.css static/js/player.js static/js/sync_status.js templates/base.html docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "feat: add asynchronous SQLite outbox and throttled Supabase recovery sync"`
+
+
+---
+
+## Entry 23 — Figma MCP Finish: Port Completed Desktop & Mobile (`390×844`) Glassmorphism Layout
+
+- **Date:** 2026-12-04
+- **Branch:** `feature/figma-mcp-finish-ui` (branched from `develop` at `7d81066`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Figma Page & Frames Inspected (`lDuhEp2a3OoKqvTUovoeLZ`, `node-id=0-1`):**
+  1. `3:1142` (`EmpathTune Home` Desktop `1440×900`)
+  2. `25:180` (`Discover Music` `1440×900`)
+  3. `25:252` (`Sound Profile & History` + Open Glass `Up Next` Drawer `1440×900`)
+  4. `29:2` (`Curator Dashboard` `1440×900`)
+  5. `29:39` (`Login & Sign Up` Frosted Auth Card `1440×900`)
+  6. `29:41` (`404 Error State` Frosted Empty-Stage Card `1440×900`)
+  7. `44:2` (`EmpathTune Home · Mobile` `390×844` — Collapsed Sidebar Drawer, Two-Row Sticky Header, Stacked KPI/Track Cards, Fixed Two-Row Bottom Player)
+- **Scope:** Port exact Figma frosted glassmorphism (`rgba(24, 32, 52, 0.72)`, `blur(16px)`, `1px solid rgba(148, 163, 184, 0.18)`, specular `inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 12px 32px rgba(5, 8, 18, 0.45)`) on floating chrome + Auth + Error cards while keeping content cards solid `#182034`; enforce `1360px` desktop Auto-Layout container, `4 -> 2 (<=1024px) -> 1 (<=640px)` responsive KPI/track grids, and `390×844` mobile two-row sticky header + two-row fixed bottom player across `static/css/theme.css`, `static/css/player.css`, and `templates/**/*.html`.
+- **Modified Files:**
+  - `static/css/theme.css` (exact `--glass-bg` / `--glass-border` / `--glass-shadow` frosted glass tokens on `.empath-topbar`, `.empath-guest-header`, `.empath-auth-card`, `.empath-error-card`, and `#quick-feeling-popover`; solid `#182034` cards with `backdrop-filter: none`; `max-width: 1360px` + `clamp(16px, 2.5vw, 32px)` `.empath-content`; deterministic `.empath-kpi-grid` and `.empath-track-grid` `4 -> 2 <=1024px -> 1 <=640px` reflow; `<=1024px` off-canvas sidebar drawer + `.empath-sidebar__close`; `<=768px` two-row mobile sticky header; `<=640px` stacked `.empath-track-row` actions with zero horizontal overflow)
+  - `static/css/player.css` (exact frosted glass stack on `.empath-player`, `#empath-queue-panel` / `#up-next-drawer`, and `#gentle-check-in`; `.empath-player__actions-group`; `<=768px` two-row mobile bottom player grid matching `44:458` with `40×40` artwork/play button, Row 1 track + transport, Row 2 seek timeline + `Tag Feeling` / `Up Next`, `7.75rem` `body.has-empath-player` bottom clearance, and `bottom: 112px` mobile floating sheet offset)
+  - `templates/base.html` (mobile brandmark + mobile profile avatar in `.empath-topbar__left`, `.empath-topbar__right`, `.empath-sidebar__close`, `data-drawer="up-next"` on `#empath-queue-panel`, and `.empath-player__actions-group` wrapper inside `.empath-player__volume`)
+  - `templates/dashboard/listener_dashboard.html` (`.empath-kpi-grid` 4-card row + `"Your soundtrack, understood."` footer sign-off while preserving all empty-state and activity IDs/strings)
+  - `templates/dashboard/curator_dashboard.html` (`.empath-kpi-grid.empath-kpi-grid--3` responsive 3-card row)
+  - `templates/music/sound_profile.html` (`.empath-kpi-grid.empath-kpi-grid--5` responsive 5-card row)
+  - `templates/registration/login.html` & `templates/registration/signup.html` (Frame 5 `29:39` left-aligned brandmark + heading, `48px` auth inputs/CTA, and `"Choose your role"` `Listener` / `Music Curator` segmented `40px` pills preserving `name="role"` and `value="listener|curator"`)
+  - `templates/500.html` (standalone frosted glass header and `.error-card` matching `403.html` / `404.html`)
+  - `docs/ai-work-log.md` (Entry 23 recorded `In progress` -> `Complete`)
+- **Database Migrations:** None (`makemigrations --check --dry-run` -> `No changes detected`).
+- **Verification:**
+  - `node --check` passed on `static/js/player.js`, `static/js/mood_chat.js`, `static/js/discover.js`, and `static/js/sync_status.js`.
+  - `.\.venv\Scripts\python.exe manage.py check` -> `System check identified no issues (0 silenced).`
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py collectstatic --noinput` (with `staticfiles/` removed afterward) -> `133 static files copied ... 133 post-processed`.
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward) -> **`Ran 56 tests in 20.101s — OK`**.
+- **Explicit Manual Git Staging & Commit Commands:**
+  - `git add static/css/theme.css static/css/player.css templates/base.html templates/dashboard/listener_dashboard.html templates/dashboard/curator_dashboard.html templates/music/sound_profile.html templates/registration/login.html templates/registration/signup.html templates/500.html docs/ai-work-log.md`
+  - `git commit -m "feat: port finished Figma desktop and mobile glassmorphism UI layout"`
+
+
+
+
+
+---
+
+## Entry 24 — Spotify-Style Dynamic Queue Retrieval & Auto-Refill Engine
+
+- **Date:** 2026-12-05
+- **Branch:** `feature/dynamic-queue-retrieval` (branched from `develop` at `ea36662`)
+- **Status Transition:** `Planned` -> `In progress` -> `Complete`
+- **Commit History on `feature/dynamic-queue-retrieval`:**
+  1. `712665a` — `feat(queue): add multi-source candidate retrieval and eligibility filters`
+  2. `1203aa4` — `feat(queue): implement weighted multi-signal scoring, artist diversity, and reason labels`
+  3. `bf03c79` — `feat(api): add dynamic queue refill endpoint with deduplication and diversity context`
+  4. `dd1fdd2` — `feat(ui): wire dynamic queue refill and reason badges into Up Next drawer`
+  5. *(Unstaged for Commit 5)* — `test(queue): add unit tests and AI work log entry for dynamic queue retrieval`
+
+### Deliverables Implemented
+1. **Multi-Source Candidate Retrieval & Licensing Eligibility (`music/services/queue_retriever.py`):**
+   - Implemented `retrieve_queue_candidates(...)` (`MAX_CANDIDATE_POOL = 200`, `DEFAULT_BATCH_SIZE = 15`) over local playable catalog `Track` records (`select_related("created_by").prefetch_related("moods")`) with zero background remote iTunes API calls and zero demo-audio substitution.
+   - Combined three bounded pools: **Personal Meaning Pool** (`request.user` `SongFeeling` matches), **Seed & Session Context Pool** (shared `MoodTag`s, artist, or genre with `seed_track` / `target_mood`), and **Exploration / Novelty Pool** (playable tracks not recently played or skipped by `request.user`, plus bounded small-catalog fallback).
+   - Enforced `is_track_playable_for_queue(...)`, `seed_track_id` & `excluded_ids` deduplication, and `avoided_moods` exclusion across catalog tags, personal tags, and `SongFeeling.note` keywords.
+2. **Weighted Multi-Signal Scoring, Greedy Artist Diversity & Reason Labels (`music/services/queue_retriever.py`):**
+   - Implemented `score_queue_candidates(...)`, `select_diverse_queue_tracks(...)`, `serialize_queue_track(...)`, and `retrieve_dynamic_queue(...)` with deterministic weights: `+100` personal `SongFeeling` match, `+35` seed/mood overlap, `+20` same artist/album continuity, `+12` positive behavioral history (`completion`/`replay` or `is_favorite=True`), `+8` unplayed novelty bonus, and `-40` recent `early_skip` penalty.
+   - Added greedy diversity re-ranking (`-15` per already-selected track by the same artist in the batch and `<= 2` consecutive same-artist tracks when alternatives exist, honoring `existing_artists` tail continuity) and human-readable `reason` badges (`"Matches your saved feeling"`, `"One of your favorites"`, `"Similar vibe to current track"`, `"More from this artist"`, `"Played & replayed by you"`, `"Fresh catalog discovery"`).
+3. **Authenticated Dynamic Queue Refill API (`music/views.py`, `music/urls.py`):**
+   - Added `@login_required` `@require_POST` CSRF-protected `POST /music/api/queue/refill/` (`music:api_queue_refill`) validating `seed_track_id`, `excluded_ids`, `existing_artists`, `target_mood`, `avoided_moods`, and `limit` (clamped `1..25`, default `12`), returning serialized playable `Track` payloads with `is_auto: true`.
+4. **Up Next Drawer Auto-Refill, Manual Queue Priority & Reason Pills (`static/js/player.js`, `templates/base.html`, `static/css/player.css`):**
+   - Wired single-flight `maybeRefillQueue(...)` when `Autoplay queued tracks` is active and upcoming tracks drop below `3` (or when playing a seed track while the auto-queue is empty), appending auto tracks strictly *after* manual `Play Next` / `+ Queue` entries and pausing auto-refill on `Clear` until a new track is played or autoplay is re-enabled.
+   - Styled `.empath-queue-reason-pill`, `.empath-queue-item.is-auto-queued`, and `#empath-queue-refill-status` in Midnight Indigo without altering `↑`/`↓` reorder or `×` remove controls.
+5. **Automated Test Suite (`music/tests.py`):**
+   - Added `DynamicQueueRetrievalAndRefillTests` (`4` `TestCase` methods) verifying eligibility/deduplication/`avoided_moods` filtering with zero remote HTTP calls, `SongFeeling` priority & `early_skip` rank penalty, `<= 2` consecutive same-artist diversity, and `/music/api/queue/refill/` authentication, CSRF, clamping, and JSON contract.
+
+### Changed & Created Files Across Branch (`feature/dynamic-queue-retrieval`)
+- `music/services/queue_retriever.py` (new — Commits 1 & 2)
+- `music/views.py` (Commit 3)
+- `music/urls.py` (Commit 3)
+- `static/js/player.js` (Commit 4)
+- `templates/base.html` (Commit 4)
+- `static/css/player.css` (Commit 4)
+- `music/tests.py` (Commit 5 — unstaged for manual commit)
+- `docs/ai-work-log.md` (Commit 5 — unstaged for manual commit)
+
+### Verification & Manual Commit Commands (Commit 5)
+- `node --check static/js/player.js`: Exited `0`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected` (zero database migrations required).
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 60 tests in 19.612s — OK`** (`40` in `music.tests` + `3` in `dashboard.tests` + `2` in `accounts.tests` + `15` in `config.tests`; `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/tests.py docs/ai-work-log.md`
+  - `git commit -m "test(queue): add unit tests and AI work log entry for dynamic queue retrieval"`

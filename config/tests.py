@@ -11,6 +11,7 @@ from django.test import SimpleTestCase
 
 from config.database import (
     DEFAULT_CONNECT_TIMEOUT,
+    OutboxDatabaseRouter,
     build_databases,
     check_postgres_reachability,
     resolve_database_configuration,
@@ -293,6 +294,33 @@ class DatabaseConfigValidationTests(SimpleTestCase):
                 message = str(ctx.exception)
                 self.assertIn(expected_var, message)
                 self.assertNotIn("prefix-your-database-password-suffix", message)
+
+    def test_dual_db_alias_registers_local_fallback_and_outbox_router(self):
+        """Dual DB config registers local_fallback SQLite alongside default and routes SyncOutbox."""
+        from music.models import SongFeeling, SyncOutbox
+
+        base_dir = Path("/tmp/empathtune-dual-db")
+        pg_env = self._valid_postgres_env(EMPATH_DB_MODE="postgres")
+        pg_dbs = build_databases(pg_env, base_dir=base_dir)
+        self.assertEqual(pg_dbs["default"]["ENGINE"], "django.db.backends.postgresql")
+        self.assertEqual(pg_dbs["default"]["PORT"], "5432")
+        self.assertTrue(pg_dbs["default"]["CONN_HEALTH_CHECKS"])
+        self.assertEqual(pg_dbs["local_fallback"]["ENGINE"], "django.db.backends.sqlite3")
+        self.assertEqual(pg_dbs["local_fallback"]["NAME"], base_dir / "db.sqlite3")
+
+        local_dbs = build_databases({"EMPATH_DB_MODE": "local"}, base_dir=base_dir)
+        self.assertEqual(local_dbs["local_fallback"]["ENGINE"], "django.db.backends.sqlite3")
+        self.assertEqual(local_dbs["local_fallback"]["NAME"], base_dir / "db.sqlite3")
+
+        router = OutboxDatabaseRouter()
+        self.assertEqual(router.db_for_read(SyncOutbox), "local_fallback")
+        self.assertEqual(router.db_for_write(SyncOutbox), "local_fallback")
+        self.assertIsNone(router.db_for_read(SongFeeling))
+        self.assertIsNone(router.db_for_write(SongFeeling))
+        self.assertTrue(router.allow_migrate("local_fallback", "music", model_name="syncoutbox"))
+        self.assertFalse(router.allow_migrate("default", "music", model_name="syncoutbox"))
+        self.assertFalse(router.allow_migrate("local_fallback", "music", model_name="songfeeling"))
+        self.assertIn("config.database.OutboxDatabaseRouter", settings.DATABASE_ROUTERS)
 
 
 class RenderProductionSettingsTests(SimpleTestCase):

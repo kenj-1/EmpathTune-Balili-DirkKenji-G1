@@ -98,13 +98,54 @@ def _contains_placeholder(value: str) -> bool:
     return any(token in lowered for token in PLACEHOLDER_SUBSTRINGS)
 
 
+def _local_fallback_db_config(resolved_base_dir: Path) -> dict[str, Any]:
+    return {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": resolved_base_dir / "db.sqlite3",
+    }
+
+
 def _sqlite_databases(resolved_base_dir: Path) -> dict[str, dict[str, Any]]:
     return {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": resolved_base_dir / "db.sqlite3",
-        }
+        "default": _local_fallback_db_config(resolved_base_dir),
+        "local_fallback": _local_fallback_db_config(resolved_base_dir),
     }
+
+
+class OutboxDatabaseRouter:
+    """Route SyncOutbox reads, writes, and migrations exclusively to 'local_fallback'."""
+
+    OUTBOX_APP_LABEL = "music"
+    OUTBOX_MODEL_NAME = "syncoutbox"
+
+    @classmethod
+    def _is_outbox_model(cls, model) -> bool:
+        return (
+            model._meta.app_label == cls.OUTBOX_APP_LABEL
+            and model._meta.model_name == cls.OUTBOX_MODEL_NAME
+        )
+
+    def db_for_read(self, model, **hints):
+        if self._is_outbox_model(model):
+            return "local_fallback"
+        return None
+
+    def db_for_write(self, model, **hints):
+        if self._is_outbox_model(model):
+            return "local_fallback"
+        return None
+
+    def allow_relation(self, obj1, obj2, **hints):
+        if self._is_outbox_model(obj1.__class__) or self._is_outbox_model(obj2.__class__):
+            return obj1._state.db == obj2._state.db
+        return None
+
+    def allow_migrate(self, db, app_label, model_name=None, **hints):
+        if app_label == self.OUTBOX_APP_LABEL and model_name == self.OUTBOX_MODEL_NAME:
+            return db == "local_fallback"
+        if db == "local_fallback":
+            return False
+        return None
 
 
 def _parse_database_url(raw_url: str) -> dict[str, str]:
@@ -287,7 +328,15 @@ def check_postgres_reachability(
     return True, ""
 
 
-def _build_postgres_databases_dict(pg_params: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+def _build_postgres_databases_dict(
+    pg_params: Mapping[str, str],
+    resolved_base_dir: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    base_dir = (
+        Path(__file__).resolve().parent.parent
+        if resolved_base_dir is None
+        else Path(resolved_base_dir)
+    )
     return {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -301,7 +350,8 @@ def _build_postgres_databases_dict(pg_params: Mapping[str, str]) -> dict[str, di
                 "sslmode": "require",
                 "connect_timeout": DEFAULT_CONNECT_TIMEOUT,
             },
-        }
+        },
+        "local_fallback": _local_fallback_db_config(base_dir),
     }
 
 
@@ -335,7 +385,7 @@ def resolve_database_configuration(
         pg_params, config_error = _extract_postgres_params(env)
         if pg_params is None:
             raise ImproperlyConfigured(config_error)
-        pg_dbs = _build_postgres_databases_dict(pg_params)
+        pg_dbs = _build_postgres_databases_dict(pg_params, resolved_base_dir)
         return DatabaseResolution(
             requested_mode="postgres",
             active_backend="postgresql",
@@ -388,7 +438,7 @@ def resolve_database_configuration(
             databases=sqlite_dbs,
         )
 
-    pg_dbs = _build_postgres_databases_dict(pg_params)
+    pg_dbs = _build_postgres_databases_dict(pg_params, resolved_base_dir)
     return DatabaseResolution(
         requested_mode="auto",
         active_backend="postgresql",

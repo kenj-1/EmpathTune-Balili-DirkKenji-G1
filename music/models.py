@@ -251,3 +251,64 @@ class ListeningEvent(models.Model):
     def __str__(self):
         return f"{self.listener.username} — {self.event_type} — {self.track.title}"
 
+
+class SyncOutbox(models.Model):
+    """Local SQLite outbox queue buffering offline SongFeeling and ListeningEvent writes."""
+
+    class EventType(models.TextChoices):
+        SONG_FEELING_UPSERT = "song_feeling_upsert", "Song Feeling Upsert"
+        SONG_FEELING_TOGGLE_FAVORITE = (
+            "song_feeling_toggle_favorite",
+            "Song Feeling Toggle Favorite",
+        )
+        LISTENING_EVENT_CREATE = "listening_event_create", "Listening Event Create"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        SYNCED = "synced", "Synced"
+        FAILED = "failed", "Failed"
+
+    VALID_STATUSES = (
+        Status.PENDING,
+        Status.SYNCED,
+        Status.FAILED,
+    )
+
+    event_type = models.CharField(
+        max_length=48,
+        choices=EventType.choices,
+        db_index=True,
+    )
+    natural_key = models.CharField(max_length=255, db_index=True)
+    payload = models.JSONField(default=dict)
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    retry_count = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    synced_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(
+                fields=["status", "created_at"],
+                name="music_outbox_stat_created_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(status__in=["pending", "synced", "failed"]),
+                name="music_syncoutbox_valid_status",
+            ),
+        ]
+
+    def __str__(self):
+        return f"[{self.status}] {self.event_type} ({self.natural_key})"
+
+

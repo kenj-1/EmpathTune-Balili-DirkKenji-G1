@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import ListeningEvent, MoodTag, SongFeeling, Track
+from .models import ListeningEvent, MoodTag, SongFeeling, SyncOutbox, Track
 
 
 @admin.register(MoodTag)
@@ -30,4 +30,13 @@ class ListeningEventAdmin(admin.ModelAdmin):
     list_display = ("listener", "track", "event_type", "listened_seconds", "created_at")
     list_filter = ("event_type", "created_at")
     search_fields = ("listener__username", "track__title", "track__artist")
+
+
+@admin.register(SyncOutbox)
+class SyncOutboxAdmin(admin.ModelAdmin):
+    list_display = ("event_type", "natural_key", "status", "retry_count", "created_at", "synced_at")
+    list_filter = ("status", "event_type", "created_at")
+    search_fields = ("natural_key", "last_error")
+    readonly_fields = ("created_at", "updated_at", "synced_at")
+
 
