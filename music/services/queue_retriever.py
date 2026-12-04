@@ -1,11 +1,12 @@
 from dataclasses import dataclass, field
+import re
 from typing import Any, Iterable
 
 from django.db.models import Q
 
 from music.models import ListeningEvent, SongFeeling, Track
 
-from .mood_nlp import score_note_mood_associations
+from .mood_nlp import CANONICAL_MOOD_LABELS, score_note_mood_associations
 
 MAX_CANDIDATE_POOL = 200
 DEFAULT_BATCH_SIZE = 15
@@ -14,6 +15,8 @@ RECENT_LISTENING_WINDOW = 50
 # Deterministic Heuristic Scoring Weights & Diversity Guards
 WEIGHT_PERSONAL_FEELING = 100
 WEIGHT_SEED_MOOD_OVERLAP = 35
+WEIGHT_GENRE_VIBE_AFFINITY = 30
+WEIGHT_SEARCH_SEED_ARTIST = 25
 WEIGHT_SAME_ARTIST_OR_ALBUM = 20
 WEIGHT_POSITIVE_BEHAVIOR = 12
 WEIGHT_UNPLAYED_NOVELTY = 8
@@ -24,9 +27,27 @@ MAX_CONSECUTIVE_SAME_ARTIST = 2
 REASON_SAVED_FEELING = "Matches your saved feeling"
 REASON_FAVORITE = "One of your favorites"
 REASON_SIMILAR_VIBE = "Similar vibe to current track"
+REASON_MOOD_MATCH = "Matches your selected mood"
+REASON_GENRE_AFFINITY = "Similar genre & vibe"
 REASON_SAME_ARTIST = "More from this artist"
 REASON_NOVELTY = "Fresh catalog discovery"
 REASON_REPLAYED = "Played & replayed by you"
+
+_GENRE_MOOD_AFFINITY_MAP: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("k-pop", "kpop", "pop", "dance", "disco", "funk", "teen pop"), ("happy", "energy")),
+    (
+        ("electronic", "edm", "house", "hip-hop", "hip hop", "rap", "rock", "punk", "metal", "workout"),
+        ("energy",),
+    ),
+    (
+        ("classical", "instrumental", "ambient", "lo-fi", "lofi", "new age", "soundtrack", "study"),
+        ("calm", "focus"),
+    ),
+    (("jazz", "acoustic", "folk", "singer/songwriter", "chill", "easy listening", "bossa"), ("calm",)),
+    (("r&b", "rnb", "soul", "romance", "ballad", "opm"), ("love", "calm")),
+    (("blues", "emo", "melancholy"), ("sad",)),
+    (("indie", "alternative"), ("calm", "happy")),
+)
 
 POOL_PERSONAL_MEANING = "personal_meaning"
 POOL_SEED_CONTEXT = "seed_context"
@@ -66,10 +87,14 @@ class CandidateRetrievalContext:
     candidates: list[QueueCandidate]
     seed_track: Track | None
     seed_mood_slugs: set[str]
+    inferred_seed_mood_slugs: set[str]
     target_mood_slugs: list[str]
     avoided_mood_slugs: set[str]
     excluded_track_ids: set[int]
     recent_interacted_track_ids: set[int]
+    seed_title: str = ""
+    seed_artist: str = ""
+    seed_genre: str = ""
 
 
 def _normalize_positive_ids(raw_ids: Iterable[Any] | None) -> set[int]:
@@ -99,6 +124,65 @@ def _normalize_mood_slugs(raw_moods: Iterable[Any] | None) -> list[str]:
         if slug and slug not in result:
             result.append(slug)
     return result
+
+
+def _normalize_text_key(raw_value: Any) -> str:
+    if not isinstance(raw_value, str):
+        return ""
+    return " ".join(raw_value.strip().lower().split())
+
+
+def _extract_genre_tokens(raw_genre: Any) -> set[str]:
+    normalized = _normalize_text_key(raw_genre)
+    if not normalized:
+        return set()
+    parts = re.split(r"[\s/,&+|()-]+", normalized)
+    tokens = {part for part in parts if len(part) >= 3}
+    tokens.add(normalized)
+    return tokens
+
+
+def _infer_seed_vibe_moods(
+    seed_genre: str,
+    seed_title: str = "",
+    avoided_set: set[str] | None = None,
+) -> set[str]:
+    """
+    Deterministically map an unsaved search track's genre and title keywords onto
+    EmpathTune's 6 canonical mood slugs without fabricating audio features.
+    """
+    blocked = avoided_set or set()
+    inferred: set[str] = set()
+    normalized_genre = _normalize_text_key(seed_genre)
+
+    if normalized_genre:
+        for genre_cues, mood_slugs in _GENRE_MOOD_AFFINITY_MAP:
+            if any(cue in normalized_genre for cue in genre_cues):
+                for slug in mood_slugs:
+                    if slug not in blocked:
+                        inferred.add(slug)
+
+    combined_text = f"{seed_genre or ''} {seed_title or ''}".strip()
+    if combined_text:
+        for slug in score_note_mood_associations(combined_text).keys():
+            if slug not in blocked:
+                inferred.add(slug)
+
+    return inferred
+
+
+def _artists_match_or_relate(candidate_artist: Any, seed_artist: Any) -> bool:
+    cand_key = _normalize_text_key(candidate_artist)
+    seed_key = _normalize_text_key(seed_artist)
+    if not cand_key or not seed_key:
+        return False
+    if cand_key == seed_key:
+        return True
+    if len(seed_key) >= 3 and re.search(r"\b" + re.escape(seed_key) + r"\b", cand_key):
+        return True
+    if len(cand_key) >= 3 and re.search(r"\b" + re.escape(cand_key) + r"\b", seed_key):
+        return True
+    return False
 
 
 def is_track_playable_for_queue(track: Track | None) -> bool:
@@ -141,6 +225,9 @@ def retrieve_queue_candidates(
     *,
     seed_track: Track | None = None,
     seed_track_id: int | None = None,
+    seed_title: str | None = None,
+    seed_artist: str | None = None,
+    seed_genre: str | None = None,
     excluded_ids: Iterable[Any] | None = None,
     target_mood: str | None = None,
     target_moods: Iterable[str] | None = None,
@@ -152,8 +239,8 @@ def retrieve_queue_candidates(
     `Track` candidates across three bounded pools without making any external API calls:
 
     1. Personal Meaning Pool (`SongFeeling` matches for `user`).
-    2. Seed & Session Context Pool (shared `MoodTag`s, artist, or genre with `seed_track`
-       and/or active mood filter).
+    2. Seed & Session Context Pool (shared `MoodTag`s, artist, or genre with `seed_track`,
+       unsaved search metadata `seed_title`/`seed_artist`/`seed_genre`, and/or active mood).
     3. Exploration / Novelty Pool (playable catalog tracks not recently played or skipped
        by `user`, followed by remaining eligible catalog tracks when the catalog is small).
     """
@@ -174,6 +261,22 @@ def retrieve_queue_candidates(
             .filter(pk=resolved_seed_id)
             .first()
         )
+
+    effective_seed_title = (
+        (resolved_seed.title if resolved_seed is not None else "")
+        or (seed_title if isinstance(seed_title, str) else "")
+    ).strip()[:200]
+    effective_seed_artist = (
+        (resolved_seed.artist if resolved_seed is not None else "")
+        or (seed_artist if isinstance(seed_artist, str) else "")
+    ).strip()[:200]
+    effective_seed_genre = (
+        (resolved_seed.genre if resolved_seed is not None else "")
+        or (seed_genre if isinstance(seed_genre, str) else "")
+    ).strip()[:80]
+
+    norm_seed_title = _normalize_text_key(effective_seed_title)
+    norm_seed_artist = _normalize_text_key(effective_seed_artist)
 
     hard_excluded_ids = _normalize_positive_ids(excluded_ids)
     if resolved_seed_id is not None:
@@ -197,6 +300,14 @@ def retrieve_queue_candidates(
         seed_mood_slugs = {
             m.slug for m in resolved_seed.moods.all() if m.slug not in avoided_set
         }
+
+    inferred_seed_mood_slugs: set[str] = set()
+    if resolved_seed is None and (effective_seed_genre or effective_seed_title):
+        inferred_seed_mood_slugs = _infer_seed_vibe_moods(
+            effective_seed_genre,
+            effective_seed_title,
+            avoided_set=avoided_set,
+        )
 
     is_authenticated_user = bool(user is not None and getattr(user, "is_authenticated", False))
     feelings_by_track: dict[int, SongFeeling] = {}
@@ -226,7 +337,7 @@ def retrieve_queue_candidates(
         )
 
     active_context_moods: list[str] = list(explicit_targets)
-    for slug in sorted(seed_mood_slugs):
+    for slug in sorted(seed_mood_slugs | inferred_seed_mood_slugs):
         if slug not in active_context_moods:
             active_context_moods.append(slug)
     active_context_mood_set = set(active_context_moods)
@@ -237,6 +348,14 @@ def retrieve_queue_candidates(
         if track is None or not track.pk or track.pk in hard_excluded_ids:
             return False
         if not is_track_playable_for_queue(track):
+            return False
+        # Exclude any catalog track matching the currently playing unsaved search song (title + artist)
+        if (
+            norm_seed_title
+            and norm_seed_artist
+            and _normalize_text_key(track.title) == norm_seed_title
+            and _normalize_text_key(track.artist) == norm_seed_artist
+        ):
             return False
 
         existing = candidates_by_id.get(track.pk)
@@ -309,15 +428,18 @@ def retrieve_queue_candidates(
             context_query |= Q(moods__slug__in=active_context_moods)
             has_context_filter = True
 
-        if resolved_seed is not None:
-            seed_artist = (resolved_seed.artist or "").strip()
-            seed_genre = (resolved_seed.genre or "").strip()
-            if seed_artist:
-                context_query |= Q(artist__iexact=seed_artist)
-                has_context_filter = True
-            if seed_genre:
-                context_query |= Q(genre__iexact=seed_genre)
-                has_context_filter = True
+        if effective_seed_artist:
+            context_query |= Q(artist__iexact=effective_seed_artist)
+            if len(effective_seed_artist) >= 3:
+                context_query |= Q(artist__icontains=effective_seed_artist)
+            has_context_filter = True
+
+        if effective_seed_genre:
+            context_query |= Q(genre__iexact=effective_seed_genre)
+            for g_tok in _extract_genre_tokens(effective_seed_genre):
+                if len(g_tok) >= 3:
+                    context_query |= Q(genre__icontains=g_tok)
+            has_context_filter = True
 
         if has_context_filter:
             seed_qs = _base_playable_tracks_queryset(hard_excluded_ids).filter(context_query)
@@ -357,10 +479,14 @@ def retrieve_queue_candidates(
         candidates=list(candidates_by_id.values()),
         seed_track=resolved_seed,
         seed_mood_slugs=seed_mood_slugs,
+        inferred_seed_mood_slugs=inferred_seed_mood_slugs,
         target_mood_slugs=explicit_targets,
         avoided_mood_slugs=avoided_set,
         excluded_track_ids=hard_excluded_ids,
         recent_interacted_track_ids=recent_interacted_ids,
+        seed_title=effective_seed_title,
+        seed_artist=effective_seed_artist,
+        seed_genre=effective_seed_genre,
     )
 
 
@@ -419,16 +545,27 @@ def score_queue_candidates(
         for track_id, event_type in relevant_events:
             events_by_track.setdefault(track_id, []).append(event_type)
 
-    active_mood_set = set(context.target_mood_slugs) | context.seed_mood_slugs
-    seed_artist_key = (
-        _normalize_artist_key(context.seed_track.artist)
-        if context.seed_track is not None
-        else ""
+    explicit_and_seed_mood_set = set(context.target_mood_slugs) | context.seed_mood_slugs
+    active_mood_set = explicit_and_seed_mood_set | context.inferred_seed_mood_slugs
+    is_unsaved_search_seed = bool(
+        context.seed_track is None
+        and (context.seed_title or context.seed_artist or context.seed_genre)
+    )
+    has_any_seed = bool(
+        context.seed_track is not None or context.seed_title or context.seed_artist
+    )
+    seed_artist_key = _normalize_artist_key(
+        context.seed_track.artist if context.seed_track is not None else context.seed_artist
     )
     seed_album_key = (
         _normalize_album_key(context.seed_track.album)
         if context.seed_track is not None
         else ""
+    )
+    seed_genre_tokens = (
+        _extract_genre_tokens(context.seed_genre)
+        if is_unsaved_search_seed and context.seed_genre
+        else set()
     )
 
     scored: list[ScoredQueueCandidate] = []
@@ -456,30 +593,46 @@ def score_queue_candidates(
                 has_personal_match = True
                 score += WEIGHT_PERSONAL_FEELING
 
-        # 2. Seed Mood / Tag Overlap: +35
+        # 2. Seed Mood / Explicit Target Mood Overlap: +35
+        all_item_moods = (
+            item.catalog_mood_slugs
+            | item.feeling_mood_slugs
+            | item.note_mood_slugs
+        )
         has_mood_overlap = bool(
-            active_mood_set
-            and (
-                active_mood_set
-                & (
-                    item.catalog_mood_slugs
-                    | item.feeling_mood_slugs
-                    | item.note_mood_slugs
-                )
-            )
+            explicit_and_seed_mood_set and (explicit_and_seed_mood_set & all_item_moods)
         )
         if has_mood_overlap:
             score += WEIGHT_SEED_MOOD_OVERLAP
 
-        # 3. Same Artist / Album Continuity with Seed: +20
+        # 2b. Unsaved Search Seed Genre / Vibe Affinity: +30
+        has_genre_vibe_affinity = False
+        if is_unsaved_search_seed and not has_mood_overlap:
+            cand_genre_tokens = _extract_genre_tokens(track.genre)
+            genre_token_match = bool(seed_genre_tokens and (seed_genre_tokens & cand_genre_tokens))
+            inferred_mood_match = bool(
+                context.inferred_seed_mood_slugs
+                and (context.inferred_seed_mood_slugs & all_item_moods)
+            )
+            if genre_token_match or inferred_mood_match:
+                has_genre_vibe_affinity = True
+                score += WEIGHT_GENRE_VIBE_AFFINITY
+
+        # 3. Artist / Album Continuity (+25 for unsaved search seed artist, +20 for DB seed track)
         cand_artist_key = _normalize_artist_key(track.artist)
         cand_album_key = _normalize_album_key(track.album)
-        has_seed_continuity = bool(
-            (seed_artist_key and cand_artist_key == seed_artist_key)
-            or (seed_album_key and cand_album_key == seed_album_key)
-        )
-        if has_seed_continuity:
-            score += WEIGHT_SAME_ARTIST_OR_ALBUM
+        has_seed_continuity = False
+        if is_unsaved_search_seed:
+            if context.seed_artist and _artists_match_or_relate(track.artist, context.seed_artist):
+                has_seed_continuity = True
+                score += WEIGHT_SEARCH_SEED_ARTIST
+        else:
+            has_seed_continuity = bool(
+                (seed_artist_key and cand_artist_key == seed_artist_key)
+                or (seed_album_key and cand_album_key == seed_album_key)
+            )
+            if has_seed_continuity:
+                score += WEIGHT_SAME_ARTIST_OR_ALBUM
 
         # 4. Positive Behavioral History (`completion` / `replay` or `is_favorite=True`): +12
         track_events = events_by_track.get(track.pk, [])
@@ -515,9 +668,24 @@ def score_queue_candidates(
         elif is_favorite:
             reason = REASON_FAVORITE
         elif has_mood_overlap:
-            reason = REASON_SIMILAR_VIBE
+            if has_any_seed:
+                reason = REASON_SIMILAR_VIBE
+            else:
+                lead_mood = context.target_mood_slugs[0] if context.target_mood_slugs else ""
+                mood_label = CANONICAL_MOOD_LABELS.get(lead_mood, "")
+                reason = (
+                    f"Matches your '{mood_label}' mood"
+                    if mood_label
+                    else REASON_MOOD_MATCH
+                )
         elif has_seed_continuity:
             reason = REASON_SAME_ARTIST
+        elif has_genre_vibe_affinity:
+            reason = (
+                f"Queued because it fits {context.seed_genre}"
+                if context.seed_genre
+                else REASON_GENRE_AFFINITY
+            )
         elif has_completion_or_replay:
             reason = REASON_REPLAYED
         else:
@@ -550,6 +718,7 @@ def select_diverse_queue_tracks(
     limit: int = DEFAULT_BATCH_SIZE,
     existing_artists: Iterable[Any] | None = None,
     seed_track: Track | None = None,
+    seed_artist: str | None = None,
 ) -> list[tuple[ScoredQueueCandidate, int]]:
     """
     Greedy diversity re-ranker selecting up to `limit` tracks:
@@ -576,6 +745,8 @@ def select_diverse_queue_tracks(
         trailing_artists = normalized_tail[-MAX_CONSECUTIVE_SAME_ARTIST:]
     elif seed_track is not None and _normalize_artist_key(seed_track.artist):
         trailing_artists = [_normalize_artist_key(seed_track.artist)]
+    elif seed_artist and _normalize_artist_key(seed_artist):
+        trailing_artists = [_normalize_artist_key(seed_artist)]
     else:
         trailing_artists = []
 
@@ -671,6 +842,9 @@ def retrieve_dynamic_queue(
     *,
     seed_track: Track | None = None,
     seed_track_id: int | None = None,
+    seed_title: str | None = None,
+    seed_artist: str | None = None,
+    seed_genre: str | None = None,
     excluded_ids: Iterable[Any] | None = None,
     existing_artists: Iterable[Any] | None = None,
     target_mood: str | None = None,
@@ -682,8 +856,8 @@ def retrieve_dynamic_queue(
     """
     End-to-end dynamic queue retrieval pipeline:
     1. Multi-source bounded candidate retrieval & eligibility filtering (`<= 200` candidates).
-    2. Multi-signal deterministic scoring (`SongFeeling`, mood overlap, seed continuity,
-       behavioral history, novelty, and skip penalties).
+    2. Multi-signal deterministic scoring (`SongFeeling`, mood overlap, seed/search continuity,
+       genre/vibe affinity, behavioral history, novelty, and skip penalties).
     3. Greedy artist-diversity re-ranking (`-15` repeat penalty, `<= 2` consecutive per artist).
     """
     try:
@@ -695,6 +869,9 @@ def retrieve_dynamic_queue(
         user,
         seed_track=seed_track,
         seed_track_id=seed_track_id,
+        seed_title=seed_title,
+        seed_artist=seed_artist,
+        seed_genre=seed_genre,
         excluded_ids=excluded_ids,
         target_mood=target_mood,
         target_moods=target_moods,
@@ -710,6 +887,7 @@ def retrieve_dynamic_queue(
         limit=clamped_limit,
         existing_artists=existing_artists,
         seed_track=context.seed_track,
+        seed_artist=context.seed_artist,
     )
     return [
         serialize_queue_track(

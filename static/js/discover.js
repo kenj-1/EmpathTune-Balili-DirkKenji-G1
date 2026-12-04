@@ -338,6 +338,7 @@
                 playBtn.setAttribute("data-title", item.title || "");
                 playBtn.setAttribute("data-artist", item.artist || "");
                 playBtn.setAttribute("data-album", item.album || "");
+                playBtn.setAttribute("data-genre", item.genre || "");
                 playBtn.setAttribute("data-artwork", safeArt);
                 playBtn.setAttribute("data-preview-url", safePreview);
                 playBtn.setAttribute("data-provider", item.source_provider || "itunes");
@@ -352,6 +353,7 @@
                             title: item.title || "",
                             artist: item.artist || "",
                             album: item.album || "",
+                            genre: item.genre || "",
                             artworkUrl: safeArt,
                             previewUrl: safePreview,
                             provider: item.source_provider || "itunes",
