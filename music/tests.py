@@ -2860,6 +2860,39 @@ class MoodAutoplayAndSearchSeedQueueTests(TestCase):
         self.assertEqual(len(unplayable_data["recommendations"]), 1)
         self.assertEqual(unplayable_data["recommendations"][0]["id"], love_unplayable_only.pk)
 
+    def test_mood_chat_forms_prevent_get_reload_and_populate_autoplay_on_cold_start_catalog(self):
+        """4. Dashboard & Discover mood forms enforce method='post' data-no-pjax, and untagged playable catalog tracks still populate autoplay_track."""
+        untagged_playable = Track.objects.create(
+            title="Midnight City Lights",
+            artist="Neon Synth",
+            genre="Pop",
+            preview_url="https://example.com/audio/midnight-city-lights.mp3",
+            created_by=self.curator,
+        )
+
+        self.client.force_login(self.listener_a)
+        chat_url = reverse("music:api_mood_chat")
+
+        for page_url in (reverse("dashboard:listener"), reverse("music:track_discover")):
+            html = self.client.get(page_url).content.decode("utf-8")
+            self.assertIn("data-mood-chat-form", html)
+            self.assertIn("data-no-pjax", html)
+            self.assertIn('method="post"', html)
+            self.assertIn(f'action="{chat_url}"', html)
+
+        # Quick mood chip on cold-start catalog (where playable tracks lack MoodTag M2M rows) still populates autoplay_track
+        chip_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "☀ Lift me up"}),
+            content_type="application/json",
+        )
+        self.assertEqual(chip_resp.status_code, 200)
+        chip_data = chip_resp.json()
+        self.assertFalse(chip_data["needs_clarification"])
+        self.assertIsNotNone(chip_data["autoplay_track"])
+        self.assertEqual(chip_data["autoplay_track"]["id"], untagged_playable.pk)
+        self.assertEqual(chip_data["playable_queue"][0]["id"], untagged_playable.pk)
+
 
 
 

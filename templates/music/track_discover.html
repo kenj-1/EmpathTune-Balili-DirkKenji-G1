@@ -196,7 +196,7 @@
             <span class="empath-badge-eyebrow">Apple Music · 30s</span>
         </div>
 
-        <form id="live-search-form" class="mb-3" novalidate>
+        <form id="live-search-form" data-no-pjax method="get" class="mb-3" novalidate>
             {% csrf_token %}
             <div class="empath-search-pill-bar">
                 <span class="text-muted" aria-hidden="true">⌕</span>
