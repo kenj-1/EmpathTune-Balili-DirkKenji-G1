@@ -25,7 +25,13 @@ from .services.outbox_sync import (
     enqueue_or_write,
     get_sync_status_snapshot,
 )
-from .services.queue_retriever import retrieve_dynamic_queue
+from .services.queue_retriever import (
+    retrieve_dynamic_queue,
+    retrieve_queue_candidates,
+    score_queue_candidates,
+    select_diverse_queue_tracks,
+    serialize_queue_track,
+)
 from .services.recommender import recommend_tracks_for_user
 
 
@@ -1214,6 +1220,68 @@ def track_quick_feeling_api_view(request, track_id: int):
     )
 
 
+def _build_strict_mood_playable_queue(
+    user,
+    *,
+    target_moods: list[str],
+    avoided_moods: list[str],
+    recommendations: list[dict] | None = None,
+    limit: int = 15,
+) -> list[dict]:
+    """
+    Build an artist-diversified queue of playable catalog `Track`s that genuinely match
+    `target_moods` (personal `SongFeeling` matches first, then catalog `MoodTag` matches)
+    while excluding `avoided_moods`. Returns `[]` when zero playable tracks match the mood.
+    """
+    normalized_targets = [m.strip().lower() for m in (target_moods or []) if m and m.strip()]
+    if not normalized_targets:
+        return []
+
+    target_set = set(normalized_targets)
+    playable_rec_reasons: dict[int, str] = {}
+    if recommendations:
+        for rec in recommendations:
+            rec_id = rec.get("id")
+            if rec_id and rec.get("preview_url"):
+                explanation = str(rec.get("explanation") or "").strip()
+                playable_rec_reasons[int(rec_id)] = explanation
+
+    ctx = retrieve_queue_candidates(
+        user,
+        target_moods=normalized_targets,
+        avoided_moods=avoided_moods,
+    )
+    if not ctx.candidates:
+        return []
+
+    scored_all = score_queue_candidates(user, ctx)
+    mood_matched = [
+        item
+        for item in scored_all
+        if bool(
+            target_set
+            & (
+                item.candidate.catalog_mood_slugs
+                | item.candidate.feeling_mood_slugs
+                | item.candidate.note_mood_slugs
+            )
+        )
+        or (item.candidate.track.pk in playable_rec_reasons)
+    ]
+    if not mood_matched:
+        return []
+
+    diversified = select_diverse_queue_tracks(mood_matched, limit=limit)
+    return [
+        serialize_queue_track(
+            scored_item.candidate.track,
+            reason=scored_item.reason,
+            score=effective_score,
+        )
+        for scored_item, effective_score in diversified
+    ]
+
+
 @login_required
 @require_POST
 def mood_chat_api_view(request):
@@ -1303,6 +1371,8 @@ def mood_chat_api_view(request):
                 "clarification_question": "",
                 "clarification_choices": [],
                 "recommendations": [],
+                "playable_queue": [],
+                "autoplay_track": None,
             },
             status=200,
         )
@@ -1312,6 +1382,17 @@ def mood_chat_api_view(request):
         []
         if intent["needs_clarification"]
         else recommend_tracks_for_user(request.user, intent, limit=15)
+    )
+    playable_queue = (
+        []
+        if intent["needs_clarification"]
+        else _build_strict_mood_playable_queue(
+            request.user,
+            target_moods=intent["target_moods"],
+            avoided_moods=intent["avoided_moods"],
+            recommendations=recommendations,
+            limit=15,
+        )
     )
 
     interpretation_payload = {
@@ -1345,6 +1426,8 @@ def mood_chat_api_view(request):
             "clarification_question": intent["clarification_question"],
             "clarification_choices": intent["clarification_choices"],
             "recommendations": recommendations,
+            "playable_queue": playable_queue,
+            "autoplay_track": playable_queue[0] if playable_queue else None,
             "feedback_recorded": bool(session_feedback),
             "session_feedback": session_feedback or None,
         },
@@ -1496,6 +1579,19 @@ def queue_refill_api_view(request):
                 errors["seed_track_id"] = "seed_track_id must be a positive integer."
                 parsed_seed_id = None
 
+    def _clean_optional_seed_text(field_key: str, max_len: int) -> str:
+        raw_val = raw_data.get(field_key, "")
+        if raw_val is None:
+            return ""
+        if isinstance(raw_val, bool) or not isinstance(raw_val, str):
+            errors[field_key] = f"{field_key} must be a string."
+            return ""
+        return raw_val.strip()[:max_len]
+
+    cleaned_seed_title = _clean_optional_seed_text("seed_title", 200)
+    cleaned_seed_artist = _clean_optional_seed_text("seed_artist", 200)
+    cleaned_seed_genre = _clean_optional_seed_text("seed_genre", 80)
+
     cleaned_excluded_ids: list[int] = []
     if is_json:
         raw_excluded = raw_data.get("excluded_ids", [])
@@ -1564,6 +1660,36 @@ def queue_refill_api_view(request):
         else:
             cleaned_target_mood = raw_target_mood.strip().lower()[:30]
 
+    cleaned_target_moods: list[str] = []
+    if is_json:
+        raw_target_moods = raw_data.get("target_moods", [])
+        if raw_target_moods in (None, ""):
+            raw_target_moods = []
+        if isinstance(raw_target_moods, str):
+            cleaned_target_moods = [
+                part.strip().lower()[:30]
+                for part in raw_target_moods.split(",")
+                if part.strip()
+            ]
+        elif isinstance(raw_target_moods, list):
+            for slug_item in raw_target_moods[:12]:
+                if slug_item is None:
+                    continue
+                if not isinstance(slug_item, str):
+                    errors["target_moods"] = "Each target mood must be a string slug."
+                    break
+                stripped_slug = slug_item.strip().lower()[:30]
+                if stripped_slug and stripped_slug not in cleaned_target_moods:
+                    cleaned_target_moods.append(stripped_slug)
+        else:
+            errors["target_moods"] = "target_moods must be a list of mood slugs."
+    else:
+        for entry in request.POST.getlist("target_moods"):
+            for part in str(entry).split(","):
+                stripped_slug = part.strip().lower()[:30]
+                if stripped_slug and stripped_slug not in cleaned_target_moods:
+                    cleaned_target_moods.append(stripped_slug)
+
     cleaned_avoided_moods: list[str] = []
     if is_json:
         raw_avoided = raw_data.get("avoided_moods", [])
@@ -1609,6 +1735,9 @@ def queue_refill_api_view(request):
             except (TypeError, ValueError):
                 errors["limit"] = "limit must be an integer."
 
+    raw_strict_mood = raw_data.get("strict_mood", False)
+    strict_mood = str(raw_strict_mood).strip().lower() in ("1", "true", "yes") if isinstance(raw_strict_mood, str) else bool(raw_strict_mood)
+
     if errors:
         return JsonResponse(
             {
@@ -1619,15 +1748,37 @@ def queue_refill_api_view(request):
             status=400,
         )
 
-    tracks = retrieve_dynamic_queue(
-        request.user,
-        seed_track_id=parsed_seed_id,
-        excluded_ids=cleaned_excluded_ids,
-        existing_artists=cleaned_existing_artists,
-        target_mood=cleaned_target_mood,
-        avoided_moods=cleaned_avoided_moods,
-        limit=clamped_limit,
-    )
+    combined_target_moods: list[str] = []
+    if cleaned_target_mood:
+        combined_target_moods.append(cleaned_target_mood)
+    for slug in cleaned_target_moods:
+        if slug not in combined_target_moods:
+            combined_target_moods.append(slug)
+
+    if strict_mood and combined_target_moods and parsed_seed_id is None and not cleaned_seed_title:
+        tracks = _build_strict_mood_playable_queue(
+            request.user,
+            target_moods=combined_target_moods,
+            avoided_moods=cleaned_avoided_moods,
+            limit=clamped_limit,
+        )
+        if cleaned_excluded_ids:
+            excluded_lookup = set(cleaned_excluded_ids)
+            tracks = [t for t in tracks if t["id"] not in excluded_lookup]
+    else:
+        tracks = retrieve_dynamic_queue(
+            request.user,
+            seed_track_id=parsed_seed_id,
+            seed_title=cleaned_seed_title,
+            seed_artist=cleaned_seed_artist,
+            seed_genre=cleaned_seed_genre,
+            excluded_ids=cleaned_excluded_ids,
+            existing_artists=cleaned_existing_artists,
+            target_mood=cleaned_target_mood,
+            target_moods=cleaned_target_moods,
+            avoided_moods=cleaned_avoided_moods,
+            limit=clamped_limit,
+        )
 
     return JsonResponse(
         {
@@ -1635,6 +1786,12 @@ def queue_refill_api_view(request):
             "count": len(tracks),
             "limit": clamped_limit,
             "seed_track_id": parsed_seed_id,
+            "seed_title": cleaned_seed_title or None,
+            "seed_artist": cleaned_seed_artist or None,
+            "seed_genre": cleaned_seed_genre or None,
+            "target_mood": cleaned_target_mood or (
+                cleaned_target_moods[0] if cleaned_target_moods else None
+            ),
             "tracks": tracks,
         },
         status=200,

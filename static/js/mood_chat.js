@@ -50,6 +50,8 @@
         var feedbackAckEl = widget.querySelector("[data-mood-feedback-ack]");
 
         var currentRecommendations = [];
+        var currentPlayableMoodQueue = [];
+        var currentInterpretation = null;
         var lastSubmittedPrompt = "";
         var requestSeq = 0;
 
@@ -103,10 +105,12 @@
                 title: item.title || "Untitled Track",
                 artist: item.artist || "Unknown Artist",
                 album: item.album || "",
+                genre: item.genre || "",
                 artworkUrl: sanitizeHttpUrl(item.artwork_url),
                 previewUrl: sanitizeHttpUrl(item.preview_url),
                 provider: item.source_provider || "curator",
                 storeUrl: sanitizeHttpUrl(item.store_url),
+                reason: item.reason || item.explanation || "",
             };
         }
 
@@ -164,7 +168,9 @@
                     btn.type = "button";
                     btn.className = "empath-chip";
                     btn.textContent = choice.label || choice.prompt || "Try this vibe";
-                    btn.addEventListener("click", function () {
+                    btn.addEventListener("click", function (ev) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
                         var promptVal = choice.prompt || choice.label || "";
                         if (input) {
                             input.value = promptVal;
@@ -400,6 +406,13 @@
             lastSubmittedPrompt = promptText;
             var seq = ++requestSeq;
 
+            if (
+                window.EmpathPlayer &&
+                typeof window.EmpathPlayer.unlockAudioGesture === "function"
+            ) {
+                window.EmpathPlayer.unlockAudioGesture();
+            }
+
             if (submitBtn) {
                 submitBtn.disabled = true;
                 submitBtn.textContent = "Tuning...";
@@ -434,14 +447,20 @@
                     }
 
                     var payload = res.data;
+                    currentInterpretation = payload.interpretation || null;
                     renderInterpretation(payload.interpretation);
 
                     if (payload.needs_clarification) {
+                        currentPlayableMoodQueue = [];
                         renderClarification(
                             payload.clarification_question,
                             payload.clarification_choices
                         );
                         renderRecommendations([]);
+                        setStatusBanner(
+                            "Tell us a little more about the vibe you want below — current playback and your Up Next queue remain unchanged.",
+                            "idle"
+                        );
                         return;
                     }
 
@@ -449,12 +468,91 @@
                     var recs = Array.isArray(payload.recommendations)
                         ? payload.recommendations
                         : [];
+                    var playableQueue =
+                        Array.isArray(payload.playable_queue) && payload.playable_queue.length
+                            ? payload.playable_queue.filter(isPlayableItem)
+                            : recs.filter(isPlayableItem);
+                    var explicitAutoplay =
+                        payload.autoplay_track && isPlayableItem(payload.autoplay_track)
+                            ? payload.autoplay_track
+                            : playableQueue[0] || null;
+                    if (!playableQueue.length && explicitAutoplay) {
+                        playableQueue = [explicitAutoplay];
+                    }
+                    currentPlayableMoodQueue = playableQueue;
                     renderRecommendations(recs);
-                    if (!recs.length) {
-                        setStatusBanner(
-                            "No non-avoided tracks in the EmpathTune catalog matched yet. Try discovering or importing songs below and logging what they mean to you!",
-                            "idle"
+
+                    if (!playableQueue.length) {
+                        // Zero playable tracks for this mood: never interrupt current playback or wipe Up Next
+                        if (recs.length > 0) {
+                            setStatusBanner(
+                                "Matched " +
+                                    recs.length +
+                                    " track" +
+                                    (recs.length === 1 ? "" : "s") +
+                                    " for this mood, but none have a playable 30s audio preview yet — current playback and Up Next were kept intact.",
+                                "idle"
+                            );
+                        } else {
+                            setStatusBanner(
+                                "No playable tracks in your catalog matched that mood yet — current playback and Up Next were kept intact.",
+                                "idle"
+                            );
+                        }
+                        return;
+                    }
+
+                    var targetMoods =
+                        currentInterpretation && Array.isArray(currentInterpretation.target_moods)
+                            ? currentInterpretation.target_moods
+                            : [];
+                    var avoidedMoods =
+                        currentInterpretation && Array.isArray(currentInterpretation.avoided_moods)
+                            ? currentInterpretation.avoided_moods
+                            : [];
+                    var primaryMood = targetMoods.length ? targetMoods[0] : "";
+
+                    if (
+                        window.EmpathPlayer &&
+                        typeof window.EmpathPlayer.applyMoodSession === "function"
+                    ) {
+                        var applied = window.EmpathPlayer.applyMoodSession({
+                            autoplayTrack: explicitAutoplay,
+                            tracks: playableQueue,
+                            targetMood: primaryMood,
+                            avoidedMoods: avoidedMoods,
+                        });
+                        if (applied && applied.played && applied.leadTrack) {
+                            setStatusBanner(
+                                'Now playing "' +
+                                    applied.leadTrack.title +
+                                    '" by ' +
+                                    applied.leadTrack.artist +
+                                    (applied.queuedCount > 0
+                                        ? " · Added " +
+                                          applied.queuedCount +
+                                          " mood match" +
+                                          (applied.queuedCount === 1 ? "" : "es") +
+                                          " to Up Next."
+                                        : "."),
+                                "ok"
+                            );
+                        }
+                    } else if (
+                        window.EmpathPlayer &&
+                        typeof window.EmpathPlayer.playTrack === "function"
+                    ) {
+                        window.EmpathPlayer.playTrack(
+                            toPlayerTrack(explicitAutoplay || playableQueue[0])
                         );
+                        if (typeof window.EmpathPlayer.enqueueTrack === "function") {
+                            for (var qIdx = 1; qIdx < playableQueue.length; qIdx += 1) {
+                                window.EmpathPlayer.enqueueTrack(
+                                    toPlayerTrack(playableQueue[qIdx]),
+                                    { next: false }
+                                );
+                            }
+                        }
                     }
                 })
                 .catch(function () {
@@ -521,12 +619,25 @@
         if (form) {
             form.addEventListener("submit", function (ev) {
                 ev.preventDefault();
+                ev.stopPropagation();
                 submitMoodPrompt(input ? input.value : "");
             });
         }
 
+        if (input) {
+            input.addEventListener("keydown", function (ev) {
+                if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    submitMoodPrompt(input.value || "");
+                }
+            });
+        }
+
         for (var cIdx = 0; cIdx < chips.length; cIdx += 1) {
-            chips[cIdx].addEventListener("click", function () {
+            chips[cIdx].addEventListener("click", function (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
                 var chipPrompt = this.getAttribute("data-mood-chip") || "";
                 if (input) {
                     input.value = chipPrompt;
@@ -553,7 +664,9 @@
 
         if (loadQueueBtn) {
             loadQueueBtn.addEventListener("click", function () {
-                var playable = currentRecommendations.filter(isPlayableItem);
+                var playable = currentPlayableMoodQueue.length
+                    ? currentPlayableMoodQueue
+                    : currentRecommendations.filter(isPlayableItem);
                 if (!playable.length) {
                     setStatusBanner(
                         "None of these matched tracks have an audio preview URL yet.",
@@ -564,17 +677,30 @@
                 if (!window.EmpathPlayer) {
                     return;
                 }
-                if (typeof window.EmpathPlayer.clearQueue === "function") {
-                    window.EmpathPlayer.clearQueue();
-                }
-                if (typeof window.EmpathPlayer.playTrack === "function") {
-                    window.EmpathPlayer.playTrack(toPlayerTrack(playable[0]));
-                }
-                if (typeof window.EmpathPlayer.enqueueTrack === "function") {
-                    for (var i = 1; i < playable.length; i += 1) {
-                        window.EmpathPlayer.enqueueTrack(toPlayerTrack(playable[i]), {
-                            next: false,
-                        });
+                var targetMoods =
+                    currentInterpretation && Array.isArray(currentInterpretation.target_moods)
+                        ? currentInterpretation.target_moods
+                        : [];
+                var avoidedMoods =
+                    currentInterpretation && Array.isArray(currentInterpretation.avoided_moods)
+                        ? currentInterpretation.avoided_moods
+                        : [];
+                if (typeof window.EmpathPlayer.applyMoodSession === "function") {
+                    window.EmpathPlayer.applyMoodSession({
+                        tracks: playable,
+                        targetMood: targetMoods.length ? targetMoods[0] : "",
+                        avoidedMoods: avoidedMoods,
+                    });
+                } else {
+                    if (typeof window.EmpathPlayer.playTrack === "function") {
+                        window.EmpathPlayer.playTrack(toPlayerTrack(playable[0]));
+                    }
+                    if (typeof window.EmpathPlayer.enqueueTrack === "function") {
+                        for (var i = 1; i < playable.length; i += 1) {
+                            window.EmpathPlayer.enqueueTrack(toPlayerTrack(playable[i]), {
+                                next: false,
+                            });
+                        }
                     }
                 }
                 setStatusBanner(
@@ -582,7 +708,7 @@
                         playable.length +
                         " personalized preview" +
                         (playable.length === 1 ? "" : "s") +
-                        " into your player & Up Next queue.",
+                        " into your player & Up Next queue (manual items preserved).",
                     "ok"
                 );
             });
@@ -596,20 +722,63 @@
                 }
             });
         }
+        widget._empathMoodController = {
+            submitFromForm: function () {
+                submitMoodPrompt(input ? input.value : "");
+            },
+            submitPrompt: submitMoodPrompt,
+        };
+    }
+
+    function ensureMoodWidgetBound(widget) {
+        if (!widget) {
+            return null;
+        }
+        if (widget._empathMoodController) {
+            return widget._empathMoodController;
+        }
+        widget.setAttribute("data-mood-chat-bound", "1");
+        initMoodChatWidget(widget);
+        return widget._empathMoodController || null;
     }
 
     function initAllMoodChatWidgets() {
         var widgets = document.querySelectorAll("[data-mood-chat-widget]");
         for (var i = 0; i < widgets.length; i += 1) {
-            var widget = widgets[i];
-            if (widget.getAttribute("data-mood-chat-bound") === "1") {
-                continue;
-            }
-            widget.setAttribute("data-mood-chat-bound", "1");
-            initMoodChatWidget(widget);
+            ensureMoodWidgetBound(widgets[i]);
         }
     }
 
-    initAllMoodChatWidgets();
+    // Capture-phase fallback guarantees [data-mood-chat-form] can never trigger a native GET reload
+    document.addEventListener(
+        "submit",
+        function (ev) {
+            var targetForm = ev.target;
+            if (
+                !targetForm ||
+                targetForm.tagName !== "FORM" ||
+                !targetForm.hasAttribute("data-mood-chat-form")
+            ) {
+                return;
+            }
+            var widget = targetForm.closest("[data-mood-chat-widget]");
+            if (widget && !widget._empathMoodController) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                var ctrl = ensureMoodWidgetBound(widget);
+                if (ctrl && typeof ctrl.submitFromForm === "function") {
+                    ctrl.submitFromForm();
+                }
+            }
+        },
+        true
+    );
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initAllMoodChatWidgets);
+    } else {
+        initAllMoodChatWidgets();
+    }
     document.addEventListener("empathtune:page-loaded", initAllMoodChatWidgets);
+    document.addEventListener("empath:page-loaded", initAllMoodChatWidgets);
 })();

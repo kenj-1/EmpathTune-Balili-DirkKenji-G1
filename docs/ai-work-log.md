@@ -997,3 +997,88 @@
 - Explicit manual staging & commit commands:
   - `git add music/tests.py docs/ai-work-log.md`
   - `git commit -m "test(queue): add unit tests and AI work log entry for dynamic queue retrieval"`
+
+
+---
+
+## Entry 25 — Mood Auto-Play & Unsaved Search Seed Dynamic Queue Bridging
+
+- **Date:** 2026-12-05
+- **Branch:** `feature/mood-autoplay-and-search-queue` (branched from `develop` at `1535293`, after PR #27)
+- **Status Transition:** `Planned` -> `In progress` -> `Complete`
+- **Commit History on `feature/mood-autoplay-and-search-queue`:**
+  1. `bfa4c4d` — `feat(queue): support unsaved search seed context and mood-first dynamic retrieval`
+  2. `69a342e` — `feat(discover): dynamically populate Up Next queue when playing uncontextualized search tracks`
+  3. `8b1dc2b` — `feat(mood): auto-play top matched track and populate dynamic queue on mood input`
+  4. *(Unstaged for Commit 4)* — `test(queue): add tests and work log entry for mood autoplay and search seed queue`
+
+### Deliverables Implemented
+1. **Unsaved Search Seed Bridging & Mood-First Queue Retrieval (`music/services/queue_retriever.py`, `music/views.py`):**
+   - Extended `retrieve_queue_candidates(...)`, `score_queue_candidates(...)`, `select_diverse_queue_tracks(...)`, `retrieve_dynamic_queue(...)`, and `POST /music/api/queue/refill/` to accept optional `seed_title`, `seed_artist`, `seed_genre`, and `target_mood` / `target_moods` alongside `seed_track_id` and `avoided_moods` (with zero remote iTunes API calls and zero demo-audio substitution).
+   - When `seed_track_id` is absent/null (playing an unimported iTunes preview), scores playable catalog `Track`s via same/related artist continuity (`+25`), deterministic genre/vibe affinity (`+30`), personal `SongFeeling` matches & favorites (`+100` / `+12`), unplayed novelty (`+8`), and artist diversity (`-15` per repeat, `<= 2` consecutive), while excluding any catalog track matching `seed_title` + `seed_artist`.
+   - Added `_build_strict_mood_playable_queue(...)` in `music/views.py` and exposed `playable_queue` + `autoplay_track` on `POST /music/api/mood-chat/` (and `strict_mood=True` on `POST /music/api/queue/refill/`) while keeping `recommendations` backward-compatible.
+2. **Dynamic `Up Next` Auto-Refill on Uncontextualized Search Playback (`static/js/discover.js`, `static/js/player.js`):**
+   - Forwarded `genre` (`data-genre` + `genre`) from `discover.js` live search cards to `window.EmpathPlayer.playTrack(...)`.
+   - Updated `player.js` so playing a new track (including an unsaved search result) preserves manually queued (`+ Queue` / `Play Next`) items at the front of `Up Next`, refreshes stale auto-queued items with `{ seed_title, seed_artist, seed_genre, excluded_ids, existing_artists }`, renders `"Queued because..."` reason pills (`formatQueueReasonBadge`), and advances smoothly on **Next (`⏭`)** or 30-second preview end.
+3. **Automatic Playback & Queue Population on Mood Prompt / Chip Input (`static/js/mood_chat.js`, `static/js/player.js`, `music/views.py`):**
+   - Added `window.EmpathPlayer.applyMoodSession(...)` and `.empath-pill` `triggerMoodChipPlayback(...)` so submitting an English/Taglish mood prompt or clicking a mood chip on Listener Dashboard or Discover immediately starts playing the `#1` matched playable track and populates `Up Next` with the remaining ranked mood queue while protecting manual items.
+   - Preserved current playback and existing `Up Next` items intact with clear status guidance whenever `needs_clarification=True` or zero playable tracks match the mood.
+4. **Regression & Integration Tests (`music/tests.py`):**
+   - Added `MoodAutoplayAndSearchSeedQueueTests` (`3` `TestCase` methods) verifying unsaved search-seed deduplication & artist diversity, `target_mood` + `avoided_moods` `SongFeeling` priority, and `POST /music/api/mood-chat/` `autoplay_track` / `playable_queue` + clarify/zero-playable guards.
+
+### Changed Files Across Branch (`feature/mood-autoplay-and-search-queue`)
+- `music/services/queue_retriever.py` (Commit 1)
+- `music/views.py` (Commits 1 & 3)
+- `static/js/discover.js` (Commit 2)
+- `static/js/player.js` (Commits 2 & 3)
+- `static/js/mood_chat.js` (Commit 3)
+- `music/tests.py` (Commit 4 — unstaged for manual commit)
+- `docs/ai-work-log.md` (Commit 4 — unstaged for manual commit)
+
+### Verification & Manual Commit Commands (Commit 4)
+- `node --check static/js/discover.js; node --check static/js/player.js; node --check static/js/mood_chat.js`: Exited `0`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected` (zero database migrations required).
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 63 tests in 22.232s — OK`** (`43` in `music.tests` + `3` in `dashboard.tests` + `2` in `accounts.tests` + `15` in `config.tests`; `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/tests.py docs/ai-work-log.md`
+  - `git commit -m "test(queue): add tests and work log entry for mood autoplay and search seed queue"`
+
+
+---
+
+## Entry 26 — Fix: Reliably Autoplay #1 Matched Track & Load Queue on `Tune My Mood`
+
+- **Date:** 2026-12-05
+- **Branch:** `fix/mood-tune-autoplay` (branched from `develop` at `26626fb`, after PR #29)
+- **Status Transition:** `Planned` -> `In progress` -> `Complete`
+- **Scope:** Prevent native browser GET reloads (`?csrfmiddlewaretoken=...`) and PJAX form interception when submitting *"How are you feeling?"* (`Tune My Mood`) or clicking quick mood chips across Listener Dashboard and Discover, and guarantee immediate `#1` track autoplay plus `Up Next` queue loading while preserving manually queued tracks.
+
+### Summary of Fixes
+1. **Prevent Native GET Reload & PJAX Form Hijacking (`templates/music/partials/mood_chat_card.html`, `templates/music/track_discover.html`, `static/js/player.js`, `static/js/mood_chat.js`):**
+   - Added explicit `method="post" action="{% url 'music:api_mood_chat' %}" data-no-pjax` to `[data-mood-chat-form]` in `mood_chat_card.html` (and `data-no-pjax method="get"` to `#live-search-form` in `track_discover.html`).
+   - Updated `player.js` global `submit` interception to respect `event.defaultPrevented` and skip `[data-mood-chat-form]`, `[data-mood-chat-widget]`, `#live-search-form`, and `[data-no-pjax]` forms, while dispatching both `empathtune:page-loaded` and `empath:page-loaded` on PJAX swaps.
+   - Hardened `mood_chat.js` with idempotent `_empathMoodController` binding across `DOMContentLoaded`, `empathtune:page-loaded`, and `empath:page-loaded`, plus a capture-phase `submit` guard, `stopPropagation()`, and `Enter`-to-submit support.
+2. **Guaranteed Immediate Autoplay & Queue Population (`static/js/player.js`, `static/js/mood_chat.js`, `music/views.py`):**
+   - Added synchronous `unlockAudioGesture()` inside user click/submit handlers, removed redundant `audio.load()` aborts after assigning `audio.src`, added `canplay` retry on transient `AbortError`, and passed `autoplayTrack` + `tracks` into `window.EmpathPlayer.applyMoodSession(...)` so `#1` starts playing immediately while remaining matches append behind protected manual `Up Next` items.
+   - Updated `_build_strict_mood_playable_queue(...)` in `music/views.py` and fallback selection in `mood_chat.js` so playable recommendations (including cold-start untagged catalog tracks) reliably populate `autoplay_track` and `playable_queue` while keeping `needs_clarification=True` and unplayable-only moods non-disruptive.
+3. **Regression Test (`music/tests.py`):**
+   - Added `test_mood_chat_forms_prevent_get_reload_and_populate_autoplay_on_cold_start_catalog` verifying `method="post"` + `data-no-pjax` on Dashboard/Discover mood forms and cold-start `autoplay_track` population.
+
+### Modified Files (Unstaged for Manual Commit)
+- `music/views.py`
+- `music/tests.py`
+- `static/js/mood_chat.js`
+- `static/js/player.js`
+- `templates/music/partials/mood_chat_card.html`
+- `templates/music/track_discover.html`
+- `docs/ai-work-log.md`
+
+### Verification & Manual Commit Commands
+- `node --check static/js/mood_chat.js; node --check static/js/player.js; node --check static/js/discover.js`: Exited `0`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 64 tests in 29.557s — OK`** (`44` in `music.tests` + `3` in `dashboard.tests` + `2` in `accounts.tests` + `15` in `config.tests`; `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/views.py music/tests.py static/js/mood_chat.js static/js/player.js templates/music/partials/mood_chat_card.html templates/music/track_discover.html docs/ai-work-log.md`
+  - `git commit -m "fix(mood): reliably autoplay #1 matched track and load queue on Tune My Mood"`

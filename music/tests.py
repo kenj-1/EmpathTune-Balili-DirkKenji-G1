@@ -2560,6 +2560,340 @@ class DynamicQueueRetrievalAndRefillTests(TestCase):
         self.assertIn('id="empath-queue-refill-status"', discover_html)
 
 
+class MoodAutoplayAndSearchSeedQueueTests(TestCase):
+    """Tests for unsaved search-seed dynamic queue bridging and mood-prompt autoplay queue generation."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="mseed_curator",
+            email="mseed_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener_a = User.objects.create_user(
+            username="mseed_listener_a",
+            email="mseed_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="mseed_listener_b",
+            email="mseed_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.calm = MoodTag.objects.get(slug="calm")
+        cls.sad = MoodTag.objects.get(slug="sad")
+        cls.happy = MoodTag.objects.get(slug="happy")
+        cls.energy = MoodTag.objects.get(slug="energy")
+        cls.love = MoodTag.objects.get(slug="love")
+
+    def test_refill_with_unsaved_search_seed_deduplicates_and_diversifies_playable_tracks(self):
+        """1. POST /music/api/queue/refill/ with seed_title/seed_artist/seed_genre (seed_track_id=None) deduplicates and diversifies."""
+        # Exact same title + artist as the unsaved search seed -> must be excluded from Up Next
+        duplicate_seed_in_db = Track.objects.create(
+            title="NOT CUTE ANYMORE",
+            artist="ILLIT",
+            genre="K-Pop",
+            preview_url="https://example.com/audio/not-cute-anymore.mp3",
+            created_by=self.curator,
+        )
+        duplicate_seed_in_db.moods.set([self.happy, self.energy])
+
+        # 3 playable tracks by the same searched artist ("ILLIT") to test <= 2 consecutive artist diversity
+        illit_tracks = []
+        for idx, song_name in enumerate(("Magnetic", "Cherish (My Love)", "Tick-Tack")):
+            tr = Track.objects.create(
+                title=song_name,
+                artist="ILLIT",
+                genre="K-Pop",
+                preview_url=f"https://example.com/audio/illit-{idx + 1}.mp3",
+                created_by=self.curator,
+            )
+            tr.moods.set([self.happy, self.energy])
+            illit_tracks.append(tr)
+
+        #Genre-aligned playable tracks by alternative artists
+        alt_kpop = Track.objects.create(
+            title="Super Shy",
+            artist="NewJeans",
+            genre="K-Pop",
+            preview_url="https://example.com/audio/super-shy.mp3",
+            created_by=self.curator,
+        )
+        alt_kpop.moods.set([self.happy])
+
+        alt_pop = Track.objects.create(
+            title="Salamin, Salamin",
+            artist="BINI",
+            genre="Pop",
+            preview_url="https://example.com/audio/salamin.mp3",
+            created_by=self.curator,
+        )
+        feeling = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=alt_pop,
+            note="Instant happy energy booster",
+            is_favorite=True,
+        )
+        feeling.moods.set([self.happy])
+
+        # Unplayable track must never enter Up Next
+        unplayable = Track.objects.create(
+            title="Unplayable Demo",
+            artist="ILLIT",
+            genre="K-Pop",
+            preview_url="",
+            created_by=self.curator,
+        )
+
+        self.client.force_login(self.listener_a)
+        refill_url = reverse("music:api_queue_refill")
+
+        with patch("music.services.itunes.urlopen") as mock_urlopen:
+            resp = self.client.post(
+                refill_url,
+                data=json.dumps(
+                    {
+                        "seed_track_id": None,
+                        "seed_title": "  not cute anymore ",
+                        "seed_artist": " ILLIT ",
+                        "seed_genre": "K-Pop",
+                        "excluded_ids": [],
+                        "existing_artists": ["ILLIT"],
+                        "limit": 10,
+                    }
+                ),
+                content_type="application/json",
+            )
+            mock_urlopen.assert_not_called()
+
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertIsNone(body["seed_track_id"])
+        self.assertEqual(body["seed_title"], "not cute anymore")
+        self.assertEqual(body["seed_artist"], "ILLIT")
+        self.assertEqual(body["seed_genre"], "K-Pop")
+
+        tracks = body["tracks"]
+        returned_ids = [t["id"] for t in tracks]
+        self.assertEqual(len(returned_ids), len(set(returned_ids)))
+        self.assertNotIn(duplicate_seed_in_db.pk, returned_ids)
+        self.assertNotIn(unplayable.pk, returned_ids)
+        self.assertIn(alt_pop.pk, returned_ids)
+        self.assertIn(alt_kpop.pk, returned_ids)
+
+        for item in tracks:
+            self.assertTrue(item["preview_url"])
+            self.assertTrue(item["is_auto"])
+            self.assertTrue(bool(item["reason"]))
+
+        # Verify artist diversity spacing (including seed tail "ILLIT"): never > 2 consecutive by same artist
+        sequence_with_seed = ["ILLIT"] + [t["artist"] for t in tracks]
+        max_run = 0
+        cur_run = 0
+        prev_art = None
+        for art in sequence_with_seed:
+            if art == prev_art:
+                cur_run += 1
+            else:
+                cur_run = 1
+                prev_art = art
+            max_run = max(max_run, cur_run)
+        self.assertLessEqual(max_run, 2)
+
+    def test_refill_with_target_mood_and_avoided_moods_prioritizes_personal_feelings(self):
+        """2. POST /music/api/queue/refill/ with target_mood + avoided_moods prioritizes SongFeelings and excludes avoided moods."""
+        personal_calm = Track.objects.create(
+            title="Quiet Harbor",
+            artist="Harbor Strings",
+            genre="Ambient",
+            preview_url="https://example.com/audio/quiet-harbor.mp3",
+            created_by=self.curator,
+        )
+        f_calm = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=personal_calm,
+            note="Comforting calm sanctuary",
+        )
+        f_calm.moods.set([self.calm])
+
+        catalog_calm = Track.objects.create(
+            title="Morning Mist",
+            artist="Forest Piano",
+            genre="Classical",
+            preview_url="https://example.com/audio/morning-mist.mp3",
+            created_by=self.curator,
+        )
+        catalog_calm.moods.set([self.calm])
+
+        avoided_sad_catalog = Track.objects.create(
+            title="Rainy Goodbyes",
+            artist="Blue Quartet",
+            preview_url="https://example.com/audio/rainy-goodbyes.mp3",
+            created_by=self.curator,
+        )
+        avoided_sad_catalog.moods.set([self.calm, self.sad])
+
+        avoided_sad_personal = Track.objects.create(
+            title="Bittersweet Echo",
+            artist="Echo Duo",
+            preview_url="https://example.com/audio/bittersweet.mp3",
+            created_by=self.curator,
+        )
+        avoided_sad_personal.moods.set([self.calm])
+        f_sad = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=avoided_sad_personal,
+            note="Too sad right now",
+        )
+        f_sad.moods.set([self.sad])
+
+        self.client.force_login(self.listener_a)
+        resp = self.client.post(
+            reverse("music:api_queue_refill"),
+            data=json.dumps(
+                {
+                    "seed_track_id": None,
+                    "target_mood": "calm",
+                    "avoided_moods": ["sad"],
+                    "limit": 10,
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        tracks = payload["tracks"]
+        ids = [t["id"] for t in tracks]
+
+        self.assertGreaterEqual(len(tracks), 2)
+        self.assertEqual(ids[0], personal_calm.pk)
+        self.assertEqual(tracks[0]["reason"], REASON_SAVED_FEELING)
+        self.assertIn(catalog_calm.pk, ids)
+        self.assertLess(ids.index(personal_calm.pk), ids.index(catalog_calm.pk))
+        self.assertNotIn(avoided_sad_catalog.pk, ids)
+        self.assertNotIn(avoided_sad_personal.pk, ids)
+
+    def test_mood_chat_returns_autoplay_track_and_strict_playable_queue_without_breaking_clarify_or_empty(self):
+        """3. POST /music/api/mood-chat/ returns #1 autoplay_track & playable_queue when matched, and empty on clarify/unplayable."""
+        comfort_personal = Track.objects.create(
+            title="Warm Blanket",
+            artist="Soft Keys",
+            preview_url="https://example.com/audio/warm-blanket.mp3",
+            created_by=self.curator,
+        )
+        f_comfort = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=comfort_personal,
+            note="Comforting calm song after a hard day",
+        )
+        f_comfort.moods.set([self.calm])
+
+        comfort_catalog = Track.objects.create(
+            title="Evening Tea",
+            artist="LoFi Lounge",
+            preview_url="https://example.com/audio/evening-tea.mp3",
+            created_by=self.curator,
+        )
+        comfort_catalog.moods.set([self.calm])
+
+        sad_unwanted = Track.objects.create(
+            title="Crying Alone",
+            artist="Tearful Ballads",
+            preview_url="https://example.com/audio/crying-alone.mp3",
+            created_by=self.curator,
+        )
+        sad_unwanted.moods.set([self.sad])
+
+        love_unplayable_only = Track.objects.create(
+            title="Silent Serenade",
+            artist="Acoustic Poet",
+            preview_url="",
+            created_by=self.curator,
+        )
+        love_unplayable_only.moods.set([self.love])
+
+        self.client.force_login(self.listener_a)
+        chat_url = reverse("music:api_mood_chat")
+
+        # Resolved mood with playable matches returns #1 autoplay_track + remaining playable_queue
+        comfort_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "I'm sad, but don't play sad songs, give me something comforting"}),
+            content_type="application/json",
+        )
+        self.assertEqual(comfort_resp.status_code, 200)
+        comfort_data = comfort_resp.json()
+        self.assertFalse(comfort_data["needs_clarification"])
+        self.assertIsNotNone(comfort_data["autoplay_track"])
+        self.assertEqual(comfort_data["autoplay_track"]["id"], comfort_personal.pk)
+        playable_ids = [t["id"] for t in comfort_data["playable_queue"]]
+        self.assertEqual(playable_ids, [comfort_personal.pk, comfort_catalog.pk])
+        self.assertNotIn(sad_unwanted.pk, playable_ids)
+
+        # Ambiguous prompt returns needs_clarification=True with empty playable_queue (never interrupts playback)
+        clarify_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "idk play whatever"}),
+            content_type="application/json",
+        )
+        self.assertEqual(clarify_resp.status_code, 200)
+        clarify_data = clarify_resp.json()
+        self.assertTrue(clarify_data["needs_clarification"])
+        self.assertIsNone(clarify_data["autoplay_track"])
+        self.assertEqual(clarify_data["playable_queue"], [])
+
+        # Mood with only unplayable tracks returns autoplay_track=None & playable_queue=[] instead of random off-mood audio
+        unplayable_mood_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "♡ Falling in love"}),
+            content_type="application/json",
+        )
+        self.assertEqual(unplayable_mood_resp.status_code, 200)
+        unplayable_data = unplayable_mood_resp.json()
+        self.assertFalse(unplayable_data["needs_clarification"])
+        self.assertIsNone(unplayable_data["autoplay_track"])
+        self.assertEqual(unplayable_data["playable_queue"], [])
+        self.assertEqual(len(unplayable_data["recommendations"]), 1)
+        self.assertEqual(unplayable_data["recommendations"][0]["id"], love_unplayable_only.pk)
+
+    def test_mood_chat_forms_prevent_get_reload_and_populate_autoplay_on_cold_start_catalog(self):
+        """4. Dashboard & Discover mood forms enforce method='post' data-no-pjax, and untagged playable catalog tracks still populate autoplay_track."""
+        untagged_playable = Track.objects.create(
+            title="Midnight City Lights",
+            artist="Neon Synth",
+            genre="Pop",
+            preview_url="https://example.com/audio/midnight-city-lights.mp3",
+            created_by=self.curator,
+        )
+
+        self.client.force_login(self.listener_a)
+        chat_url = reverse("music:api_mood_chat")
+
+        for page_url in (reverse("dashboard:listener"), reverse("music:track_discover")):
+            html = self.client.get(page_url).content.decode("utf-8")
+            self.assertIn("data-mood-chat-form", html)
+            self.assertIn("data-no-pjax", html)
+            self.assertIn('method="post"', html)
+            self.assertIn(f'action="{chat_url}"', html)
+
+        # Quick mood chip on cold-start catalog (where playable tracks lack MoodTag M2M rows) still populates autoplay_track
+        chip_resp = self.client.post(
+            chat_url,
+            data=json.dumps({"prompt": "☀ Lift me up"}),
+            content_type="application/json",
+        )
+        self.assertEqual(chip_resp.status_code, 200)
+        chip_data = chip_resp.json()
+        self.assertFalse(chip_data["needs_clarification"])
+        self.assertIsNotNone(chip_data["autoplay_track"])
+        self.assertEqual(chip_data["autoplay_track"]["id"], untagged_playable.pk)
+        self.assertEqual(chip_data["playable_queue"][0]["id"], untagged_playable.pk)
+
+
 
 
 
