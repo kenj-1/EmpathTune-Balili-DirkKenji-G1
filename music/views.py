@@ -1496,6 +1496,19 @@ def queue_refill_api_view(request):
                 errors["seed_track_id"] = "seed_track_id must be a positive integer."
                 parsed_seed_id = None
 
+    def _clean_optional_seed_text(field_key: str, max_len: int) -> str:
+        raw_val = raw_data.get(field_key, "")
+        if raw_val is None:
+            return ""
+        if isinstance(raw_val, bool) or not isinstance(raw_val, str):
+            errors[field_key] = f"{field_key} must be a string."
+            return ""
+        return raw_val.strip()[:max_len]
+
+    cleaned_seed_title = _clean_optional_seed_text("seed_title", 200)
+    cleaned_seed_artist = _clean_optional_seed_text("seed_artist", 200)
+    cleaned_seed_genre = _clean_optional_seed_text("seed_genre", 80)
+
     cleaned_excluded_ids: list[int] = []
     if is_json:
         raw_excluded = raw_data.get("excluded_ids", [])
@@ -1564,6 +1577,36 @@ def queue_refill_api_view(request):
         else:
             cleaned_target_mood = raw_target_mood.strip().lower()[:30]
 
+    cleaned_target_moods: list[str] = []
+    if is_json:
+        raw_target_moods = raw_data.get("target_moods", [])
+        if raw_target_moods in (None, ""):
+            raw_target_moods = []
+        if isinstance(raw_target_moods, str):
+            cleaned_target_moods = [
+                part.strip().lower()[:30]
+                for part in raw_target_moods.split(",")
+                if part.strip()
+            ]
+        elif isinstance(raw_target_moods, list):
+            for slug_item in raw_target_moods[:12]:
+                if slug_item is None:
+                    continue
+                if not isinstance(slug_item, str):
+                    errors["target_moods"] = "Each target mood must be a string slug."
+                    break
+                stripped_slug = slug_item.strip().lower()[:30]
+                if stripped_slug and stripped_slug not in cleaned_target_moods:
+                    cleaned_target_moods.append(stripped_slug)
+        else:
+            errors["target_moods"] = "target_moods must be a list of mood slugs."
+    else:
+        for entry in request.POST.getlist("target_moods"):
+            for part in str(entry).split(","):
+                stripped_slug = part.strip().lower()[:30]
+                if stripped_slug and stripped_slug not in cleaned_target_moods:
+                    cleaned_target_moods.append(stripped_slug)
+
     cleaned_avoided_moods: list[str] = []
     if is_json:
         raw_avoided = raw_data.get("avoided_moods", [])
@@ -1622,9 +1665,13 @@ def queue_refill_api_view(request):
     tracks = retrieve_dynamic_queue(
         request.user,
         seed_track_id=parsed_seed_id,
+        seed_title=cleaned_seed_title,
+        seed_artist=cleaned_seed_artist,
+        seed_genre=cleaned_seed_genre,
         excluded_ids=cleaned_excluded_ids,
         existing_artists=cleaned_existing_artists,
         target_mood=cleaned_target_mood,
+        target_moods=cleaned_target_moods,
         avoided_moods=cleaned_avoided_moods,
         limit=clamped_limit,
     )
@@ -1635,6 +1682,12 @@ def queue_refill_api_view(request):
             "count": len(tracks),
             "limit": clamped_limit,
             "seed_track_id": parsed_seed_id,
+            "seed_title": cleaned_seed_title or None,
+            "seed_artist": cleaned_seed_artist or None,
+            "seed_genre": cleaned_seed_genre or None,
+            "target_mood": cleaned_target_mood or (
+                cleaned_target_moods[0] if cleaned_target_moods else None
+            ),
             "tracks": tracks,
         },
         status=200,
