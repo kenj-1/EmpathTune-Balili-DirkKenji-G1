@@ -26,6 +26,13 @@ from .services.outbox_sync import (
     enqueue_outbox_event,
     should_start_outbox_worker,
 )
+from .services.queue_retriever import (
+    REASON_NOVELTY,
+    REASON_SAVED_FEELING,
+    REASON_SIMILAR_VIBE,
+    retrieve_dynamic_queue,
+    retrieve_queue_candidates,
+)
 from .services.recommender import recommend_tracks_for_user
 
 User = get_user_model()
@@ -2172,6 +2179,385 @@ class AsyncOutboxSupabaseSyncTests(TestCase):
             )
         )
         self.assertTrue(should_start_outbox_worker(["gunicorn", "config.wsgi:application"], {}))
+
+
+class DynamicQueueRetrievalAndRefillTests(TestCase):
+    """Automated unit and API tests for dynamic queue candidate retrieval, scoring, diversity, and refill."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="dynq_curator",
+            email="dynq_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener_a = User.objects.create_user(
+            username="dynq_listener_a",
+            email="dynq_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="dynq_listener_b",
+            email="dynq_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.calm = MoodTag.objects.get(slug="calm")
+        cls.focus = MoodTag.objects.get(slug="focus")
+        cls.sad = MoodTag.objects.get(slug="sad")
+        cls.happy = MoodTag.objects.get(slug="happy")
+
+        cls.seed_track = Track.objects.create(
+            title="Seed Nocturne",
+            artist="Seed Pianist",
+            album="Midnight Keys",
+            genre="Classical",
+            preview_url="https://example.com/audio/seed-nocturne.mp3",
+            created_by=cls.curator,
+        )
+        cls.seed_track.moods.set([cls.calm])
+
+    def test_multi_source_retrieval_excludes_unplayable_excluded_ids_and_avoided_moods(self):
+        """1. Candidate retrieval excludes unplayable tracks, seed/excluded_ids, and avoided_moods without remote calls."""
+        playable_good = Track.objects.create(
+            title="Calm Rain",
+            artist="Ambient Studio",
+            preview_url="https://example.com/audio/calm-rain.mp3",
+            created_by=self.curator,
+        )
+        playable_good.moods.set([self.calm])
+
+        queued_excluded = Track.objects.create(
+            title="Already Queued",
+            artist="Queue Artist",
+            preview_url="https://example.com/audio/already-queued.mp3",
+            created_by=self.curator,
+        )
+        queued_excluded.moods.set([self.calm])
+
+        missing_preview = Track.objects.create(
+            title="Silent Entry",
+            artist="No Audio",
+            preview_url="",
+            created_by=self.curator,
+        )
+        missing_preview.moods.set([self.calm])
+
+        unsafe_scheme = Track.objects.create(
+            title="Unsafe Scheme",
+            artist="Bad URL",
+            preview_url="ftp://files.example.com/unsafe.mp3",
+            created_by=self.curator,
+        )
+
+        itunes_without_store = Track.objects.create(
+            title="Unattributed iTunes Preview",
+            artist="External Artist",
+            preview_url="https://audio-ssl.itunes.apple.com/itunes-assets/unattributed.m4a",
+            store_url="",
+            source_provider=Track.SOURCE_ITUNES,
+            external_id="unattr-9001",
+            created_by=self.curator,
+        )
+
+        avoided_catalog_track = Track.objects.create(
+            title="Heartbreak Ballad",
+            artist="Senti Singer",
+            preview_url="https://example.com/audio/heartbreak.mp3",
+            created_by=self.curator,
+        )
+        avoided_catalog_track.moods.set([self.calm, self.sad])
+
+        avoided_personal_note_track = Track.objects.create(
+            title="Hidden Grief",
+            artist="Indie Duo",
+            preview_url="https://example.com/audio/hidden-grief.mp3",
+            created_by=self.curator,
+        )
+        SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=avoided_personal_note_track,
+            note="Malungkot at heartbroken memory",
+        )
+
+        with patch("music.services.itunes.urlopen") as mock_urlopen:
+            ctx = retrieve_queue_candidates(
+                self.listener_a,
+                seed_track=self.seed_track,
+                excluded_ids=[queued_excluded.pk],
+                target_mood="calm",
+                avoided_moods=["sad"],
+            )
+            mock_urlopen.assert_not_called()
+
+        retrieved_ids = {item.track.pk for item in ctx.candidates}
+        self.assertIn(playable_good.pk, retrieved_ids)
+        self.assertNotIn(self.seed_track.pk, retrieved_ids)
+        self.assertNotIn(queued_excluded.pk, retrieved_ids)
+        self.assertNotIn(missing_preview.pk, retrieved_ids)
+        self.assertNotIn(unsafe_scheme.pk, retrieved_ids)
+        self.assertNotIn(itunes_without_store.pk, retrieved_ids)
+        self.assertNotIn(avoided_catalog_track.pk, retrieved_ids)
+        self.assertNotIn(avoided_personal_note_track.pk, retrieved_ids)
+
+    def test_personal_song_feeling_outranks_generic_catalog_and_early_skip_penalizes_rank(self):
+        """2. Personal SongFeeling outranks generic catalog matches while early_skip penalizes rank."""
+        personal_track = Track.objects.create(
+            title="Personal Sanctuary",
+            artist="Artist One",
+            preview_url="https://example.com/audio/personal.mp3",
+            created_by=self.curator,
+        )
+        personal_feeling = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=personal_track,
+            note="Helps me breathe and unwind.",
+        )
+        personal_feeling.moods.set([self.calm])
+
+        other_users_track = Track.objects.create(
+            title="Other User Feeling Only",
+            artist="Artist Two",
+            preview_url="https://example.com/audio/other-user.mp3",
+            created_by=self.curator,
+        )
+        other_feeling = SongFeeling.objects.create(
+            listener=self.listener_b,
+            track=other_users_track,
+            note="Listener B private meaning.",
+            is_favorite=True,
+        )
+        other_feeling.moods.set([self.calm])
+
+        catalog_vibe_track = Track.objects.create(
+            title="Catalog Calm Match",
+            artist="Artist Three",
+            preview_url="https://example.com/audio/catalog-calm.mp3",
+            created_by=self.curator,
+        )
+        catalog_vibe_track.moods.set([self.calm])
+
+        skipped_vibe_track = Track.objects.create(
+            title="Skipped Calm Match",
+            artist="Artist Four",
+            preview_url="https://example.com/audio/skipped-calm.mp3",
+            created_by=self.curator,
+        )
+        skipped_vibe_track.moods.set([self.calm])
+        ListeningEvent.objects.create(
+            listener=self.listener_a,
+            track=skipped_vibe_track,
+            event_type=ListeningEvent.EventType.EARLY_SKIP,
+            listened_seconds=2,
+        )
+
+        results = retrieve_dynamic_queue(
+            self.listener_a,
+            seed_track=self.seed_track,
+            limit=10,
+        )
+        by_id = {item["id"]: item for item in results}
+        ordered_ids = [item["id"] for item in results]
+
+        self.assertEqual(ordered_ids[0], personal_track.pk)
+        self.assertEqual(by_id[personal_track.pk]["reason"], REASON_SAVED_FEELING)
+        self.assertEqual(by_id[catalog_vibe_track.pk]["reason"], REASON_SIMILAR_VIBE)
+        self.assertEqual(by_id[other_users_track.pk]["reason"], REASON_NOVELTY)
+
+        # Personal meaning > catalog mood match > unplayed generic track > early-skipped track
+        self.assertGreater(by_id[personal_track.pk]["score"], by_id[catalog_vibe_track.pk]["score"])
+        self.assertGreater(by_id[catalog_vibe_track.pk]["score"], by_id[other_users_track.pk]["score"])
+        self.assertGreater(by_id[other_users_track.pk]["score"], by_id[skipped_vibe_track.pk]["score"])
+        self.assertLess(
+            ordered_ids.index(personal_track.pk),
+            ordered_ids.index(catalog_vibe_track.pk),
+        )
+        self.assertLess(
+            ordered_ids.index(catalog_vibe_track.pk),
+            ordered_ids.index(skipped_vibe_track.pk),
+        )
+
+    def test_artist_diversity_prevents_more_than_two_consecutive_tracks_when_alternatives_exist(self):
+        """3. Greedy diversity re-ranking caps consecutive same-artist runs at <= 2 when alternatives exist."""
+        dominant_tracks = []
+        for idx in range(4):
+            t = Track.objects.create(
+                title=f"Laufey Song {idx + 1}",
+                artist="Laufey",
+                preview_url=f"https://example.com/audio/laufey-{idx + 1}.mp3",
+                created_by=self.curator,
+            )
+            t.moods.set([self.calm])
+            f = SongFeeling.objects.create(
+                listener=self.listener_a,
+                track=t,
+                note=f"Saved feeling {idx + 1}",
+            )
+            f.moods.set([self.calm])
+            dominant_tracks.append(t)
+
+        alt_one = Track.objects.create(
+            title="Alt Artist One",
+            artist="Cup of Joe",
+            preview_url="https://example.com/audio/coj-1.mp3",
+            created_by=self.curator,
+        )
+        alt_one.moods.set([self.calm])
+
+        alt_two = Track.objects.create(
+            title="Alt Artist Two",
+            artist="Up Dharma Down",
+            preview_url="https://example.com/audio/udd-1.mp3",
+            created_by=self.curator,
+        )
+        alt_two.moods.set([self.calm])
+
+        batch = retrieve_dynamic_queue(
+            self.listener_a,
+            seed_track=self.seed_track,
+            limit=6,
+        )
+        artists = [item["artist"] for item in batch]
+        self.assertEqual(len(artists), 6)
+
+        max_consecutive = 0
+        current_run = 0
+        prev_artist = None
+        for art in artists:
+            if art == prev_artist:
+                current_run += 1
+            else:
+                current_run = 1
+                prev_artist = art
+            max_consecutive = max(max_consecutive, current_run)
+
+        self.assertLessEqual(max_consecutive, 2)
+
+        # Also respects existing_artists tail at the end of the current Up Next queue
+        tail_continued = retrieve_dynamic_queue(
+            self.listener_a,
+            seed_track=self.seed_track,
+            existing_artists=["Laufey", "Laufey"],
+            limit=4,
+        )
+        self.assertTrue(tail_continued)
+        self.assertNotEqual(tail_continued[0]["artist"], "Laufey")
+
+    def test_queue_refill_endpoint_enforces_auth_csrf_and_returns_valid_auto_tracks(self):
+        """4. POST /music/api/queue/refill/ enforces login & CSRF, clamps limit, and returns valid JSON tracks."""
+        refill_url = reverse("music:api_queue_refill")
+        self.assertEqual(refill_url, "/music/api/queue/refill/")
+
+        track_one = Track.objects.create(
+            title="Refill Track Alpha",
+            artist="Alpha Band",
+            album="Alpha LP",
+            preview_url="https://example.com/audio/alpha.mp3",
+            artwork_url="https://example.com/art/alpha.jpg",
+            duration_seconds=30,
+            created_by=self.curator,
+        )
+        track_one.moods.set([self.calm, self.focus])
+        feeling = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=track_one,
+            note="Deep study calm",
+            is_favorite=True,
+        )
+        feeling.moods.set([self.calm])
+
+        track_two = Track.objects.create(
+            title="Refill Track Beta",
+            artist="Beta Artist",
+            preview_url="https://audio-ssl.itunes.apple.com/itunes-assets/beta.m4a",
+            store_url="https://music.apple.com/ph/album/beta/100?i=101",
+            source_provider=Track.SOURCE_ITUNES,
+            external_id="beta-101",
+            created_by=self.curator,
+        )
+        track_two.moods.set([self.calm])
+
+        # Unauthenticated POST redirects to login
+        anon_resp = self.client.post(
+            refill_url,
+            data=json.dumps({"seed_track_id": self.seed_track.pk}),
+            content_type="application/json",
+        )
+        self.assertEqual(anon_resp.status_code, 302)
+
+        # CSRF enforcement check
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.listener_a)
+        csrf_blocked = csrf_client.post(
+            refill_url,
+            data=json.dumps({"seed_track_id": self.seed_track.pk}),
+            content_type="application/json",
+        )
+        self.assertEqual(csrf_blocked.status_code, 403)
+
+        self.client.force_login(self.listener_a)
+
+        # GET rejected with 405
+        self.assertEqual(self.client.get(refill_url).status_code, 405)
+
+        # Malformed JSON rejected with 400
+        bad_json = self.client.post(
+            refill_url,
+            data="not-json",
+            content_type="application/json",
+        )
+        self.assertEqual(bad_json.status_code, 400)
+
+        # Valid POST clamps limit (99 -> 25) and returns serialized auto-queue tracks
+        ok_resp = self.client.post(
+            refill_url,
+            data=json.dumps(
+                {
+                    "seed_track_id": self.seed_track.pk,
+                    "excluded_ids": [self.seed_track.pk],
+                    "existing_artists": ["Seed Pianist"],
+                    "target_mood": "calm",
+                    "avoided_moods": ["sad"],
+                    "limit": 99,
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(ok_resp.status_code, 200)
+        payload = ok_resp.json()
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["limit"], 25)
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual(len(payload["tracks"]), 2)
+
+        first = payload["tracks"][0]
+        self.assertEqual(first["id"], track_one.pk)
+        for required_key in (
+            "id",
+            "title",
+            "artist",
+            "album",
+            "preview_url",
+            "artwork_url",
+            "duration_seconds",
+            "source_provider",
+            "store_url",
+            "moods",
+            "reason",
+            "score",
+            "is_auto",
+        ):
+            self.assertIn(required_key, first)
+        self.assertTrue(first["is_auto"])
+        self.assertEqual(first["reason"], REASON_SAVED_FEELING)
+        self.assertCountEqual(first["moods"], ["calm", "focus"])
+
+        # Verify Up Next drawer template exposes the refill endpoint URL & status region
+        discover_html = self.client.get(reverse("music:track_discover")).content.decode("utf-8")
+        self.assertIn(f'data-queue-refill-url="{refill_url}"', discover_html)
+        self.assertIn('id="empath-queue-refill-status"', discover_html)
 
 
 
