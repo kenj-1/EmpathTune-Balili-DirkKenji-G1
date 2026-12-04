@@ -13,6 +13,7 @@ from .views import (
     listening_event_api_view,
     mood_chat_api_view,
     music_search_api_view,
+    queue_refill_api_view,
     sync_status_api_view,
     track_checkin_status_api_view,
     track_import_api_view,
@@ -57,5 +58,6 @@ urlpatterns = [
         name="api_track_toggle_favorite",
     ),
     path("api/mood-chat/", mood_chat_api_view, name="api_mood_chat"),
+    path("api/queue/refill/", queue_refill_api_view, name="api_queue_refill"),
     path("api/sync-status/", sync_status_api_view, name="api_sync_status"),
 ]
