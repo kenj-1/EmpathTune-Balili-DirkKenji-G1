@@ -10,7 +10,14 @@
         <span class="text-muted small">Your words set the tone.</span>
     </div>
 
-    <form data-mood-chat-form class="mb-2" novalidate>
+    <form
+        data-mood-chat-form
+        data-no-pjax
+        method="post"
+        action="{% url 'music:api_mood_chat' %}"
+        class="mb-2"
+        novalidate
+    >
         {% csrf_token %}
         <div class="mb-3">
             <label for="mood-chat-textarea" class="visually-hidden">Describe how you are feeling</label>

@@ -1238,18 +1238,13 @@ def _build_strict_mood_playable_queue(
         return []
 
     target_set = set(normalized_targets)
-    matched_rec_explanations: dict[int, str] = {}
+    playable_rec_reasons: dict[int, str] = {}
     if recommendations:
         for rec in recommendations:
             rec_id = rec.get("id")
-            explanation = str(rec.get("explanation") or "").strip()
-            if (
-                rec_id
-                and rec.get("preview_url")
-                and explanation
-                and explanation != "Available in your EmpathTune catalog"
-            ):
-                matched_rec_explanations[int(rec_id)] = explanation
+            if rec_id and rec.get("preview_url"):
+                explanation = str(rec.get("explanation") or "").strip()
+                playable_rec_reasons[int(rec_id)] = explanation
 
     ctx = retrieve_queue_candidates(
         user,
@@ -1271,7 +1266,7 @@ def _build_strict_mood_playable_queue(
                 | item.candidate.note_mood_slugs
             )
         )
-        or (item.candidate.track.pk in matched_rec_explanations)
+        or (item.candidate.track.pk in playable_rec_reasons)
     ]
     if not mood_matched:
         return []

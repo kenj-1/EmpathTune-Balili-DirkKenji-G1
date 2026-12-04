@@ -168,7 +168,9 @@
                     btn.type = "button";
                     btn.className = "empath-chip";
                     btn.textContent = choice.label || choice.prompt || "Try this vibe";
-                    btn.addEventListener("click", function () {
+                    btn.addEventListener("click", function (ev) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
                         var promptVal = choice.prompt || choice.label || "";
                         if (input) {
                             input.value = promptVal;
@@ -404,6 +406,13 @@
             lastSubmittedPrompt = promptText;
             var seq = ++requestSeq;
 
+            if (
+                window.EmpathPlayer &&
+                typeof window.EmpathPlayer.unlockAudioGesture === "function"
+            ) {
+                window.EmpathPlayer.unlockAudioGesture();
+            }
+
             if (submitBtn) {
                 submitBtn.disabled = true;
                 submitBtn.textContent = "Tuning...";
@@ -459,9 +468,17 @@
                     var recs = Array.isArray(payload.recommendations)
                         ? payload.recommendations
                         : [];
-                    var playableQueue = Array.isArray(payload.playable_queue)
-                        ? payload.playable_queue.filter(isPlayableItem)
-                        : recs.filter(isPlayableItem);
+                    var playableQueue =
+                        Array.isArray(payload.playable_queue) && payload.playable_queue.length
+                            ? payload.playable_queue.filter(isPlayableItem)
+                            : recs.filter(isPlayableItem);
+                    var explicitAutoplay =
+                        payload.autoplay_track && isPlayableItem(payload.autoplay_track)
+                            ? payload.autoplay_track
+                            : playableQueue[0] || null;
+                    if (!playableQueue.length && explicitAutoplay) {
+                        playableQueue = [explicitAutoplay];
+                    }
                     currentPlayableMoodQueue = playableQueue;
                     renderRecommendations(recs);
 
@@ -500,6 +517,7 @@
                         typeof window.EmpathPlayer.applyMoodSession === "function"
                     ) {
                         var applied = window.EmpathPlayer.applyMoodSession({
+                            autoplayTrack: explicitAutoplay,
                             tracks: playableQueue,
                             targetMood: primaryMood,
                             avoidedMoods: avoidedMoods,
@@ -524,7 +542,17 @@
                         window.EmpathPlayer &&
                         typeof window.EmpathPlayer.playTrack === "function"
                     ) {
-                        window.EmpathPlayer.playTrack(toPlayerTrack(playableQueue[0]));
+                        window.EmpathPlayer.playTrack(
+                            toPlayerTrack(explicitAutoplay || playableQueue[0])
+                        );
+                        if (typeof window.EmpathPlayer.enqueueTrack === "function") {
+                            for (var qIdx = 1; qIdx < playableQueue.length; qIdx += 1) {
+                                window.EmpathPlayer.enqueueTrack(
+                                    toPlayerTrack(playableQueue[qIdx]),
+                                    { next: false }
+                                );
+                            }
+                        }
                     }
                 })
                 .catch(function () {
@@ -591,12 +619,25 @@
         if (form) {
             form.addEventListener("submit", function (ev) {
                 ev.preventDefault();
+                ev.stopPropagation();
                 submitMoodPrompt(input ? input.value : "");
             });
         }
 
+        if (input) {
+            input.addEventListener("keydown", function (ev) {
+                if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    submitMoodPrompt(input.value || "");
+                }
+            });
+        }
+
         for (var cIdx = 0; cIdx < chips.length; cIdx += 1) {
-            chips[cIdx].addEventListener("click", function () {
+            chips[cIdx].addEventListener("click", function (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
                 var chipPrompt = this.getAttribute("data-mood-chip") || "";
                 if (input) {
                     input.value = chipPrompt;
@@ -681,20 +722,63 @@
                 }
             });
         }
+        widget._empathMoodController = {
+            submitFromForm: function () {
+                submitMoodPrompt(input ? input.value : "");
+            },
+            submitPrompt: submitMoodPrompt,
+        };
+    }
+
+    function ensureMoodWidgetBound(widget) {
+        if (!widget) {
+            return null;
+        }
+        if (widget._empathMoodController) {
+            return widget._empathMoodController;
+        }
+        widget.setAttribute("data-mood-chat-bound", "1");
+        initMoodChatWidget(widget);
+        return widget._empathMoodController || null;
     }
 
     function initAllMoodChatWidgets() {
         var widgets = document.querySelectorAll("[data-mood-chat-widget]");
         for (var i = 0; i < widgets.length; i += 1) {
-            var widget = widgets[i];
-            if (widget.getAttribute("data-mood-chat-bound") === "1") {
-                continue;
-            }
-            widget.setAttribute("data-mood-chat-bound", "1");
-            initMoodChatWidget(widget);
+            ensureMoodWidgetBound(widgets[i]);
         }
     }
 
-    initAllMoodChatWidgets();
+    // Capture-phase fallback guarantees [data-mood-chat-form] can never trigger a native GET reload
+    document.addEventListener(
+        "submit",
+        function (ev) {
+            var targetForm = ev.target;
+            if (
+                !targetForm ||
+                targetForm.tagName !== "FORM" ||
+                !targetForm.hasAttribute("data-mood-chat-form")
+            ) {
+                return;
+            }
+            var widget = targetForm.closest("[data-mood-chat-widget]");
+            if (widget && !widget._empathMoodController) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                var ctrl = ensureMoodWidgetBound(widget);
+                if (ctrl && typeof ctrl.submitFromForm === "function") {
+                    ctrl.submitFromForm();
+                }
+            }
+        },
+        true
+    );
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initAllMoodChatWidgets);
+    } else {
+        initAllMoodChatWidgets();
+    }
     document.addEventListener("empathtune:page-loaded", initAllMoodChatWidgets);
+    document.addEventListener("empath:page-loaded", initAllMoodChatWidgets);
 })();
