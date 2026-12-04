@@ -11,6 +11,23 @@ MAX_CANDIDATE_POOL = 200
 DEFAULT_BATCH_SIZE = 15
 RECENT_LISTENING_WINDOW = 50
 
+# Deterministic Heuristic Scoring Weights & Diversity Guards
+WEIGHT_PERSONAL_FEELING = 100
+WEIGHT_SEED_MOOD_OVERLAP = 35
+WEIGHT_SAME_ARTIST_OR_ALBUM = 20
+WEIGHT_POSITIVE_BEHAVIOR = 12
+WEIGHT_UNPLAYED_NOVELTY = 8
+PENALTY_EARLY_SKIP = -40
+PENALTY_ARTIST_REPEAT = -15
+MAX_CONSECUTIVE_SAME_ARTIST = 2
+
+REASON_SAVED_FEELING = "Matches your saved feeling"
+REASON_FAVORITE = "One of your favorites"
+REASON_SIMILAR_VIBE = "Similar vibe to current track"
+REASON_SAME_ARTIST = "More from this artist"
+REASON_NOVELTY = "Fresh catalog discovery"
+REASON_REPLAYED = "Played & replayed by you"
+
 POOL_PERSONAL_MEANING = "personal_meaning"
 POOL_SEED_CONTEXT = "seed_context"
 POOL_EXPLORATION = "exploration"
@@ -345,3 +362,361 @@ def retrieve_queue_candidates(
         excluded_track_ids=hard_excluded_ids,
         recent_interacted_track_ids=recent_interacted_ids,
     )
+
+
+@dataclass
+class ScoredQueueCandidate:
+    """ Candidate annotated with multi-signal base score, artist key, and reason label. """
+
+    candidate: QueueCandidate
+    base_score: int
+    artist_key: str
+    reason: str
+    has_personal_match: bool = False
+
+
+def _normalize_artist_key(raw_artist: Any) -> str:
+    if not isinstance(raw_artist, str):
+        return ""
+    return " ".join(raw_artist.strip().lower().split())
+
+
+def _normalize_album_key(raw_album: Any) -> str:
+    if not isinstance(raw_album, str):
+        return ""
+    return " ".join(raw_album.strip().lower().split())
+
+
+def score_queue_candidates(
+    user: Any,
+    context: CandidateRetrievalContext,
+) -> list[ScoredQueueCandidate]:
+    """
+    Deterministically score retrieved `QueueCandidate` items across personal meanings,
+    seed/mood overlap, artist/album continuity, behavioral history, novelty, and skips.
+    """
+    if not context.candidates:
+        return []
+
+    is_authenticated_user = bool(user is not None and getattr(user, "is_authenticated", False))
+    candidate_ids = [c.track.pk for c in context.candidates if c.track.pk]
+    events_by_track: dict[int, list[str]] = {}
+
+    if is_authenticated_user and candidate_ids:
+        relevant_events = (
+            ListeningEvent.objects.filter(
+                listener=user,
+                track_id__in=candidate_ids,
+                event_type__in=[
+                    ListeningEvent.EventType.COMPLETION,
+                    ListeningEvent.EventType.REPLAY,
+                    ListeningEvent.EventType.EARLY_SKIP,
+                ],
+            )
+            .order_by("-created_at", "-id")
+            .values_list("track_id", "event_type")
+        )
+        for track_id, event_type in relevant_events:
+            events_by_track.setdefault(track_id, []).append(event_type)
+
+    active_mood_set = set(context.target_mood_slugs) | context.seed_mood_slugs
+    seed_artist_key = (
+        _normalize_artist_key(context.seed_track.artist)
+        if context.seed_track is not None
+        else ""
+    )
+    seed_album_key = (
+        _normalize_album_key(context.seed_track.album)
+        if context.seed_track is not None
+        else ""
+    )
+
+    scored: list[ScoredQueueCandidate] = []
+    for item in context.candidates:
+        track = item.track
+        feeling = item.feeling
+        score = 0
+
+        # 1. Personal Song Meaning (`SongFeeling` match): +100
+        has_personal_match = False
+        if feeling is not None:
+            combined_personal_slugs = (
+                item.feeling_mood_slugs
+                | item.note_mood_slugs
+                | item.catalog_mood_slugs
+            )
+            has_explicit_personal_moods = bool(
+                item.feeling_mood_slugs or item.note_mood_slugs
+            )
+            if (
+                not active_mood_set
+                or bool(active_mood_set & combined_personal_slugs)
+                or not has_explicit_personal_moods
+            ):
+                has_personal_match = True
+                score += WEIGHT_PERSONAL_FEELING
+
+        # 2. Seed Mood / Tag Overlap: +35
+        has_mood_overlap = bool(
+            active_mood_set
+            and (
+                active_mood_set
+                & (
+                    item.catalog_mood_slugs
+                    | item.feeling_mood_slugs
+                    | item.note_mood_slugs
+                )
+            )
+        )
+        if has_mood_overlap:
+            score += WEIGHT_SEED_MOOD_OVERLAP
+
+        # 3. Same Artist / Album Continuity with Seed: +20
+        cand_artist_key = _normalize_artist_key(track.artist)
+        cand_album_key = _normalize_album_key(track.album)
+        has_seed_continuity = bool(
+            (seed_artist_key and cand_artist_key == seed_artist_key)
+            or (seed_album_key and cand_album_key == seed_album_key)
+        )
+        if has_seed_continuity:
+            score += WEIGHT_SAME_ARTIST_OR_ALBUM
+
+        # 4. Positive Behavioral History (`completion` / `replay` or `is_favorite=True`): +12
+        track_events = events_by_track.get(track.pk, [])
+        is_favorite = bool(feeling and feeling.is_favorite)
+        has_completion_or_replay = any(
+            ev in (ListeningEvent.EventType.COMPLETION, ListeningEvent.EventType.REPLAY)
+            for ev in track_events
+        )
+        if is_favorite or has_completion_or_replay:
+            score += WEIGHT_POSITIVE_BEHAVIOR
+
+        # 5. Unplayed Catalog Novelty Bonus: +8
+        is_novel = item.is_unplayed_novelty and (track.pk not in events_by_track)
+        if is_novel:
+            score += WEIGHT_UNPLAYED_NOVELTY
+
+        # 6. Recent / Early-Skip Penalty (`early_skip` in `ListeningEvent`): -40
+        has_recent_early_skip = bool(
+            track_events and track_events[0] == ListeningEvent.EventType.EARLY_SKIP
+        )
+        if has_recent_early_skip:
+            score += PENALTY_EARLY_SKIP
+
+        # Concise, transparent reason badge copy
+        has_saved_reflection = bool(
+            feeling
+            and (item.feeling_mood_slugs or (feeling.note and feeling.note.strip()))
+        )
+        if has_personal_match and is_favorite and not has_saved_reflection:
+            reason = REASON_FAVORITE
+        elif has_personal_match:
+            reason = REASON_SAVED_FEELING
+        elif is_favorite:
+            reason = REASON_FAVORITE
+        elif has_mood_overlap:
+            reason = REASON_SIMILAR_VIBE
+        elif has_seed_continuity:
+            reason = REASON_SAME_ARTIST
+        elif has_completion_or_replay:
+            reason = REASON_REPLAYED
+        else:
+            reason = REASON_NOVELTY
+
+        scored.append(
+            ScoredQueueCandidate(
+                candidate=item,
+                base_score=score,
+                artist_key=cand_artist_key,
+                reason=reason,
+                has_personal_match=has_personal_match,
+            )
+        )
+
+    scored.sort(
+        key=lambda s: (
+            s.base_score,
+            1 if s.has_personal_match else 0,
+            s.candidate.track.pk or 0,
+        ),
+        reverse=True,
+    )
+    return scored
+
+
+def select_diverse_queue_tracks(
+    scored_candidates: list[ScoredQueueCandidate],
+    *,
+    limit: int = DEFAULT_BATCH_SIZE,
+    existing_artists: Iterable[Any] | None = None,
+    seed_track: Track | None = None,
+) -> list[tuple[ScoredQueueCandidate, int]]:
+    """
+    Greedy diversity re-ranker selecting up to `limit` tracks:
+    - Applies `-15` (`PENALTY_ARTIST_REPEAT`) per already-selected track by the same artist in the batch.
+    - Prevents >2 (`MAX_CONSECUTIVE_SAME_ARTIST`) consecutive tracks by the same artist whenever
+      alternative artists exist in the remaining pool.
+    """
+    try:
+        clamped_limit = max(1, min(50, int(limit or DEFAULT_BATCH_SIZE)))
+    except (TypeError, ValueError):
+        clamped_limit = DEFAULT_BATCH_SIZE
+
+    if not scored_candidates:
+        return []
+
+    normalized_tail: list[str] = []
+    if existing_artists:
+        for raw_artist in existing_artists:
+            key = _normalize_artist_key(raw_artist)
+            if key:
+                normalized_tail.append(key)
+
+    if normalized_tail:
+        trailing_artists = normalized_tail[-MAX_CONSECUTIVE_SAME_ARTIST:]
+    elif seed_track is not None and _normalize_artist_key(seed_track.artist):
+        trailing_artists = [_normalize_artist_key(seed_track.artist)]
+    else:
+        trailing_artists = []
+
+    remaining = list(scored_candidates)
+    batch_artist_counts: dict[str, int] = {}
+    selected: list[tuple[ScoredQueueCandidate, int]] = []
+
+    while remaining and len(selected) < clamped_limit:
+        blocked_artist: str | None = None
+        if (
+            len(trailing_artists) >= MAX_CONSECUTIVE_SAME_ARTIST
+            and trailing_artists[-1]
+            and all(
+                art == trailing_artists[-1]
+                for art in trailing_artists[-MAX_CONSECUTIVE_SAME_ARTIST:]
+            )
+        ):
+            blocked_artist = trailing_artists[-1]
+
+        has_alternative = bool(
+            blocked_artist
+            and any(item.artist_key != blocked_artist for item in remaining)
+        )
+
+        best_index = -1
+        best_sort_key: tuple[int, int, int, int] | None = None
+        best_effective_score = 0
+
+        for idx, item in enumerate(remaining):
+            if has_alternative and item.artist_key == blocked_artist:
+                continue
+
+            prior_count = (
+                batch_artist_counts.get(item.artist_key, 0)
+                if item.artist_key
+                else 0
+            )
+            effective_score = item.base_score + (PENALTY_ARTIST_REPEAT * prior_count)
+            sort_key = (
+                effective_score,
+                item.base_score,
+                1 if item.has_personal_match else 0,
+                item.candidate.track.pk or 0,
+            )
+            if best_sort_key is None or sort_key > best_sort_key:
+                best_sort_key = sort_key
+                best_index = idx
+                best_effective_score = effective_score
+
+        chosen = remaining.pop(best_index)
+        selected.append((chosen, best_effective_score))
+
+        if chosen.artist_key:
+            batch_artist_counts[chosen.artist_key] = (
+                batch_artist_counts.get(chosen.artist_key, 0) + 1
+            )
+        trailing_artists = (trailing_artists + [chosen.artist_key])[
+            -MAX_CONSECUTIVE_SAME_ARTIST:
+        ]
+
+    return selected
+
+
+def serialize_queue_track(
+    track: Track,
+    *,
+    reason: str,
+    score: int,
+) -> dict[str, Any]:
+    """Serialize an eligible `Track` into the dynamic queue refill JSON contract."""
+    return {
+        "id": track.pk,
+        "external_id": track.external_id,
+        "title": track.title,
+        "artist": track.artist,
+        "album": track.album,
+        "genre": track.genre,
+        "preview_url": track.safe_preview_url,
+        "artwork_url": track.safe_artwork_url,
+        "duration_seconds": track.duration_seconds,
+        "source_provider": track.source_provider,
+        "store_url": track.safe_store_url,
+        "attribution": track.provider_attribution,
+        "moods": [m.slug for m in track.moods.all()],
+        "reason": reason,
+        "score": score,
+        "is_auto": True,
+    }
+
+
+def retrieve_dynamic_queue(
+    user: Any,
+    *,
+    seed_track: Track | None = None,
+    seed_track_id: int | None = None,
+    excluded_ids: Iterable[Any] | None = None,
+    existing_artists: Iterable[Any] | None = None,
+    target_mood: str | None = None,
+    target_moods: Iterable[str] | None = None,
+    avoided_moods: Iterable[str] | None = None,
+    limit: int = DEFAULT_BATCH_SIZE,
+    max_pool_size: int = MAX_CANDIDATE_POOL,
+) -> list[dict[str, Any]]:
+    """
+    End-to-end dynamic queue retrieval pipeline:
+    1. Multi-source bounded candidate retrieval & eligibility filtering (`<= 200` candidates).
+    2. Multi-signal deterministic scoring (`SongFeeling`, mood overlap, seed continuity,
+       behavioral history, novelty, and skip penalties).
+    3. Greedy artist-diversity re-ranking (`-15` repeat penalty, `<= 2` consecutive per artist).
+    """
+    try:
+        clamped_limit = max(1, min(50, int(limit or DEFAULT_BATCH_SIZE)))
+    except (TypeError, ValueError):
+        clamped_limit = DEFAULT_BATCH_SIZE
+
+    context = retrieve_queue_candidates(
+        user,
+        seed_track=seed_track,
+        seed_track_id=seed_track_id,
+        excluded_ids=excluded_ids,
+        target_mood=target_mood,
+        target_moods=target_moods,
+        avoided_moods=avoided_moods,
+        max_pool_size=max_pool_size,
+    )
+    if not context.candidates:
+        return []
+
+    scored_candidates = score_queue_candidates(user, context)
+    diversified = select_diverse_queue_tracks(
+        scored_candidates,
+        limit=clamped_limit,
+        existing_artists=existing_artists,
+        seed_track=context.seed_track,
+    )
+    return [
+        serialize_queue_track(
+            scored_item.candidate.track,
+            reason=scored_item.reason,
+            score=effective_score,
+        )
+        for scored_item, effective_score in diversified
+    ]
+
