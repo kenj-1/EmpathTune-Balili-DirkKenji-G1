@@ -332,6 +332,7 @@
                         <span class="small fw-semibold text-light">Queued tracks</span>
                         <span id="empath-queue-summary" class="small text-muted">0 queued</span>
                     </div>
+                    <div id="empath-queue-refill-status" class="empath-queue-refill-status" role="status" aria-live="polite" hidden></div>
                 </div>
             </div>
         </div>
@@ -455,6 +456,7 @@
         aria-label="Music preview player"
         data-events-url="{% url 'music:api_listening_events' %}"
         data-import-url="{% url 'music:api_track_import' %}"
+        data-queue-refill-url="{% url 'music:api_queue_refill' %}"
         data-checkin-status-template="{% url 'music:api_track_checkin_status' 0 %}"
         data-quick-feeling-template="{% url 'music:api_track_quick_feeling' 0 %}"
         data-csrf-token="{{ csrf_token }}"

@@ -949,3 +949,51 @@
 
 
 
+---
+
+## Entry 24 — Spotify-Style Dynamic Queue Retrieval & Auto-Refill Engine
+
+- **Date:** 2026-12-05
+- **Branch:** `feature/dynamic-queue-retrieval` (branched from `develop` at `ea36662`)
+- **Status Transition:** `Planned` -> `In progress` -> `Complete`
+- **Commit History on `feature/dynamic-queue-retrieval`:**
+  1. `712665a` — `feat(queue): add multi-source candidate retrieval and eligibility filters`
+  2. `1203aa4` — `feat(queue): implement weighted multi-signal scoring, artist diversity, and reason labels`
+  3. `bf03c79` — `feat(api): add dynamic queue refill endpoint with deduplication and diversity context`
+  4. `dd1fdd2` — `feat(ui): wire dynamic queue refill and reason badges into Up Next drawer`
+  5. *(Unstaged for Commit 5)* — `test(queue): add unit tests and AI work log entry for dynamic queue retrieval`
+
+### Deliverables Implemented
+1. **Multi-Source Candidate Retrieval & Licensing Eligibility (`music/services/queue_retriever.py`):**
+   - Implemented `retrieve_queue_candidates(...)` (`MAX_CANDIDATE_POOL = 200`, `DEFAULT_BATCH_SIZE = 15`) over local playable catalog `Track` records (`select_related("created_by").prefetch_related("moods")`) with zero background remote iTunes API calls and zero demo-audio substitution.
+   - Combined three bounded pools: **Personal Meaning Pool** (`request.user` `SongFeeling` matches), **Seed & Session Context Pool** (shared `MoodTag`s, artist, or genre with `seed_track` / `target_mood`), and **Exploration / Novelty Pool** (playable tracks not recently played or skipped by `request.user`, plus bounded small-catalog fallback).
+   - Enforced `is_track_playable_for_queue(...)`, `seed_track_id` & `excluded_ids` deduplication, and `avoided_moods` exclusion across catalog tags, personal tags, and `SongFeeling.note` keywords.
+2. **Weighted Multi-Signal Scoring, Greedy Artist Diversity & Reason Labels (`music/services/queue_retriever.py`):**
+   - Implemented `score_queue_candidates(...)`, `select_diverse_queue_tracks(...)`, `serialize_queue_track(...)`, and `retrieve_dynamic_queue(...)` with deterministic weights: `+100` personal `SongFeeling` match, `+35` seed/mood overlap, `+20` same artist/album continuity, `+12` positive behavioral history (`completion`/`replay` or `is_favorite=True`), `+8` unplayed novelty bonus, and `-40` recent `early_skip` penalty.
+   - Added greedy diversity re-ranking (`-15` per already-selected track by the same artist in the batch and `<= 2` consecutive same-artist tracks when alternatives exist, honoring `existing_artists` tail continuity) and human-readable `reason` badges (`"Matches your saved feeling"`, `"One of your favorites"`, `"Similar vibe to current track"`, `"More from this artist"`, `"Played & replayed by you"`, `"Fresh catalog discovery"`).
+3. **Authenticated Dynamic Queue Refill API (`music/views.py`, `music/urls.py`):**
+   - Added `@login_required` `@require_POST` CSRF-protected `POST /music/api/queue/refill/` (`music:api_queue_refill`) validating `seed_track_id`, `excluded_ids`, `existing_artists`, `target_mood`, `avoided_moods`, and `limit` (clamped `1..25`, default `12`), returning serialized playable `Track` payloads with `is_auto: true`.
+4. **Up Next Drawer Auto-Refill, Manual Queue Priority & Reason Pills (`static/js/player.js`, `templates/base.html`, `static/css/player.css`):**
+   - Wired single-flight `maybeRefillQueue(...)` when `Autoplay queued tracks` is active and upcoming tracks drop below `3` (or when playing a seed track while the auto-queue is empty), appending auto tracks strictly *after* manual `Play Next` / `+ Queue` entries and pausing auto-refill on `Clear` until a new track is played or autoplay is re-enabled.
+   - Styled `.empath-queue-reason-pill`, `.empath-queue-item.is-auto-queued`, and `#empath-queue-refill-status` in Midnight Indigo without altering `↑`/`↓` reorder or `×` remove controls.
+5. **Automated Test Suite (`music/tests.py`):**
+   - Added `DynamicQueueRetrievalAndRefillTests` (`4` `TestCase` methods) verifying eligibility/deduplication/`avoided_moods` filtering with zero remote HTTP calls, `SongFeeling` priority & `early_skip` rank penalty, `<= 2` consecutive same-artist diversity, and `/music/api/queue/refill/` authentication, CSRF, clamping, and JSON contract.
+
+### Changed & Created Files Across Branch (`feature/dynamic-queue-retrieval`)
+- `music/services/queue_retriever.py` (new — Commits 1 & 2)
+- `music/views.py` (Commit 3)
+- `music/urls.py` (Commit 3)
+- `static/js/player.js` (Commit 4)
+- `templates/base.html` (Commit 4)
+- `static/css/player.css` (Commit 4)
+- `music/tests.py` (Commit 5 — unstaged for manual commit)
+- `docs/ai-work-log.md` (Commit 5 — unstaged for manual commit)
+
+### Verification & Manual Commit Commands (Commit 5)
+- `node --check static/js/player.js`: Exited `0`.
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected` (zero database migrations required).
+- `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and `db.sqlite3` cleaned up afterward): **`Ran 60 tests in 19.612s — OK`** (`40` in `music.tests` + `3` in `dashboard.tests` + `2` in `accounts.tests` + `15` in `config.tests`; `db.sqlite3` absent).
+- Explicit manual staging & commit commands:
+  - `git add music/tests.py docs/ai-work-log.md`
+  - `git commit -m "test(queue): add unit tests and AI work log entry for dynamic queue retrieval"`
