@@ -475,6 +475,39 @@ body.has-empath-player {
     min-width: 0;
 }
 
+.empath-queue-item.is-auto-queued {
+    border-color: rgba(129, 140, 248, 0.22);
+    background: linear-gradient(90deg, rgba(99, 102, 241, 0.06) 0%, rgba(16, 21, 34, 0.96) 100%);
+}
+
+.empath-queue-reason-pill {
+    display: inline-block;
+    max-width: 100%;
+    margin-top: 0.2rem;
+    padding: 0.08rem 0.48rem;
+    border-radius: 9999px;
+    font-size: 0.66rem;
+    font-weight: 500;
+    line-height: 1.3;
+    color: #c7d2fe;
+    background-color: rgba(99, 102, 241, 0.14);
+    border: 1px solid rgba(129, 140, 248, 0.26);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+.empath-queue-refill-status {
+    font-size: 0.7rem;
+    line-height: 1.3;
+    color: #a5b4fc;
+}
+
+.empath-queue-refill-status[hidden] {
+    display: none !important;
+}
+
 .empath-queue-item__main {
     display: flex;
     align-items: center;

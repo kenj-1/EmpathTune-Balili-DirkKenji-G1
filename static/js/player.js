@@ -7,6 +7,9 @@
     var ITUNES_ATTRIBUTION = "Preview provided by Apple Music / iTunes";
     var MAX_QUEUE_ITEMS = 50;
     var MAX_HISTORY_ITEMS = 25;
+    var AUTO_REFILL_THRESHOLD = 3;
+    var AUTO_REFILL_BATCH_LIMIT = 12;
+    var REFILL_ERROR_COOLDOWN_MS = 5000;
     var CHECKIN_LISTEN_THRESHOLD_SEC = 10;
     var CHECKIN_GLOBAL_COOLDOWN_MS = 2 * 60 * 1000;
     var CHECKIN_TRACK_SNOOZE_MS = 10 * 60 * 1000;
@@ -18,6 +21,7 @@
     }
 
     var eventsUrl = playerBar.getAttribute("data-events-url") || "/music/api/listening-events/";
+    var queueRefillUrl = playerBar.getAttribute("data-queue-refill-url") || "/music/api/queue/refill/";
     var checkinStatusTemplate =
         playerBar.getAttribute("data-checkin-status-template") || "/music/api/tracks/0/check-in-status/";
     var quickFeelingTemplate =
@@ -45,6 +49,7 @@
     var queuePanelEl = document.getElementById("empath-queue-panel");
     var queueListEl = document.getElementById("empath-queue-list");
     var queueSummaryEl = document.getElementById("empath-queue-summary");
+    var queueRefillStatusEl = document.getElementById("empath-queue-refill-status");
     var queueClearBtn = document.getElementById("empath-queue-clear-btn");
     var queueCloseBtn = document.getElementById("empath-queue-close-btn");
     var queueNowPlayingEl = document.getElementById("empath-queue-now-playing");
@@ -77,6 +82,10 @@
     var queue = [];
     var history = [];
     var autoplayQueue = true;
+    var autoRefillPaused = false;
+    var refillInFlight = false;
+    var lastRefillErrorAt = 0;
+    var lastExhaustedSignature = "";
     var gentleCheckInsEnabled = true;
 
     /* Timestamp & Auto-Resume Fallback State */
@@ -546,6 +555,43 @@
         syncTriggerHighlights();
     }
 
+    function countAutoQueuedTracks() {
+        var total = 0;
+        for (var i = 0; i < queue.length; i += 1) {
+            if (queue[i] && queue[i].isAuto) {
+                total += 1;
+            }
+        }
+        return total;
+    }
+
+    function findManualInsertionIndex() {
+        for (var i = 0; i < queue.length; i += 1) {
+            if (queue[i] && queue[i].isAuto) {
+                return i;
+            }
+        }
+        return queue.length;
+    }
+
+    function syncQueueRefillStatusUI() {
+        if (!queueRefillStatusEl) {
+            return;
+        }
+        if (refillInFlight) {
+            queueRefillStatusEl.textContent = "Tuning personalized Up Next tracks...";
+            queueRefillStatusEl.hidden = false;
+            return;
+        }
+        if (autoplayQueue && autoRefillPaused && queue.length === 0) {
+            queueRefillStatusEl.textContent = "Auto-refill paused until you play a track or toggle Autoplay.";
+            queueRefillStatusEl.hidden = false;
+            return;
+        }
+        queueRefillStatusEl.textContent = "";
+        queueRefillStatusEl.hidden = true;
+    }
+
     function updateVolumeUI() {
         var effectiveMuted = audio.muted || audio.volume === 0;
         var effectiveLevel = effectiveMuted ? 0 : audio.volume;
@@ -578,11 +624,15 @@
     }
 
     function renderQueueUI() {
+        var autoCount = countAutoQueuedTracks();
         if (queueCountEl) {
             queueCountEl.textContent = String(queue.length);
         }
         if (queueSummaryEl) {
-            queueSummaryEl.textContent = queue.length + " queued";
+            queueSummaryEl.textContent =
+                autoCount > 0
+                    ? queue.length + " queued · " + autoCount + " auto"
+                    : queue.length + " queued";
         }
         if (queueClearBtn) {
             queueClearBtn.disabled = queue.length === 0;
@@ -593,6 +643,7 @@
         if (checkinsToggleEl) {
             checkinsToggleEl.checked = gentleCheckInsEnabled;
         }
+        syncQueueRefillStatusUI();
         if (!queueListEl) {
             updateTransportUI();
             return;
@@ -611,7 +662,7 @@
 
         queue.forEach(function (item, idx) {
             var row = document.createElement("div");
-            row.className = "empath-queue-item";
+            row.className = "empath-queue-item" + (item.isAuto ? " is-auto-queued" : "");
 
             var mainBtn = document.createElement("button");
             mainBtn.type = "button";
@@ -625,6 +676,9 @@
                 renderQueueUI();
                 persistState();
                 loadTrack(selected, true);
+                if (autoplayQueue && !autoRefillPaused && queue.length < AUTO_REFILL_THRESHOLD) {
+                    maybeRefillQueue("low_queue");
+                }
             });
 
             var indexSpan = document.createElement("span");
@@ -661,6 +715,15 @@
 
             textWrap.appendChild(titleDiv);
             textWrap.appendChild(artistDiv);
+
+            if (item.isAuto && item.reason) {
+                var reasonPill = document.createElement("span");
+                reasonPill.className = "empath-queue-reason-pill";
+                reasonPill.title = item.reason;
+                reasonPill.textContent = item.reason;
+                textWrap.appendChild(reasonPill);
+            }
+
             mainBtn.appendChild(indexSpan);
             mainBtn.appendChild(thumbEl);
             mainBtn.appendChild(textWrap);
@@ -732,6 +795,7 @@
                 queue: queue.slice(0, MAX_QUEUE_ITEMS),
                 history: history.slice(0, MAX_HISTORY_ITEMS),
                 autoplayQueue: autoplayQueue,
+                autoRefillPaused: autoRefillPaused,
                 gentleCheckInsEnabled: gentleCheckInsEnabled,
                 lastCheckInPromptAt: lastCheckInPromptAt,
                 snoozedUntilByTrack: snoozedUntilByTrack,
@@ -780,6 +844,9 @@
         var storeUrl = sanitizeHttpUrl(item.storeUrl || item.store_url || "");
         var previewUrl = sanitizeHttpUrl(item.previewUrl || item.preview_url || "");
 
+        var isAuto = Boolean(item.isAuto || item.is_auto);
+        var reason = typeof item.reason === "string" ? item.reason.trim().slice(0, 120) : "";
+
         // Respect Apple Music / iTunes capability rule: require store_url when provider is itunes
         if (provider === "itunes" && !storeUrl) {
             previewUrl = "";
@@ -794,13 +861,211 @@
             previewUrl: previewUrl,
             provider: provider,
             storeUrl: storeUrl,
+            isAuto: isAuto,
+            reason: isAuto ? reason : "",
         };
+    }
+
+    function getActiveMoodSlug() {
+        try {
+            var moodParam = new URLSearchParams(window.location.search).get("mood") || "";
+            return moodParam.trim().toLowerCase().slice(0, 30);
+        } catch (_err) {
+            return "";
+        }
+    }
+
+    function collectExcludedTrackIds() {
+        var seen = Object.create(null);
+        var ids = [];
+        function addId(rawId) {
+            var parsed = parsePositiveTrackId(rawId);
+            if (parsed && !seen[parsed]) {
+                seen[parsed] = true;
+                ids.push(parsed);
+            }
+        }
+        if (activeTrack && activeTrack.id) {
+            addId(activeTrack.id);
+        }
+        for (var i = 0; i < queue.length; i += 1) {
+            if (queue[i] && queue[i].id) {
+                addId(queue[i].id);
+            }
+        }
+        for (var j = 0; j < history.length; j += 1) {
+            if (history[j] && history[j].id) {
+                addId(history[j].id);
+            }
+        }
+        return ids;
+    }
+
+    function collectTailArtists() {
+        var artists = [];
+        if (queue.length > 0) {
+            var startIdx = Math.max(0, queue.length - 3);
+            for (var i = startIdx; i < queue.length; i += 1) {
+                if (queue[i] && queue[i].artist) {
+                    artists.push(queue[i].artist);
+                }
+            }
+        } else if (activeTrack && activeTrack.artist) {
+            artists.push(activeTrack.artist);
+        }
+        return artists;
+    }
+
+    function appendAutoRefillTracks(rawTracks) {
+        if (!Array.isArray(rawTracks) || !rawTracks.length) {
+            return 0;
+        }
+        var added = 0;
+        for (var i = 0; i < rawTracks.length; i += 1) {
+            if (queue.length >= MAX_QUEUE_ITEMS) {
+                break;
+            }
+            var rawItem = rawTracks[i] || {};
+            var normalized = normalizeTrackInput({
+                id: rawItem.id,
+                title: rawItem.title,
+                artist: rawItem.artist,
+                album: rawItem.album,
+                artwork_url: rawItem.artwork_url,
+                preview_url: rawItem.preview_url,
+                source_provider: rawItem.source_provider,
+                store_url: rawItem.store_url,
+                is_auto: true,
+                reason: rawItem.reason || "Fresh catalog discovery",
+            });
+            if (!normalized.previewUrl) {
+                continue;
+            }
+            if (activeTrack && isSameTrack(activeTrack, normalized)) {
+                continue;
+            }
+            var duplicate = false;
+            for (var qIdx = 0; qIdx < queue.length; qIdx += 1) {
+                if (isSameTrack(queue[qIdx], normalized)) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (duplicate) {
+                continue;
+            }
+            // Auto-retrieved tracks strictly append at the tail, after all manual items
+            queue.push(normalized);
+            added += 1;
+        }
+        return added;
+    }
+
+    function maybeRefillQueue(triggerReason, options) {
+        var opts = options || {};
+        if (!autoplayQueue || autoRefillPaused || !queueRefillUrl) {
+            return Promise.resolve(false);
+        }
+        if (refillInFlight || queue.length >= MAX_QUEUE_ITEMS) {
+            return Promise.resolve(false);
+        }
+
+        var autoCount = countAutoQueuedTracks();
+        var needsRefill =
+            queue.length < AUTO_REFILL_THRESHOLD ||
+            (triggerReason === "seed_play" && autoCount === 0);
+        if (!needsRefill) {
+            return Promise.resolve(false);
+        }
+
+        var isExplicitTrigger =
+            triggerReason === "seed_play" || triggerReason === "autoplay_toggled";
+        if (
+            !isExplicitTrigger &&
+            lastRefillErrorAt > 0 &&
+            Date.now() - lastRefillErrorAt < REFILL_ERROR_COOLDOWN_MS
+        ) {
+            return Promise.resolve(false);
+        }
+
+        var seedTrackId = activeTrack && activeTrack.id ? activeTrack.id : null;
+        var targetMood = getActiveMoodSlug();
+        var stateSignature = String(seedTrackId || 0) + "|" + queue.length + "|" + targetMood;
+        if (!isExplicitTrigger && lastExhaustedSignature && lastExhaustedSignature === stateSignature) {
+            return Promise.resolve(false);
+        }
+
+        var requestedLimit = Math.max(
+            1,
+            Math.min(AUTO_REFILL_BATCH_LIMIT, MAX_QUEUE_ITEMS - queue.length)
+        );
+        refillInFlight = true;
+        syncQueueRefillStatusUI();
+
+        return fetch(queueRefillUrl, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+                "X-CSRFToken": getCsrfToken(),
+            },
+            body: JSON.stringify({
+                seed_track_id: seedTrackId,
+                excluded_ids: collectExcludedTrackIds(),
+                existing_artists: collectTailArtists(),
+                target_mood: targetMood,
+                avoided_moods: [],
+                limit: requestedLimit,
+            }),
+        })
+            .then(function (resp) {
+                if (!resp.ok) {
+                    throw new Error("HTTP " + resp.status);
+                }
+                return resp.json();
+            })
+            .then(function (data) {
+                refillInFlight = false;
+                if (!autoplayQueue || autoRefillPaused) {
+                    syncQueueRefillStatusUI();
+                    return false;
+                }
+                var fetchedTracks = data && Array.isArray(data.tracks) ? data.tracks : [];
+                var addedCount = appendAutoRefillTracks(fetchedTracks);
+                if (addedCount === 0) {
+                    lastExhaustedSignature =
+                        String((activeTrack && activeTrack.id) || 0) +
+                        "|" +
+                        queue.length +
+                        "|" +
+                        getActiveMoodSlug();
+                    syncQueueRefillStatusUI();
+                    return false;
+                }
+                lastExhaustedSignature = "";
+                renderQueueUI();
+                persistState();
+                if (opts.playFirstOnArrival && audio.ended && queue.length > 0) {
+                    playNext(false);
+                }
+                return true;
+            })
+            .catch(function () {
+                refillInFlight = false;
+                lastRefillErrorAt = Date.now();
+                syncQueueRefillStatusUI();
+                return false;
+            });
     }
 
     function enqueueTrack(rawTrack, options) {
         var opts = options || {};
         var playNextFlag = Boolean(opts.next);
         var track = normalizeTrackInput(rawTrack);
+        // Manual queue actions always pin ahead of auto-retrieved items
+        track.isAuto = false;
+        track.reason = "";
 
         if (!track.previewUrl) {
             setStatus("Cannot queue track without an audio preview", true);
@@ -820,7 +1085,18 @@
             if (!existingItem.id && track.id) {
                 existingItem.id = track.id;
             }
-            if (playNextFlag && existingIdx !== 0) {
+            if (existingItem.isAuto) {
+                existingItem.isAuto = false;
+                existingItem.reason = "";
+                queue.splice(existingIdx, 1);
+                if (playNextFlag) {
+                    queue.unshift(existingItem);
+                    setStatus('Playing next: "' + existingItem.title + '"', false);
+                } else {
+                    queue.splice(findManualInsertionIndex(), 0, existingItem);
+                    setStatus('Pinned to queue: "' + existingItem.title + '"', false);
+                }
+            } else if (playNextFlag && existingIdx !== 0) {
                 queue.splice(existingIdx, 1);
                 queue.unshift(existingItem);
                 setStatus('Moved next: "' + existingItem.title + '"', false);
@@ -833,7 +1109,7 @@
         }
 
         if (queue.length >= MAX_QUEUE_ITEMS) {
-            if (playNextFlag) {
+            if (playNextFlag || countAutoQueuedTracks() > 0) {
                 queue.pop();
             } else {
                 setStatus("Queue full (50 tracks max)", true);
@@ -845,7 +1121,7 @@
             queue.unshift(track);
             setStatus('Playing next: "' + track.title + '"', false);
         } else {
-            queue.push(track);
+            queue.splice(findManualInsertionIndex(), 0, track);
             setStatus('Queued: "' + track.title + '"', false);
         }
 
@@ -861,6 +1137,9 @@
         queue.splice(index, 1);
         renderQueueUI();
         persistState();
+        if (autoplayQueue && !autoRefillPaused && queue.length < AUTO_REFILL_THRESHOLD) {
+            maybeRefillQueue("low_queue");
+        }
     }
 
     function moveQueueItem(index, offset) {
@@ -870,12 +1149,18 @@
         }
         var moved = queue.splice(index, 1)[0];
         queue.splice(targetIndex, 0, moved);
+        // If user manually moves an auto track ahead of a manual item, promote it to manual
+        if (moved && moved.isAuto && targetIndex < queue.length - 1 && queue[targetIndex + 1] && !queue[targetIndex + 1].isAuto) {
+            moved.isAuto = false;
+            moved.reason = "";
+        }
         renderQueueUI();
         persistState();
     }
 
     function clearQueue() {
         queue = [];
+        autoRefillPaused = true;
         renderQueueUI();
         persistState();
         setStatus("Queue cleared", false);
@@ -898,6 +1183,9 @@
         if (queue.length === 0) {
             setStatus("End of Up Next queue", false);
             updateTransportUI();
+            if (autoplayQueue && !autoRefillPaused) {
+                maybeRefillQueue("low_queue", { playFirstOnArrival: Boolean(fromUserAction) });
+            }
             return false;
         }
 
@@ -908,6 +1196,9 @@
         renderQueueUI();
         persistState();
         loadTrack(nextItem, true);
+        if (autoplayQueue && !autoRefillPaused && queue.length < AUTO_REFILL_THRESHOLD) {
+            maybeRefillQueue("low_queue");
+        }
         return true;
     }
 
@@ -1142,6 +1433,9 @@
 
     function playTrack(rawTrack) {
         var normalized = normalizeTrackInput(rawTrack);
+        autoRefillPaused = false;
+        lastExhaustedSignature = "";
+        syncQueueRefillStatusUI();
         if (
             activeTrack &&
             activeTrack.previewUrl &&
@@ -1152,13 +1446,20 @@
                 activeTrack.id = normalized.id;
                 persistState();
             }
+            var wasPausedOrEnded = audio.paused || audio.ended;
             togglePlay();
+            if (wasPausedOrEnded && autoplayQueue) {
+                maybeRefillQueue("seed_play");
+            }
             return;
         }
         if (activeTrack && activeTrack.previewUrl) {
             pushHistory(activeTrack);
         }
         loadTrack(normalized, true);
+        if (autoplayQueue && normalized.previewUrl) {
+            maybeRefillQueue("seed_play");
+        }
     }
 
     function togglePlay() {
@@ -1354,6 +1655,9 @@
             playNext(false);
             return;
         }
+        if (autoplayQueue && !autoRefillPaused) {
+            maybeRefillQueue("low_queue", { playFirstOnArrival: true });
+        }
         setStatus("Preview finished", false);
         updateTransportUI();
         persistState();
@@ -1415,6 +1719,14 @@
     if (autoplayToggleEl) {
         autoplayToggleEl.addEventListener("change", function () {
             autoplayQueue = Boolean(autoplayToggleEl.checked);
+            if (autoplayQueue) {
+                autoRefillPaused = false;
+                lastExhaustedSignature = "";
+                syncQueueRefillStatusUI();
+                maybeRefillQueue("autoplay_toggled");
+            } else {
+                syncQueueRefillStatusUI();
+            }
             persistState();
         });
     }
@@ -1999,6 +2311,9 @@
             if (saved && typeof saved.autoplayQueue === "boolean") {
                 autoplayQueue = saved.autoplayQueue;
             }
+            if (saved && typeof saved.autoRefillPaused === "boolean") {
+                autoRefillPaused = saved.autoRefillPaused;
+            }
             if (saved && typeof saved.gentleCheckInsEnabled === "boolean") {
                 gentleCheckInsEnabled = saved.gentleCheckInsEnabled;
             }
@@ -2058,6 +2373,7 @@
         clearQueue: clearQueue,
         playNext: function () { return playNext(true); },
         playPrevious: playPrevious,
+        refillQueue: function () { return maybeRefillQueue("autoplay_toggled"); },
         syncHighlights: syncTriggerHighlights,
         navigate: function (url) { return pjaxNavigate(url, { pushState: true }); },
         getState: function () {
@@ -2070,6 +2386,8 @@
                 wasPlaying: Boolean(activeTrack && activeTrack.previewUrl && !audio.paused && !audio.ended),
                 queue: queue.slice(),
                 autoplayQueue: autoplayQueue,
+                autoRefillPaused: autoRefillPaused,
+                refillInFlight: refillInFlight,
                 gentleCheckInsEnabled: gentleCheckInsEnabled,
                 actualListenedSeconds: actualListenedSeconds,
             };
