@@ -321,11 +321,29 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
 - **Automated Tests (`config/tests.py`, `music/tests.py`):**
   - Added `test_dual_db_alias_registers_local_fallback_and_outbox_router` (`config/tests.py`) and 5 `AsyncOutboxSupabaseSyncTests` methods (`music/tests.py`) covering `OperationalError`/`InterfaceError` outbox buffering, `sync_outbox --once` idempotent recovery replay, 5-row/0.3s throttled batching & offline deferral, `/music/api/sync-status/` + navbar pill rendering, and worker test-run guard (`56/56` tests passing).
 
+---
 
+## 14. Dynamic Queue Retrieval & Mood Auto-Play (`feature/dynamic-queue-retrieval`, `feature/mood-autoplay-and-search-queue`, `fix/mood-tune-autoplay`)
 
+- **Local Catalog Queue Retriever & Unsaved Search Seed Bridging (`music/services/queue_retriever.py`, `music/views.py`, `music/urls.py`):**
+  - Added `POST /music/api/queue/refill/` (`music:api_queue_refill`) and `retrieve_dynamic_queue(...)` drawing strictly from playable local catalog `Track` records (`preview_url` valid HTTP/HTTPS, `unavailable=False`, zero remote iTunes API calls for background queue auto-fill, zero demo-audio substitution).
+  - Supports both saved catalog seeds (`seed_track_id`) and unsaved live search previews (`seed_title`, `seed_artist`, `seed_genre`), scoring personal `SongFeeling` matches (`+100`), mood/genre overlap (`+30`/`+35`), artist continuity (`+20`/`+25`), behavioral favorites/completions (`+12`), unplayed novelty (`+8`), and recent `early_skip` penalties (`-40`) with greedy artist diversity (`<= 2` consecutive same-artist tracks) and `"Queued because..."` reason pills.
+- **Immediate Mood Autoplay & Manual Queue Protection (`static/js/mood_chat.js`, `static/js/player.js`, `static/js/discover.js`, `templates/music/partials/mood_chat_card.html`, `templates/music/track_discover.html`):**
+  - Submitting *"How are you feeling?"* (`Tune My Mood`) or clicking quick mood chips posts via AJAX (`data-no-pjax`, preventing native GET reloads across PJAX swaps), unlocks browser audio inside the gesture, immediately plays `#1` (`autoplay_track`), and appends remaining ranked matches behind any manually queued (`Play Next` / `+ Queue`) items (`64/64` tests passing).
 
+---
 
+## 15. Deployment Branch: `deploy/production-settings` (Branched from `develop`)
 
+### Production Settings Hardening, Static Build Verification, SRS Checklist & `README.md` Readiness (Complete)
 
-
+- **Fail-Fast Production Configuration (`config/settings.py`, `config/database.py`, `.env.example`):**
+  - `resolve_debug(environ)` defaults `DEBUG` safely to `False` when `DJANGO_DEBUG` is `"0"` or unset (`DJANGO_DEBUG=1` enables local debug mode).
+  - `resolve_secret_key(environ, debug=DEBUG)` reads `EMPATH_SECRET_KEY` (with `SECRET_KEY` alias fallback) and raises `ImproperlyConfigured` when `DEBUG=False` if missing, blank, prefixed with `"django-insecure-"`, or matching known placeholder strings (`DEV_FALLBACK_SECRET_KEY` allowed strictly when `DEBUG=True`).
+  - `build_allowed_hosts(environ)` and `build_csrf_trusted_origins(environ)` automatically include `RENDER_EXTERNAL_HOSTNAME` (`https://<RENDER_EXTERNAL_HOSTNAME>`) alongside comma-separated `DJANGO_ALLOWED_HOSTS` / `ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS` / `CSRF_TRUSTED_ORIGINS`.
+  - Enforced `WhiteNoiseMiddleware` (`CompressedManifestStaticFilesStorage`, `STATIC_ROOT = BASE_DIR / "staticfiles"`), `gunicorn>=22.0`, `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`, `SESSION_COOKIE_SECURE = not DEBUG`, `CSRF_COOKIE_SECURE = not DEBUG`, `SECURE_CONTENT_TYPE_NOSNIFF = True`, `X_FRAME_OPTIONS = "DENY"`, and Midnight Indigo custom `403.html` / `404.html` / `500.html` error templates.
+- **SRS & Deployment Documentation (`docs/FINAL_SRS_UPDATE_CHECKLIST.md`, `README.md`, `config/tests.py`):**
+  - Created `docs/FINAL_SRS_UPDATE_CHECKLIST.md` cataloging implemented PD1–PD3 features, all 6 database models (`User`, `MoodTag`, `Track`, `SongFeeling`, `ListeningEvent`, `SyncOutbox`), security/hardening controls, and Future Work items for exporting `docs/EmpathTune-Balili-DirkKenji-G1-SRS.pdf`.
+  - Updated `README.md` with Live Deployment Link placeholder, GitHub Repository Link, Test Accounts per Role (`curator` + `listener`), and exact Render + Supabase Session Pooler (`5432`) deployment steps (`Build Command`: `pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`, `Start Command`: `gunicorn config.wsgi:application`).
+  - Verified `manage.py check`, `manage.py collectstatic --noinput` (`133` static files copied & post-processed, `staticfiles/` cleaned afterward), and **`66/66` passing automated tests** (`17` in `config.tests`, `2` in `accounts.tests`, `3` in `dashboard.tests`, `44` in `music.tests`), including `DEBUG=False` custom `404.html` rendering and `SECRET_KEY` fail-fast validation.
 

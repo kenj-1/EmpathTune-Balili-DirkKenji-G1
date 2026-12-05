@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from config.database import (
     DEFAULT_CONNECT_TIMEOUT,
@@ -19,9 +19,12 @@ from config.database import (
     resolve_fallback_timeout,
 )
 from config.settings import (
+    DEV_FALLBACK_SECRET_KEY,
     build_allowed_hosts,
     build_csrf_trusted_origins,
     build_staticfiles_dirs,
+    resolve_debug,
+    resolve_secret_key,
 )
 
 
@@ -334,7 +337,9 @@ class RenderProductionSettingsTests(SimpleTestCase):
         render_env = {
             "RENDER_EXTERNAL_HOSTNAME": "empathtune-balili.onrender.com",
             "DJANGO_ALLOWED_HOSTS": "empathtune.example.com, localhost",
+            "ALLOWED_HOSTS": "custom.empathtune.org, https://portal.empathtune.org/",
             "DJANGO_CSRF_TRUSTED_ORIGINS": "https://empathtune.example.com, https://staging.example.com/",
+            "CSRF_TRUSTED_ORIGINS": "custom.empathtune.org",
         }
         self.assertEqual(
             build_allowed_hosts(render_env),
@@ -342,6 +347,8 @@ class RenderProductionSettingsTests(SimpleTestCase):
                 "127.0.0.1",
                 "localhost",
                 "empathtune.example.com",
+                "custom.empathtune.org",
+                "portal.empathtune.org",
                 "empathtune-balili.onrender.com",
             ],
         )
@@ -351,6 +358,7 @@ class RenderProductionSettingsTests(SimpleTestCase):
                 "https://empathtune-balili.onrender.com",
                 "https://empathtune.example.com",
                 "https://staging.example.com",
+                "https://custom.empathtune.org",
             ],
         )
 
@@ -407,3 +415,47 @@ class RenderProductionSettingsTests(SimpleTestCase):
             static_dir = tmp_base / "static"
             static_dir.mkdir()
             self.assertEqual(build_staticfiles_dirs(tmp_base), [static_dir])
+
+    def test_debug_defaults_false_and_secret_key_fails_fast_when_debug_is_false(self):
+        """DEBUG defaults to False when unset/'0', and production mode rejects missing/dev-fallback SECRET_KEY."""
+        self.assertFalse(resolve_debug({}))
+        self.assertFalse(resolve_debug({"DJANGO_DEBUG": "0"}))
+        self.assertFalse(resolve_debug({"DJANGO_DEBUG": "false"}))
+        self.assertTrue(resolve_debug({"DJANGO_DEBUG": "1"}))
+        self.assertTrue(resolve_debug({"DJANGO_DEBUG": "true"}))
+
+        # Local debug=True allows dev fallback when EMPATH_SECRET_KEY is unset
+        self.assertEqual(resolve_secret_key({}, debug=True), DEV_FALLBACK_SECRET_KEY)
+
+        # Production debug=False rejects missing, blank, template placeholder, and django-insecure-* keys
+        for bad_env in (
+            {},
+            {"EMPATH_SECRET_KEY": "   "},
+            {"EMPATH_SECRET_KEY": DEV_FALLBACK_SECRET_KEY},
+            {"EMPATH_SECRET_KEY": "your-dev-secret-key"},
+            {"EMPATH_SECRET_KEY": "django-insecure-custom-placeholder"},
+        ):
+            with self.subTest(bad_env=bad_env):
+                with self.assertRaises(ImproperlyConfigured):
+                    resolve_secret_key(bad_env, debug=False)
+
+        # Valid strong key succeeds when debug=False
+        strong_key = "prod-unit-test-strong-random-key-9876543210"
+        self.assertEqual(
+            resolve_secret_key({"EMPATH_SECRET_KEY": strong_key}, debug=False),
+            strong_key,
+        )
+
+
+class ProductionCustomErrorPageTests(TestCase):
+    """Integration check that custom 404/403/500 templates exist and 404 renders cleanly under DEBUG=False."""
+
+    @override_settings(DEBUG=False)
+    def test_unknown_route_renders_custom_404_template_when_debug_false(self):
+        resp = self.client.get("/this-route-does-not-exist-99999/")
+        self.assertEqual(resp.status_code, 404)
+        html = resp.content.decode("utf-8")
+        self.assertIn("Error 404", html)
+        self.assertIn("Page or Record Not Found", html)
+        for tpl_name in ("403.html", "404.html", "500.html"):
+            self.assertTrue((Path(settings.BASE_DIR) / "templates" / tpl_name).is_file())

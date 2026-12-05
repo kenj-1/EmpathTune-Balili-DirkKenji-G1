@@ -1082,3 +1082,47 @@
 - Explicit manual staging & commit commands:
   - `git add music/views.py music/tests.py static/js/mood_chat.js static/js/player.js templates/music/partials/mood_chat_card.html templates/music/track_discover.html docs/ai-work-log.md`
   - `git commit -m "fix(mood): reliably autoplay #1 matched track and load queue on Tune My Mood"`
+
+
+---
+
+## Entry 27 — Production Deployment Readiness (`deploy/production-settings`), SRS Update Checklist, & `README.md` Finalization
+
+- **Date:** 2026-12-05
+- **Branch:** `deploy/production-settings` (branched from `develop` at `1207084`, after PR #30)
+- **Status:** `In progress`
+- **Planned Scope:**
+  1. Audit and harden `config/settings.py` for Render HTTPS production (`DEBUG` defaulting to `False` when `DJANGO_DEBUG` is `"0"` or unset; fail-fast `ImproperlyConfigured` when `DEBUG=False` and `EMPATH_SECRET_KEY` is missing or using a dev/placeholder fallback; support `RENDER_EXTERNAL_HOSTNAME` plus both `DJANGO_ALLOWED_HOSTS`/`ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS`/`CSRF_TRUSTED_ORIGINS`; verify WhiteNoise, Gunicorn, and custom `403`/`404`/`500` error pages).
+  2. Run `manage.py check`, `manage.py collectstatic --noinput` (cleaning up `staticfiles/` afterward), and the full automated test suite (including `DEBUG=False` custom `404.html` verification and `SECRET_KEY` fail-fast unit tests in `config/tests.py`).
+  3. Generate `docs/FINAL_SRS_UPDATE_CHECKLIST.md` and update `README.md` with Live Deployment Link placeholder, GitHub Repository Link, Test Accounts per Role table, and step-by-step Render + Supabase Session Pooler (`5432`) deployment guide.
+
+
+### Completion Update (`In progress` -> `Complete`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Deliverables Completed:**
+  1. **Production Settings Hardening (`config/settings.py`, `.env.example`):**
+     - Added `resolve_debug(environ)` defaulting safely to `False` when `DJANGO_DEBUG` is `"0"` or unset in production while enabling local debug when `DJANGO_DEBUG=1`.
+     - Added `resolve_secret_key(environ, debug=DEBUG)` reading `EMPATH_SECRET_KEY` (with `SECRET_KEY` alias fallback) and raising `ImproperlyConfigured` when `DEBUG=False` if missing, blank, prefixed with `"django-insecure-"`, or matching known placeholder values (`DEV_FALLBACK_SECRET_KEY` permitted strictly when `DEBUG=True`).
+     - Extended `build_allowed_hosts(environ)` (with `_normalize_host_entry`) and `build_csrf_trusted_origins(environ)` so `RENDER_EXTERNAL_HOSTNAME` (`https://<RENDER_EXTERNAL_HOSTNAME>`) plus comma-separated `DJANGO_ALLOWED_HOSTS` / `ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS` / `CSRF_TRUSTED_ORIGINS` env vars populate automatically.
+     - Verified `WhiteNoiseMiddleware` (`CompressedManifestStaticFilesStorage`, `STATIC_ROOT = BASE_DIR / "staticfiles"`), `gunicorn>=22.0` in `requirements.txt`, `SECURE_PROXY_SSL_HEADER`, `SESSION_COOKIE_SECURE = not DEBUG`, `CSRF_COOKIE_SECURE = not DEBUG`, `SECURE_CONTENT_TYPE_NOSNIFF = True`, `X_FRAME_OPTIONS = "DENY"`, and custom `templates/403.html`, `templates/404.html`, and `templates/500.html`.
+  2. **Automated Production Settings & Custom 404 Tests (`config/tests.py`):**
+     - Added `test_debug_defaults_false_and_secret_key_fails_fast_when_debug_is_false`, extended `test_render_external_hostname_populates_allowed_hosts_and_csrf_trusted_origins` for `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` aliases, and added `ProductionCustomErrorPageTests.test_unknown_route_renders_custom_404_template_when_debug_false` (`@override_settings(DEBUG=False)`).
+  3. **Final SRS Checklist & Deployment `README.md` (`docs/FINAL_SRS_UPDATE_CHECKLIST.md`, `README.md`, `docs/project-context.md`):**
+     - Created `docs/FINAL_SRS_UPDATE_CHECKLIST.md` summarizing all implemented PD1–PD3 features, the 6 database models (`User`, `MoodTag`, `Track`, `SongFeeling`, `ListeningEvent`, `SyncOutbox`), security/hardening controls, and Future Work items for exporting `docs/EmpathTune-Balili-DirkKenji-G1-SRS.pdf`.
+     - Updated `README.md` with Live Deployment Link placeholder (`https://<your-render-service>.onrender.com`), GitHub Repository Link (`https://github.com/kenj-1/EmpathTune-Balili-DirkKenji-G1`), Test Accounts per Role (`curator` + `listener`), and step-by-step Render + Supabase Session Pooler (`5432`) deployment instructions (`Build Command`: `pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`, `Start Command`: `gunicorn config.wsgi:application`).
+     - Updated `docs/project-context.md` with Section 14 & Section 15 (`deploy/production-settings`).
+- **Modified & Created Files (Unstaged for Manual Commit):**
+  - `config/settings.py`
+  - `config/tests.py`
+  - `.env.example`
+  - `README.md`
+  - `docs/FINAL_SRS_UPDATE_CHECKLIST.md` *(new)*
+  - `docs/project-context.md`
+  - `docs/ai-work-log.md`
+- **Secret-Free Verification Results:**
+  - `.\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+  - `.\.venv\Scripts\python.exe manage.py collectstatic --noinput` (with `staticfiles/` removed afterward): `133 static files copied ... 133 post-processed.`
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test --verbosity=2` (with `Env:EMPATH_DB_MODE` and temporary `db.sqlite3` removed afterward): **`Ran 66 tests in 21.470s — OK`** (`17` in `config.tests` + `2` in `accounts.tests` + `3` in `dashboard.tests` + `44` in `music.tests`; `db.sqlite3` and `staticfiles/` absent).
+- **Explicit Manual Git Staging & Commit Commands:**
+  - `git add config/settings.py config/tests.py .env.example README.md docs/FINAL_SRS_UPDATE_CHECKLIST.md docs/project-context.md docs/ai-work-log.md`
+  - `git commit -m "deploy: finalize production settings, static build, and deployment docs"`
