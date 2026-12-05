@@ -116,6 +116,44 @@ def build_staticfiles_dirs(base_dir: Path) -> list[Path]:
     return [static_dir] if static_dir.is_dir() else []
 
 
+def resolve_hsts_seconds(
+    environ: Mapping[str, str] | None = None,
+    *,
+    debug: bool = False,
+) -> int:
+    """Enable HSTS in production (DEBUG=False) unless explicitly overridden via DJANGO_SECURE_HSTS_SECONDS."""
+    if debug:
+        return 0
+    env = os.environ if environ is None else environ
+    raw_hsts = (env.get("DJANGO_SECURE_HSTS_SECONDS") or "").strip()
+    if raw_hsts:
+        try:
+            return max(0, int(raw_hsts))
+        except ValueError:
+            return 31_536_000
+    return 31_536_000
+
+
+def resolve_ssl_redirect(
+    environ: Mapping[str, str] | None = None,
+    *,
+    debug: bool = False,
+) -> bool:
+    """
+    Enable SECURE_SSL_REDIRECT automatically on Render HTTPS when DEBUG=False (or when
+    DJANGO_SECURE_SSL_REDIRECT=1), while keeping local HTTP checks free of 301 loops.
+    """
+    if debug:
+        return False
+    env = os.environ if environ is None else environ
+    raw_flag = (env.get("DJANGO_SECURE_SSL_REDIRECT") or "").strip().lower()
+    if raw_flag in ("1", "true", "yes", "on"):
+        return True
+    if raw_flag in ("0", "false", "no", "off"):
+        return False
+    return bool((env.get("RENDER_EXTERNAL_HOSTNAME") or "").strip())
+
+
 DEBUG = resolve_debug(os.environ)
 SECRET_KEY = resolve_secret_key(os.environ, debug=DEBUG)
 
@@ -123,8 +161,14 @@ ALLOWED_HOSTS = build_allowed_hosts(os.environ)
 CSRF_TRUSTED_ORIGINS = build_csrf_trusted_origins(os.environ)
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_SSL_REDIRECT = resolve_ssl_redirect(os.environ, debug=DEBUG)
+SECURE_HSTS_SECONDS = resolve_hsts_seconds(os.environ, debug=DEBUG)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
+SECURE_HSTS_PRELOAD = SECURE_HSTS_SECONDS > 0
 SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 X_FRAME_OPTIONS = "DENY"
+SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 
@@ -173,6 +217,7 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
 
 # Database Configuration ('auto' tries Supabase PostgreSQL 5432 first, falls back to local SQLite)
 _DB_RESOLUTION = resolve_database_configuration(os.environ, BASE_DIR)

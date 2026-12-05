@@ -1,9 +1,11 @@
 from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.shortcuts import redirect, render
+from django.views.decorators.http import require_http_methods
 from .forms import UserRegistrationForm
 
 
+@require_http_methods(["GET", "HEAD", "POST"])
 def register_view(request):
     if request.user.is_authenticated:
         return redirect("dashboard:router")

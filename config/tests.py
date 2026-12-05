@@ -6,8 +6,11 @@ import tempfile
 from unittest.mock import patch
 
 from django.conf import settings
+from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.template.loader import render_to_string
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
+from django.views.defaults import bad_request, page_not_found, permission_denied, server_error
 
 from config.database import (
     DEFAULT_CONNECT_TIMEOUT,
@@ -24,7 +27,9 @@ from config.settings import (
     build_csrf_trusted_origins,
     build_staticfiles_dirs,
     resolve_debug,
+    resolve_hsts_seconds,
     resolve_secret_key,
+    resolve_ssl_redirect,
 )
 
 
@@ -446,16 +451,123 @@ class RenderProductionSettingsTests(SimpleTestCase):
             strong_key,
         )
 
+    def test_wsgi_asgi_entrypoints_and_production_hsts_ssl_settings(self):
+        """WSGI and ASGI callables load cleanly and production HSTS/SSL/cookie flags resolve safely."""
+        import config.asgi
+        import config.wsgi
+
+        self.assertEqual(settings.WSGI_APPLICATION, "config.wsgi.application")
+        self.assertEqual(settings.ASGI_APPLICATION, "config.asgi.application")
+        self.assertTrue(callable(config.wsgi.application))
+        self.assertTrue(callable(config.asgi.application))
+        self.assertTrue(settings.SESSION_COOKIE_HTTPONLY)
+        self.assertEqual(settings.SECURE_REFERRER_POLICY, "strict-origin-when-cross-origin")
+
+        self.assertEqual(resolve_hsts_seconds({}, debug=True), 0)
+        self.assertEqual(resolve_hsts_seconds({}, debug=False), 31_536_000)
+        self.assertEqual(
+            resolve_hsts_seconds({"DJANGO_SECURE_HSTS_SECONDS": "86400"}, debug=False),
+            86_400,
+        )
+
+        self.assertFalse(resolve_ssl_redirect({}, debug=True))
+        self.assertFalse(resolve_ssl_redirect({}, debug=False))
+        self.assertTrue(
+            resolve_ssl_redirect(
+                {"RENDER_EXTERNAL_HOSTNAME": "empathtune.onrender.com"},
+                debug=False,
+            )
+        )
+        self.assertFalse(
+            resolve_ssl_redirect(
+                {
+                    "RENDER_EXTERNAL_HOSTNAME": "empathtune.onrender.com",
+                    "DJANGO_SECURE_SSL_REDIRECT": "0",
+                },
+                debug=False,
+            )
+        )
+        self.assertTrue(
+            resolve_ssl_redirect({"DJANGO_SECURE_SSL_REDIRECT": "1"}, debug=False)
+        )
+
+    def test_repository_secret_hygiene_and_gitignore_protections(self):
+        """Repository excludes .env/db.sqlite3/staticfiles and contains zero @csrf_exempt or |safe leaks."""
+        base_dir = Path(settings.BASE_DIR)
+        gitignore_text = (base_dir / ".gitignore").read_text(encoding="utf-8")
+        for required_entry in (".env", "db.sqlite3", "*.sqlite3", "staticfiles/"):
+            self.assertIn(required_entry, gitignore_text)
+
+        env_example_text = (base_dir / ".env.example").read_text(encoding="utf-8")
+        self.assertIn("EMPATH_SECRET_KEY=your-dev-secret-key", env_example_text)
+        self.assertIn("EMPATH_DB_PASSWORD=your-database-password", env_example_text)
+
+        skip_dirs = {".git", ".venv", "venv", "__pycache__", "staticfiles"}
+        for path in base_dir.rglob("*"):
+            if not path.is_file() or any(part in skip_dirs for part in path.parts):
+                continue
+            if path.name == ".env":
+                continue
+            if path.suffix == ".py" and path.name != "tests.py":
+                py_src = path.read_text(encoding="utf-8")
+                self.assertNotIn("@csrf_exempt", py_src, f"Unexpected @csrf_exempt in {path}")
+                self.assertNotIn("mark_safe(", py_src, f"Unexpected mark_safe in {path}")
+            elif path.suffix == ".html" and "docs" not in path.parts:
+                html_src = path.read_text(encoding="utf-8")
+                self.assertNotIn("|safe", html_src, f"Unexpected |safe filter in {path}")
+                self.assertNotIn("{% autoescape off %}", html_src, f"Unexpected autoescape off in {path}")
+
 
 class ProductionCustomErrorPageTests(TestCase):
-    """Integration check that custom 404/403/500 templates exist and 404 renders cleanly under DEBUG=False."""
+    """Integration check that custom 400/403/404/500 templates exist and render cleanly under DEBUG=False."""
 
-    @override_settings(DEBUG=False)
+    @override_settings(DEBUG=False, ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"])
     def test_unknown_route_renders_custom_404_template_when_debug_false(self):
-        resp = self.client.get("/this-route-does-not-exist-99999/")
+        client = Client(raise_request_exception=False)
+        resp = client.get("/this-route-does-not-exist-99999/")
         self.assertEqual(resp.status_code, 404)
         html = resp.content.decode("utf-8")
         self.assertIn("Error 404", html)
         self.assertIn("Page or Record Not Found", html)
-        for tpl_name in ("403.html", "404.html", "500.html"):
+        for tpl_name in ("400.html", "403.html", "404.html", "500.html"):
             self.assertTrue((Path(settings.BASE_DIR) / "templates" / tpl_name).is_file())
+
+    @override_settings(DEBUG=False, ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"])
+    def test_custom_400_403_404_500_handlers_render_without_context_crashes_or_secret_leaks(self):
+        """DisallowedHost (400) and all custom error handlers render cleanly when DEBUG=False."""
+        client = Client(raise_request_exception=False)
+
+        # DisallowedHost triggers before AuthenticationMiddleware; 400.html must not crash into 500
+        bad_host_resp = client.get("/", HTTP_HOST="untrusted-evil-host.example")
+        self.assertEqual(bad_host_resp.status_code, 400)
+        bad_host_html = bad_host_resp.content.decode("utf-8")
+        self.assertIn("Error 400", bad_host_html)
+        self.assertIn("Bad Request", bad_host_html)
+        self.assertNotIn(settings.SECRET_KEY, bad_host_html)
+
+        factory = RequestFactory()
+        req = factory.get("/error-check/")
+        req.user = AnonymousUser()
+
+        resp_400 = bad_request(req, Exception("Malformed request"))
+        self.assertEqual(resp_400.status_code, 400)
+        self.assertIn(b"Error 400", resp_400.content)
+
+        resp_403 = permission_denied(req, Exception("Forbidden"))
+        self.assertEqual(resp_403.status_code, 403)
+        self.assertIn(b"Error 403", resp_403.content)
+
+        resp_404 = page_not_found(req, Exception("Missing"))
+        self.assertEqual(resp_404.status_code, 404)
+        self.assertIn(b"Error 404", resp_404.content)
+
+        resp_500 = server_error(req)
+        self.assertEqual(resp_500.status_code, 500)
+        html_500 = resp_500.content.decode("utf-8")
+        self.assertIn("Error 500", html_500)
+        self.assertNotIn(settings.SECRET_KEY, html_500)
+        self.assertNotIn("Traceback", html_500)
+
+        # Zero-context rendering check for standalone 400.html and 500.html
+        self.assertIn("Error 400", render_to_string("400.html", {}))
+        self.assertIn("Error 500", render_to_string("500.html", {}))

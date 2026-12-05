@@ -84,6 +84,20 @@
             return match ? decodeURIComponent(match[1]) : "";
         }
 
+        function readJsonResponse(resp) {
+            return resp.text().then(function (rawText) {
+                var parsed = null;
+                if (rawText) {
+                    try {
+                        parsed = JSON.parse(rawText);
+                    } catch (_err) {
+                        parsed = null;
+                    }
+                }
+                return { ok: resp.ok, status: resp.status, data: parsed };
+            });
+        }
+
         function setBanner(message, tone) {
             if (!statusBanner) {
                 return;
@@ -163,11 +177,7 @@
                     store_url: item.store_url || "",
                     source_provider: item.source_provider || "itunes",
                 }),
-            }).then(function (resp) {
-                return resp.json().then(function (data) {
-                    return { ok: resp.ok, data: data };
-                });
-            });
+            }).then(readJsonResponse);
         }
 
         function handleImportAndRedirect(item, buttonEl) {
@@ -180,6 +190,9 @@
 
             importTrackMetadata(item)
                 .then(function (result) {
+                    if (!document.body.contains(panel)) {
+                        return;
+                    }
                     if (!result.ok || !result.data || result.data.status !== "ok") {
                         setBanner((result.data && result.data.message) || "Could not prepare track.", "error");
                         buttonEl.disabled = false;
@@ -434,13 +447,12 @@
             }
 
             fetch(url, fetchOptions)
-                .then(function (resp) {
-                    if (!resp.ok) {
-                        throw new Error("HTTP " + resp.status);
+                .then(readJsonResponse)
+                .then(function (res) {
+                    if (!res.ok || !res.data) {
+                        throw new Error("HTTP " + res.status);
                     }
-                    return resp.json();
-                })
-                .then(function (payload) {
+                    var payload = res.data;
                     if (seq !== activeSearchSeq) {
                         return;
                     }

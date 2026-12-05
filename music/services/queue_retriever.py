@@ -11,6 +11,7 @@ from .mood_nlp import CANONICAL_MOOD_LABELS, score_note_mood_associations
 MAX_CANDIDATE_POOL = 200
 DEFAULT_BATCH_SIZE = 15
 RECENT_LISTENING_WINDOW = 50
+MAX_DB_INT_PK = 9_223_372_036_854_775_807
 
 # Deterministic Heuristic Scoring Weights & Diversity Guards
 WEIGHT_PERSONAL_FEELING = 100
@@ -106,9 +107,9 @@ def _normalize_positive_ids(raw_ids: Iterable[Any] | None) -> set[int]:
             continue
         try:
             parsed = int(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
-        if parsed > 0:
+        if 0 < parsed <= MAX_DB_INT_PK:
             cleaned.add(parsed)
     return cleaned
 
