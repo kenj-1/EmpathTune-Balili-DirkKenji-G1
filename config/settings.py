@@ -1,6 +1,9 @@
 from collections.abc import Mapping
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 from config.database import (
@@ -12,24 +15,83 @@ from config.database import (
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
+DEV_FALLBACK_SECRET_KEY = "django-insecure-dev-key-change-in-prod"
+INSECURE_SECRET_KEY_PLACEHOLDERS = frozenset(
+    {
+        DEV_FALLBACK_SECRET_KEY,
+        "your-dev-secret-key",
+        "your-secret-key",
+        "<generate-strong-random-secret-key>",
+        "changeme",
+        "secret",
+    }
+)
+
+
+def resolve_debug(environ: Mapping[str, str] | None = None) -> bool:
+    """Resolve DEBUG from DJANGO_DEBUG, defaulting safely to False when unset or '0'."""
+    env = os.environ if environ is None else environ
+    raw_debug = (env.get("DJANGO_DEBUG") or "0").strip().lower()
+    return raw_debug in ("1", "true", "yes", "on")
+
+
+def resolve_secret_key(
+    environ: Mapping[str, str] | None = None,
+    *,
+    debug: bool = False,
+) -> str:
+    """
+    Read SECRET_KEY from EMPATH_SECRET_KEY (or SECRET_KEY).
+    Raises ImproperlyConfigured when DEBUG is False and the key is missing, blank,
+    or using an insecure development/template placeholder.
+    """
+    env = os.environ if environ is None else environ
+    raw_key = (env.get("EMPATH_SECRET_KEY") or env.get("SECRET_KEY") or "").strip()
+
+    if not debug:
+        if (
+            not raw_key
+            or raw_key.lower() in INSECURE_SECRET_KEY_PLACEHOLDERS
+            or raw_key.lower().startswith("django-insecure-")
+        ):
+            raise ImproperlyConfigured(
+                "EMPATH_SECRET_KEY must be set to a strong, non-placeholder secret key in "
+                "environment variables when DJANGO_DEBUG=0 (production mode)."
+            )
+        return raw_key
+
+    return raw_key or DEV_FALLBACK_SECRET_KEY
+
+
+def _normalize_host_entry(raw_host: str) -> str:
+    cleaned = (raw_host or "").strip()
+    if not cleaned:
+        return ""
+    if "://" in cleaned:
+        parsed = urlsplit(cleaned)
+        cleaned = (parsed.hostname or "").strip()
+    else:
+        cleaned = cleaned.split("/", 1)[0].strip()
+    return cleaned
+
 
 def build_allowed_hosts(environ: Mapping[str, str] | None = None) -> list[str]:
-    """Build ALLOWED_HOSTS from local defaults, DJANGO_ALLOWED_HOSTS, and RENDER_EXTERNAL_HOSTNAME."""
+    """Build ALLOWED_HOSTS from local defaults, DJANGO_ALLOWED_HOSTS / ALLOWED_HOSTS, and RENDER_EXTERNAL_HOSTNAME."""
     env = os.environ if environ is None else environ
     hosts = ["127.0.0.1", "localhost"]
-    hosts.extend(
-        host.strip()
-        for host in env.get("DJANGO_ALLOWED_HOSTS", "").split(",")
-        if host.strip()
-    )
-    render_hostname = env.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
+    for env_key in ("DJANGO_ALLOWED_HOSTS", "ALLOWED_HOSTS"):
+        for raw_host in env.get(env_key, "").split(","):
+            normalized = _normalize_host_entry(raw_host)
+            if normalized:
+                hosts.append(normalized)
+    render_hostname = _normalize_host_entry(env.get("RENDER_EXTERNAL_HOSTNAME", ""))
     if render_hostname:
         hosts.append(render_hostname)
     return list(dict.fromkeys(hosts))
 
 
 def build_csrf_trusted_origins(environ: Mapping[str, str] | None = None) -> list[str]:
-    """Build CSRF_TRUSTED_ORIGINS from RENDER_EXTERNAL_HOSTNAME and DJANGO_CSRF_TRUSTED_ORIGINS."""
+    """Build CSRF_TRUSTED_ORIGINS from RENDER_EXTERNAL_HOSTNAME and DJANGO_CSRF_TRUSTED_ORIGINS / CSRF_TRUSTED_ORIGINS."""
     env = os.environ if environ is None else environ
     origins: list[str] = []
     render_hostname = env.get("RENDER_EXTERNAL_HOSTNAME", "").strip().rstrip("/")
@@ -38,12 +100,13 @@ def build_csrf_trusted_origins(environ: Mapping[str, str] | None = None) -> list
             origins.append(render_hostname)
         else:
             origins.append(f"https://{render_hostname}")
-    for raw_origin in env.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(","):
-        origin = raw_origin.strip().rstrip("/")
-        if origin:
-            if not origin.startswith(("http://", "https://")):
-                origin = f"https://{origin}"
-            origins.append(origin)
+    for env_key in ("DJANGO_CSRF_TRUSTED_ORIGINS", "CSRF_TRUSTED_ORIGINS"):
+        for raw_origin in env.get(env_key, "").split(","):
+            origin = raw_origin.strip().rstrip("/")
+            if origin:
+                if not origin.startswith(("http://", "https://")):
+                    origin = f"https://{origin}"
+                origins.append(origin)
     return list(dict.fromkeys(origins))
 
 
@@ -53,13 +116,15 @@ def build_staticfiles_dirs(base_dir: Path) -> list[Path]:
     return [static_dir] if static_dir.is_dir() else []
 
 
-SECRET_KEY = os.environ.get("EMPATH_SECRET_KEY") or "django-insecure-dev-key-change-in-prod"
-DEBUG = os.environ.get("DJANGO_DEBUG", "0").strip().lower() in ("1", "true", "yes", "on")
+DEBUG = resolve_debug(os.environ)
+SECRET_KEY = resolve_secret_key(os.environ, debug=DEBUG)
 
 ALLOWED_HOSTS = build_allowed_hosts(os.environ)
 CSRF_TRUSTED_ORIGINS = build_csrf_trusted_origins(os.environ)
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_CONTENT_TYPE_NOSNIFF = True
+X_FRAME_OPTIONS = "DENY"
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 
