@@ -27,9 +27,18 @@ from .services.outbox_sync import (
     should_start_outbox_worker,
 )
 from .services.queue_retriever import (
+    REASON_COLD_START_DISCOVERY,
+    REASON_COOCCURRENCE,
     REASON_NOVELTY,
+    REASON_POPULAR_FOR_MOOD,
     REASON_SAVED_FEELING,
     REASON_SIMILAR_VIBE,
+    STAGE_COLD_START,
+    STAGE_MATURING,
+    STAGE_VETERAN,
+    get_collective_mood_priors,
+    get_listener_maturity,
+    get_seed_cooccurrence_scores,
     retrieve_dynamic_queue,
     retrieve_queue_candidates,
 )
@@ -4380,3 +4389,408 @@ class PersistentAudioPjaxSongMeaningTests(TestCase):
         self.assertIn("function pjaxSubmitForm(", player_js)
         self.assertIn('form.hasAttribute("data-pjax-form")', player_js)
         self.assertIn("RESUME_PERSIST_THROTTLE_MS = 500", player_js)
+
+
+class AdaptiveColdStartAndCollectiveQueueTests(TestCase):
+    """
+    Adaptive Cold-Start & Collective Learning Queue Engine regression suite verifying:
+    1. Listener maturity profiling (`cold_start` -> `maturing` -> `veteran`) & adaptive weight tapering.
+    2. Cold-start immersion (`0` feelings, `0` events) via veteran `SongFeeling` consensus & seed co-occurrence.
+    3. Individual meaning primacy (`+100`), personal `early_skip` (`-40`) override, & strict note/username privacy.
+    4. k>=2 distinct-listener crowd consensus gating (`get_collective_mood_priors`).
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="adaptive_curator",
+            email="adaptive_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.veteran_1 = User.objects.create_user(
+            username="hidden_veteran_alpha",
+            email="vet1@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.veteran_2 = User.objects.create_user(
+            username="hidden_veteran_beta",
+            email="vet2@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.new_listener = User.objects.create_user(
+            username="day_one_listener",
+            email="dayone@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+
+        cls.calm = MoodTag.objects.get(slug="calm")
+        cls.focus = MoodTag.objects.get(slug="focus")
+        cls.happy = MoodTag.objects.get(slug="happy")
+
+        cls.seed_track = Track.objects.create(
+            title="Evening Rain Prelude",
+            artist=" Haruka Keys",
+            genre="Ambient",
+            preview_url="https://example.com/audio/evening-rain-prelude.mp3",
+            created_by=cls.curator,
+        )
+        cls.seed_track.moods.set([cls.calm])
+
+        # Playable calm track backed by veteran SongFeeling consensus + completions (ranks #1 over plain catalog calm)
+        cls.crowd_calm_track = Track.objects.create(
+            title="Lanterns Over Harbor",
+            artist="Coastal Strings",
+            genre="Acoustic",
+            preview_url="https://example.com/audio/lanterns-over-harbor.mp3",
+            created_by=cls.curator,
+        )
+        cls.crowd_calm_track.moods.set([cls.calm])
+
+        # Playable track WITHOUT curator MoodTags, surfaced purely via veteran SongFeeling 'calm' consensus
+        cls.untagged_crowd_calm = Track.objects.create(
+            title="Driftwood Lullaby",
+            artist="Harbor Flute",
+            genre="Folk",
+            preview_url="https://example.com/audio/driftwood-lullaby.mp3",
+            created_by=cls.curator,
+        )
+
+        # Playable track frequently completed/tagged right alongside seed_track by veterans
+        cls.cooccur_track = Track.objects.create(
+            title="Tea Steam Interlude",
+            artist="Quiet Kettle",
+            genre="Instrumental",
+            preview_url="https://example.com/audio/tea-steam-interlude.mp3",
+            created_by=cls.curator,
+        )
+
+        # Generic curator-tagged calm track with zero crowd consensus
+        cls.plain_catalog_calm = Track.objects.create(
+            title="Standard Calm Etude",
+            artist="Studio Ensemble",
+            genre="Classical",
+            preview_url="https://example.com/audio/standard-calm-etude.mp3",
+            created_by=cls.curator,
+        )
+        cls.plain_catalog_calm.moods.set([cls.calm])
+
+        # Untouched playable discovery track
+        cls.fresh_untagged = Track.objects.create(
+            title="Unexplored Horizon",
+            artist="Newcomer Duo",
+            genre="Indie",
+            preview_url="https://example.com/audio/unexplored-horizon.mp3",
+            created_by=cls.curator,
+        )
+
+        # Unplayable track with strong crowd tags — must NEVER enter playable queue retrieval
+        cls.unplayable_crowd_track = Track.objects.create(
+            title="No Preview Consensus",
+            artist="Silent Archive",
+            genre="Ambient",
+            preview_url="",
+            created_by=cls.curator,
+        )
+
+        cls.secret_note_1 = "PRIVATE_VET1_DIARY_SECRET_991_DO_NOT_LEAK"
+        cls.secret_note_2 = "PRIVATE_VET2_DIARY_SECRET_992_DO_NOT_LEAK"
+
+        # Seed veteran consensus & session co-occurrence
+        for vet, secret in ((cls.veteran_1, cls.secret_note_1), (cls.veteran_2, cls.secret_note_2)):
+            ListeningEvent.objects.create(
+                listener=vet,
+                track=cls.seed_track,
+                event_type=ListeningEvent.EventType.COMPLETION,
+                listened_seconds=28,
+            )
+            f_calm = SongFeeling.objects.create(
+                listener=vet,
+                track=cls.crowd_calm_track,
+                note=secret,
+                is_favorite=True,
+            )
+            f_calm.moods.set([cls.calm])
+            ListeningEvent.objects.create(
+                listener=vet,
+                track=cls.crowd_calm_track,
+                event_type=ListeningEvent.EventType.COMPLETION,
+                listened_seconds=29,
+            )
+
+            f_untagged_calm = SongFeeling.objects.create(
+                listener=vet,
+                track=cls.untagged_crowd_calm,
+                note=secret,
+            )
+            f_untagged_calm.moods.set([cls.calm])
+            ListeningEvent.objects.create(
+                listener=vet,
+                track=cls.untagged_crowd_calm,
+                event_type=ListeningEvent.EventType.COMPLETION,
+                listened_seconds=26,
+            )
+
+            f_co = SongFeeling.objects.create(
+                listener=vet,
+                track=cls.cooccur_track,
+                note=f"{secret} after seed",
+            )
+            f_co.moods.set([cls.focus])
+            ListeningEvent.objects.create(
+                listener=vet,
+                track=cls.cooccur_track,
+                event_type=ListeningEvent.EventType.COMPLETION,
+                listened_seconds=27,
+            )
+
+            f_unplayable = SongFeeling.objects.create(
+                listener=vet,
+                track=cls.unplayable_crowd_track,
+                note=secret,
+            )
+            f_unplayable.moods.set([cls.calm])
+
+    def test_listener_maturity_stage_transitions_and_adaptive_multiplier_tapering(self):
+        """1. get_listener_maturity transitions cleanly from cold_start -> maturing -> veteran."""
+        anon_profile = get_listener_maturity(AnonymousUser())
+        self.assertEqual(anon_profile.stage, STAGE_COLD_START)
+        self.assertEqual(anon_profile.exploration_bonus, 16)
+
+        cold = get_listener_maturity(self.new_listener)
+        self.assertEqual(cold.stage, STAGE_COLD_START)
+        self.assertEqual(cold.feelings_count, 0)
+        self.assertEqual(cold.events_count, 0)
+        self.assertEqual(cold.collective_mood_multiplier, 1.0)
+        self.assertEqual(cold.cooccurrence_multiplier, 1.0)
+        self.assertEqual(cold.exploration_bonus, 16)
+
+        maturing_by_feelings = get_listener_maturity(self.new_listener, feelings_count=3, events_count=1)
+        maturing_by_events = get_listener_maturity(self.new_listener, feelings_count=1, events_count=5)
+        self.assertEqual(maturing_by_feelings.stage, STAGE_MATURING)
+        self.assertEqual(maturing_by_events.stage, STAGE_MATURING)
+        self.assertLess(maturing_by_feelings.collective_mood_multiplier, cold.collective_mood_multiplier)
+        self.assertLess(maturing_by_feelings.cooccurrence_multiplier, cold.cooccurrence_multiplier)
+        self.assertEqual(maturing_by_feelings.exploration_bonus, 10)
+
+        vet_by_feelings = get_listener_maturity(self.new_listener, feelings_count=8, events_count=2)
+        vet_by_events = get_listener_maturity(self.new_listener, feelings_count=2, events_count=20)
+        self.assertEqual(vet_by_feelings.stage, STAGE_VETERAN)
+        self.assertEqual(vet_by_events.stage, STAGE_VETERAN)
+        self.assertLess(vet_by_feelings.collective_mood_multiplier, maturing_by_feelings.collective_mood_multiplier)
+        self.assertLess(vet_by_feelings.cooccurrence_multiplier, maturing_by_feelings.cooccurrence_multiplier)
+        self.assertEqual(vet_by_feelings.exploration_bonus, 8)
+
+    def test_cold_start_immersion_ranks_by_veteran_mood_consensus_and_seed_cooccurrence(self):
+        """2. Day-1 cold-start listener receives playable tracks ranked by veteran consensus & co-occurrence."""
+        self.client.force_login(self.new_listener)
+
+        # A. Dynamic queue refill seeded from seed_track
+        refill_resp = self.client.post(
+            reverse("music:api_queue_refill"),
+            data=json.dumps({"seed_track_id": self.seed_track.pk, "limit": 10}),
+            content_type="application/json",
+        )
+        self.assertEqual(refill_resp.status_code, 200)
+        refill_tracks = refill_resp.json()["tracks"]
+        refill_by_id = {t["id"]: t for t in refill_tracks}
+        refill_ids = [t["id"] for t in refill_tracks]
+
+        # Provider boundary: unplayable crowd track never enters playable queue retrieval
+        self.assertNotIn(self.unplayable_crowd_track.pk, refill_by_id)
+        for item in refill_tracks:
+            self.assertTrue(item["preview_url"])
+
+        # Veteran consensus & co-occurrence tracks outrank plain/untouched tracks and expose warm badges
+        self.assertIn(self.crowd_calm_track.pk, refill_by_id)
+        self.assertIn(self.untagged_crowd_calm.pk, refill_by_id)
+        self.assertIn(self.cooccur_track.pk, refill_by_id)
+        self.assertGreater(
+            refill_by_id[self.crowd_calm_track.pk]["score"],
+            refill_by_id[self.plain_catalog_calm.pk]["score"],
+        )
+        self.assertGreater(
+            refill_by_id[self.untagged_crowd_calm.pk]["score"],
+            refill_by_id[self.fresh_untagged.pk]["score"],
+        )
+        self.assertGreater(
+            refill_by_id[self.cooccur_track.pk]["score"],
+            refill_by_id[self.fresh_untagged.pk]["score"],
+        )
+        self.assertLess(
+            refill_ids.index(self.crowd_calm_track.pk),
+            refill_ids.index(self.plain_catalog_calm.pk),
+        )
+        self.assertIn(
+            refill_by_id[self.crowd_calm_track.pk]["reason"],
+            (REASON_POPULAR_FOR_MOOD, REASON_COOCCURRENCE),
+        )
+        self.assertIn(
+            refill_by_id[self.untagged_crowd_calm.pk]["reason"],
+            (REASON_POPULAR_FOR_MOOD, REASON_COOCCURRENCE),
+        )
+        self.assertEqual(refill_by_id[self.cooccur_track.pk]["reason"], REASON_COOCCURRENCE)
+        self.assertEqual(refill_by_id[self.fresh_untagged.pk]["reason"], REASON_COLD_START_DISCOVERY)
+
+        # B. Mood chat API for cold-start listener surfaces crowd-validated calm track #1
+        #    AND pulls untagged_crowd_calm into playable_queue with "Popular for this mood"
+        chat_resp = self.client.post(
+            reverse("music:api_mood_chat"),
+            data=json.dumps({"prompt": "I feel overwhelmed, play something calm and comforting"}),
+            content_type="application/json",
+        )
+        self.assertEqual(chat_resp.status_code, 200)
+        chat_data = chat_resp.json()
+        self.assertFalse(chat_data["needs_clarification"])
+        self.assertIsNotNone(chat_data["autoplay_track"])
+        self.assertEqual(chat_data["autoplay_track"]["id"], self.crowd_calm_track.pk)
+        self.assertEqual(chat_data["recommendations"][0]["id"], self.crowd_calm_track.pk)
+        self.assertIn(REASON_POPULAR_FOR_MOOD, chat_data["recommendations"][0]["explanation"])
+        rec_by_id = {r["id"]: r for r in chat_data["recommendations"]}
+        self.assertIn(self.untagged_crowd_calm.pk, rec_by_id)
+        self.assertEqual(rec_by_id[self.untagged_crowd_calm.pk]["explanation"], REASON_POPULAR_FOR_MOOD)
+        playable_queue_ids = [t["id"] for t in chat_data["playable_queue"]]
+        self.assertNotIn(self.unplayable_crowd_track.pk, playable_queue_ids)
+        self.assertEqual(playable_queue_ids[0], self.crowd_calm_track.pk)
+        self.assertIn(self.untagged_crowd_calm.pk, playable_queue_ids)
+
+    def test_personal_meaning_and_early_skip_override_collective_signals_with_strict_note_privacy(self):
+        """3. Saving personal SongFeeling (+100) & early_skip (-40) overrides crowd consensus without leaking notes/usernames."""
+        personal_track = Track.objects.create(
+            title="My Quiet Sanctuary",
+            artist="Personal Pianist",
+            genre="Acoustic",
+            preview_url="https://example.com/audio/my-quiet-sanctuary.mp3",
+            created_by=self.curator,
+        )
+        own_feeling = SongFeeling.objects.create(
+            listener=self.new_listener,
+            track=personal_track,
+            note="Reminds me of peaceful mornings at home",
+        )
+        own_feeling.moods.set([self.calm])
+
+        # Listener personally rejects crowd_calm_track via early_skip
+        ListeningEvent.objects.create(
+            listener=self.new_listener,
+            track=self.crowd_calm_track,
+            event_type=ListeningEvent.EventType.EARLY_SKIP,
+            listened_seconds=2,
+        )
+
+        self.client.force_login(self.new_listener)
+
+        refill_resp = self.client.post(
+            reverse("music:api_queue_refill"),
+            data=json.dumps({"seed_track_id": self.seed_track.pk, "limit": 10}),
+            content_type="application/json",
+        )
+        self.assertEqual(refill_resp.status_code, 200)
+        raw_refill_body = refill_resp.content.decode("utf-8")
+        refill_tracks = refill_resp.json()["tracks"]
+        refill_by_id = {t["id"]: t for t in refill_tracks}
+
+        # Personal SongFeeling (+100) strictly outranks all collective/co-occurring tracks
+        self.assertEqual(refill_tracks[0]["id"], personal_track.pk)
+        self.assertEqual(refill_by_id[personal_track.pk]["reason"], REASON_SAVED_FEELING)
+        self.assertGreater(
+            refill_by_id[personal_track.pk]["score"],
+            refill_by_id[self.cooccur_track.pk]["score"],
+        )
+
+        # Personal early_skip penalizes crowd_calm_track below unskipped candidates
+        self.assertLess(
+            refill_by_id[self.crowd_calm_track.pk]["score"],
+            refill_by_id[self.plain_catalog_calm.pk]["score"],
+        )
+        self.assertLess(
+            refill_by_id[self.crowd_calm_track.pk]["score"],
+            refill_by_id[self.fresh_untagged.pk]["score"],
+        )
+
+        # Mood chat API likewise ranks personal_track #1 and penalizes crowd_calm_track
+        chat_resp = self.client.post(
+            reverse("music:api_mood_chat"),
+            data=json.dumps({"prompt": "Give me calm comforting songs"}),
+            content_type="application/json",
+        )
+        self.assertEqual(chat_resp.status_code, 200)
+        raw_chat_body = chat_resp.content.decode("utf-8")
+        chat_data = chat_resp.json()
+        self.assertEqual(chat_data["autoplay_track"]["id"], personal_track.pk)
+        self.assertEqual(chat_data["recommendations"][0]["id"], personal_track.pk)
+        self.assertIn("personal", chat_data["recommendations"][0]["explanation"].lower())
+
+        rec_ids = [r["id"] for r in chat_data["recommendations"]]
+        if self.crowd_calm_track.pk in rec_ids:
+            self.assertLess(
+                rec_ids.index(self.plain_catalog_calm.pk),
+                rec_ids.index(self.crowd_calm_track.pk),
+            )
+
+        # Strict privacy: other listeners' private notes & usernames NEVER appear in API JSON payloads
+        for payload_text in (raw_refill_body, raw_chat_body):
+            self.assertNotIn(self.secret_note_1, payload_text)
+            self.assertNotIn(self.secret_note_2, payload_text)
+            self.assertNotIn(self.veteran_1.username, payload_text)
+            self.assertNotIn(self.veteran_2.username, payload_text)
+
+    def test_single_uncorroborated_user_does_not_claim_crowd_popularity_consensus(self):
+        """4. k>=2 distinct-listener check prevents a single user's feeling+event from claiming crowd consensus."""
+        solitary_track = Track.objects.create(
+            title="Solitary Reflection",
+            artist="One Listener Band",
+            preview_url="https://example.com/audio/solitary.mp3",
+            created_by=self.curator,
+        )
+        solo_feeling = SongFeeling.objects.create(
+            listener=self.veteran_1,
+            track=solitary_track,
+            note="Only veteran 1 tagged and played this",
+        )
+        solo_feeling.moods.set([self.happy])
+        ListeningEvent.objects.create(
+            listener=self.veteran_1,
+            track=solitary_track,
+            event_type=ListeningEvent.EventType.COMPLETION,
+            listened_seconds=25,
+        )
+
+        priors_single = get_collective_mood_priors(
+            [solitary_track.pk],
+            target_moods=["happy"],
+            exclude_user_id=self.new_listener.pk,
+        )
+        self.assertIn(solitary_track.pk, priors_single)
+        self.assertFalse(priors_single[solitary_track.pk].has_consensus)
+        self.assertLessEqual(priors_single[solitary_track.pk].raw_score, 8)
+
+        # Once a second distinct listener completes the track, k>=2 consensus unlocks (<= +28)
+        ListeningEvent.objects.create(
+            listener=self.veteran_2,
+            track=solitary_track,
+            event_type=ListeningEvent.EventType.COMPLETION,
+            listened_seconds=26,
+        )
+        priors_corroborated = get_collective_mood_priors(
+            [solitary_track.pk],
+            target_moods=["happy"],
+            exclude_user_id=self.new_listener.pk,
+        )
+        self.assertTrue(priors_corroborated[solitary_track.pk].has_consensus)
+        self.assertGreater(priors_corroborated[solitary_track.pk].raw_score, 8)
+        self.assertLessEqual(priors_corroborated[solitary_track.pk].raw_score, 28)
+
+        # Seed co-occurrence stays bounded <= 24 and excludes unplayable tracks
+        co_scores = get_seed_cooccurrence_scores(
+            self.seed_track.pk,
+            [self.cooccur_track.pk, self.unplayable_crowd_track.pk],
+            exclude_user_id=self.new_listener.pk,
+        )
+        self.assertIn(self.cooccur_track.pk, co_scores)
+        self.assertLessEqual(co_scores[self.cooccur_track.pk], 24)
+        self.assertNotIn(self.unplayable_crowd_track.pk, co_scores)
+

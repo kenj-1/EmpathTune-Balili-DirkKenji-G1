@@ -1261,3 +1261,35 @@
 - **Explicit Manual Git Staging & Commit Commands:**
   - `git add static/js/player.js templates/music/song_feeling_form.html templates/music/song_feeling_confirm_delete.html music/tests.py docs/ai-work-log.md`
   - `git commit -m "fix(player): preserve continuous audio across song meaning PJAX form saves and deletes"`
+
+
+---
+
+## Entry 31 — Feature: Adaptive Cold-Start & Collective Learning Queue Engine (`feature/adaptive-cold-start-queue`)
+
+- **Date:** 2026-12-07
+- **Branch:** `feature/adaptive-cold-start-queue` (branched from `develop` at `b0802dd`, after PR #36)
+- **Status:** `In progress` -> `Complete`
+- **Architectural & Research Rationale:**
+  - Grounded in cold-start music recommendation research (Bayesian shrinkage / contextual multi-armed bandit exploration-to-exploitation schedules, item-to-item session co-occurrence, and $k$-anonymous folksonomy priors): static ranking weights under-serve Day-1 listeners (`0` saved meanings, `0` listening events) while over-smoothing veteran listeners who have strong personal preferences.
+  - Adaptive maturity scaling gives cold-start listeners immediate crowd-validated mood priors (`<= +28`), collaborative seed co-occurrence (`<= +24`), and higher exploration diversity (`+16`), then tapers collective multipliers on `"maturing"` (`0.55x`/`0.60x`, `+10`) and `"veteran"` (`0.25x`/`0.30x`, `+8`) stages so a listener's own `SongFeeling` (`+100`) and personal `early_skip` (`-40`) always govern.
+- **3-Commit Implementation Summary:**
+  1. **Commit 1 (`807d4c4` — `feat(queue): add listener maturity profiling and collective crowd/co-occurrence signals`, `music/services/queue_retriever.py`):**
+     - Added `ListenerMaturityProfile`, `CollectiveMoodPrior`, `get_listener_maturity()` (`"cold_start"` for `feelings < 3 and events < 5`, `"maturing"`, `"veteran"` for `feelings >= 8 or events >= 20`), `get_collective_mood_priors()`, and `get_seed_cooccurrence_scores()` using bounded pure Django ORM `values(...).annotate(Count("listener_id", distinct=True))` queries with zero schema/migration changes and zero access to private `SongFeeling.note` text or usernames.
+  2. **Commit 2 (`38c53d1` — `feat(recommender): blend adaptive cold-start exploration with personal meaning priority`, `music/services/queue_retriever.py`, `music/services/recommender.py`):**
+     - Enforced $k \ge 2$ distinct-listener corroboration (`Min("listener_id")` cross-check) before unlocking full collective consensus (`<= +28`), expanded `POOL_SEED_CONTEXT` (`<= 200` bounded playable candidates) to retrieve crowd-mood and seed-co-occurring tracks even when curator `Track.moods` is empty, and integrated adaptive blending into `score_queue_candidates()` (`POST /music/api/queue/refill/`) and `recommend_tracks_for_user()` (`POST /music/api/mood-chat/`).
+     - Suppressed positive crowd/co-occurrence boosts whenever the current listener personally logged `early_skip` (`-40`), restricted queue eligibility strictly to playable catalog `Track`s (`preview_url` valid), and added privacy-safe badges (`"Popular for this mood"`, `"Listeners also queued after this"`, `"Fresh discovery for you"`) while keeping `"Matches your saved feeling"` first whenever personal data exists.
+  3. **Commit 3 (`music/tests.py`, `docs/ai-work-log.md`):**
+     - Added `AdaptiveColdStartAndCollectiveQueueTests` (`4` test methods) verifying listener maturity stage transitions & multiplier tapering, Day-1 cold-start immersion across `/music/api/queue/refill/` and `/music/api/mood-chat/`, personal `SongFeeling` (`+100`) & `early_skip` (`-40`) override, strict non-leakage of private `SongFeeling.note` strings and usernames, and $k \ge 2$ distinct-listener consensus gating.
+- **Modified Files Across Branch:**
+  - `music/services/queue_retriever.py` *(Commits 1 & 2)*
+  - `music/services/recommender.py` *(Commit 2)*
+  - `music/tests.py` *(Commit 3)*
+  - `docs/ai-work-log.md` *(Commit 3)*
+- **Secret-Free Verification Results:**
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected` (`0` database migrations required).
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test` (`Env:EMPATH_DB_MODE` and `db.sqlite3` removed afterward): **`Ran 87 tests in 25.105s — OK`** (`61` in `music.tests`, `21` in `config.tests`, `3` in `dashboard.tests`, `2` in `accounts.tests`; `db.sqlite3` absent).
+- **Explicit Manual Git Staging & Commit Commands (Commit 3):**
+  - `git add music/tests.py docs/ai-work-log.md`
+  - `git commit -m "test(queue): add adaptive cold-start learning tests and AI work log entry"`
