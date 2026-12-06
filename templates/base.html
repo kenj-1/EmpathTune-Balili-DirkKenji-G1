@@ -541,19 +541,24 @@
         var backdrop = document.getElementById("empath-sidebar-backdrop");
         var searchInput = document.getElementById("empath-global-search-input");
 
-        function setSidebar(open) {
+        function setSidebar(open, restoreTriggerFocus) {
             if (!sidebar || !toggleBtn) return;
+            var wasOpen = sidebar.classList.contains("is-open");
+            var hadFocusInside = Boolean(document.activeElement && sidebar.contains(document.activeElement));
             sidebar.classList.toggle("is-open", open);
             if (backdrop) backdrop.classList.toggle("is-open", open);
             toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+            if (!open && wasOpen && (restoreTriggerFocus || hadFocusInside)) {
+                toggleBtn.focus();
+            }
         }
         if (toggleBtn) {
             toggleBtn.addEventListener("click", function () {
                 setSidebar(!sidebar.classList.contains("is-open"));
             });
         }
-        if (closeBtn) closeBtn.addEventListener("click", function () { setSidebar(false); });
-        if (backdrop) backdrop.addEventListener("click", function () { setSidebar(false); });
+        if (closeBtn) closeBtn.addEventListener("click", function () { setSidebar(false, true); });
+        if (backdrop) backdrop.addEventListener("click", function () { setSidebar(false, false); });
 
         /* Quick-Feeling Popover & `/` Search Shortcut */
         var popover = document.getElementById("quick-feeling-popover");
@@ -568,20 +573,54 @@
         var playerBar = document.getElementById("empath-player-bar");
         var selectedMoods = [];
         var targetTrackId = null;
+        var popoverSaveSeq = 0;
+        var popoverCloseTimer = null;
+
+        function clearPopoverCloseTimer() {
+            if (popoverCloseTimer !== null) {
+                window.clearTimeout(popoverCloseTimer);
+                popoverCloseTimer = null;
+            }
+        }
 
         function getCsrf() {
             var m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
             return m ? decodeURIComponent(m[1]) : (playerBar ? playerBar.getAttribute("data-csrf-token") || "" : "");
         }
 
-        function closePopover() {
+        function parseJsonSafe(resp) {
+            return resp.text().then(function (txt) {
+                var parsed = null;
+                if (txt) {
+                    try {
+                        parsed = JSON.parse(txt);
+                    } catch (_err) {
+                        parsed = null;
+                    }
+                }
+                return { ok: resp.ok, status: resp.status, d: parsed };
+            });
+        }
+
+        function closePopover(restoreTriggerFocus) {
             if (!popover) return;
+            clearPopoverCloseTimer();
+            ++popoverSaveSeq;
+            var wasOpen = !popover.hidden;
+            var hadFocusInside = Boolean(document.activeElement && popover.contains(document.activeElement));
             popover.hidden = true;
-            if (quickBtn) quickBtn.setAttribute("aria-expanded", "false");
+            if (quickBtn) {
+                quickBtn.setAttribute("aria-expanded", "false");
+                if (wasOpen && (restoreTriggerFocus || hadFocusInside)) {
+                    quickBtn.focus();
+                }
+            }
         }
 
         function openPopover(trackId, label) {
             if (!popover) return;
+            clearPopoverCloseTimer();
+            ++popoverSaveSeq;
             targetTrackId = trackId;
             selectedMoods = [];
             for (var i = 0; i < popMoodBtns.length; i += 1) {
@@ -602,7 +641,7 @@
         if (quickBtn && popover) {
             quickBtn.addEventListener("click", function () {
                 if (!popover.hidden) {
-                    closePopover();
+                    closePopover(true);
                     return;
                 }
                 var state = window.EmpathPlayer && typeof window.EmpathPlayer.getState === "function"
@@ -613,8 +652,8 @@
                 openPopover(current && current.id ? Number(current.id) : null, label);
             });
         }
-        if (popClose) popClose.addEventListener("click", closePopover);
-        if (popCancel) popCancel.addEventListener("click", closePopover);
+        if (popClose) popClose.addEventListener("click", function () { closePopover(true); });
+        if (popCancel) popCancel.addEventListener("click", function () { closePopover(true); });
 
         for (var mIdx = 0; mIdx < popMoodBtns.length; mIdx += 1) {
             popMoodBtns[mIdx].addEventListener("click", function () {
@@ -651,6 +690,7 @@
                     }
                     return;
                 }
+                var capturedSaveSeq = ++popoverSaveSeq;
                 var tpl = playerBar.getAttribute("data-quick-feeling-template") || "/music/api/tracks/0/quick-feeling/";
                 var url = tpl.replace("/0/", "/" + encodeURIComponent(String(targetTrackId)) + "/");
                 popSave.disabled = true;
@@ -662,11 +702,14 @@
                         "Accept": "application/json",
                         "X-CSRFToken": getCsrf(),
                     },
-                    body: JSON.stringify({ moods: selectedMoods, note: noteVal }),
+                    body: JSON.stringify({ mood_slugs: selectedMoods.slice(0, 3), note: noteVal }),
                 })
-                    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+                    .then(parseJsonSafe)
                     .then(function (res) {
-                        if (!res.ok) {
+                        if (capturedSaveSeq !== popoverSaveSeq) {
+                            return;
+                        }
+                        if (!res.ok || !res.d || (res.d.status !== "ok" && res.d.status !== "queued")) {
                             if (popFeedback) {
                                 popFeedback.textContent = (res.d && res.d.message) || "Could not save feeling.";
                                 popFeedback.classList.add("is-error");
@@ -684,30 +727,43 @@
                         if (res.d && res.d.queued) {
                             document.dispatchEvent(new CustomEvent("empathtune:outbox-updated"));
                         }
-                        window.setTimeout(closePopover, 750);
+                        popoverCloseTimer = window.setTimeout(function () {
+                            if (capturedSaveSeq === popoverSaveSeq) {
+                                closePopover(false);
+                            }
+                        }, 750);
                     })
                     .catch(function () {
+                        if (capturedSaveSeq !== popoverSaveSeq) {
+                            return;
+                        }
                         if (popFeedback) {
                             popFeedback.textContent = "Network error while saving.";
                             popFeedback.classList.add("is-error");
                             popFeedback.hidden = false;
                         }
                     })
-                    .finally(function () { popSave.disabled = false; });
+                    .finally(function () {
+                        if (popSave) popSave.disabled = false;
+                    });
             });
         }
 
         document.addEventListener("empathtune:page-loaded", function () {
-            closePopover();
-            setSidebar(false);
+            closePopover(false);
+            setSidebar(false, false);
         });
 
         document.addEventListener("keydown", function (ev) {
             var tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : "";
             var inField = tag === "input" || tag === "textarea" || tag === "select" || (ev.target && ev.target.isContentEditable);
             if (ev.key === "Escape") {
-                closePopover();
-                setSidebar(false);
+                if (popover && !popover.hidden) {
+                    closePopover(true);
+                }
+                if (sidebar && sidebar.classList.contains("is-open")) {
+                    setSidebar(false, true);
+                }
                 return;
             }
             if (!inField && ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {

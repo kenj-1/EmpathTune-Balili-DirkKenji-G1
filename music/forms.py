@@ -1,7 +1,7 @@
 from django import forms
 from django.core.exceptions import ValidationError
-from django.core.validators import URLValidator
 from .models import MoodTag, SongFeeling, Track
+from .validators import validate_public_http_url
 
 
 class TrackForm(forms.ModelForm):
@@ -86,12 +86,11 @@ class TrackForm(forms.ModelForm):
     def clean_preview_url(self):
         url = (self.cleaned_data.get("preview_url") or "").strip()
         if url:
-            validator = URLValidator(schemes=["http", "https"])
             try:
-                validator(url)
+                return validate_public_http_url(url, field_label="preview URL")
             except ValidationError:
                 raise ValidationError(
-                    "Please enter a valid preview URL starting with http:// or https://."
+                    "Please enter a valid public preview URL starting with http:// or https://."
                 )
         return url
 
@@ -111,13 +110,14 @@ class TrackForm(forms.ModelForm):
         if "artist" not in self.errors and not artist:
             self.add_error("artist", "Artist name cannot be blank or whitespace only.")
         if preview_url and "preview_url" not in self.errors:
-            validator = URLValidator(schemes=["http", "https"])
             try:
-                validator(preview_url)
+                cleaned_data["preview_url"] = validate_public_http_url(
+                    preview_url, field_label="preview URL"
+                )
             except ValidationError:
                 self.add_error(
                     "preview_url",
-                    "Please enter a valid preview URL starting with http:// or https://.",
+                    "Please enter a valid public preview URL starting with http:// or https://.",
                 )
 
         return cleaned_data

@@ -1,4 +1,5 @@
 import json
+import math
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -7,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.db import IntegrityError, transaction
 from django.db.models import Q
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
@@ -17,6 +18,7 @@ from django.views.generic import CreateView, DeleteView, ListView, TemplateView,
 
 from .forms import SongFeelingForm, TrackForm
 from .models import ListeningEvent, MoodTag, SongFeeling, SyncOutbox, Track
+from .validators import validate_public_http_url
 from .services.itunes import search_itunes_tracks
 from .services.mood_nlp import CANONICAL_MOOD_LABELS, interpret_listening_intent
 from .services.outbox_sync import (
@@ -34,6 +36,36 @@ from .services.queue_retriever import (
 )
 from .services.recommender import recommend_tracks_for_user
 
+MAX_DB_INT_PK = 9_223_372_036_854_775_807
+
+
+def _clean_query_text(raw_val: object, max_len: int = 200) -> str:
+    """Strip NUL bytes and surrounding whitespace from query/form text safely."""
+    if raw_val is None:
+        return ""
+    return str(raw_val).replace("\x00", "").strip()[:max_len]
+
+
+def _get_object_or_404_safe_pk(queryset_or_model, raw_pk):
+    """Guard 64-bit integer PK bounds before querying SQLite/PostgreSQL to prevent OverflowError 500s."""
+    if isinstance(raw_pk, bool) or raw_pk is None:
+        raise Http404("No matching record found.")
+    try:
+        parsed_pk = int(raw_pk)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise Http404("No matching record found.") from exc
+    if parsed_pk <= 0 or parsed_pk > MAX_DB_INT_PK:
+        raise Http404("No matching record found.")
+    return get_object_or_404(queryset_or_model, pk=parsed_pk)
+
+
+def _wants_json_response(request) -> bool:
+    accept = (request.headers.get("Accept") or "").lower()
+    content_type = (request.content_type or "").lower()
+    return ("application/json" in accept and "text/html" not in accept) or (
+        "application/json" in content_type
+    )
+
 
 class CuratorRequiredMixin(LoginRequiredMixin):
     """Ensures the current user is authenticated and holds Curator or Superuser privileges."""
@@ -42,10 +74,10 @@ class CuratorRequiredMixin(LoginRequiredMixin):
         if not request.user.is_authenticated:
             return self.handle_no_permission()
         if getattr(request.user, "role", None) != "curator" and not request.user.is_superuser:
-            messages.error(
-                request,
-                "Access denied: You do not have Curator privileges to manage the music catalog.",
-            )
+            msg = "Access denied: You do not have Curator privileges to manage the music catalog."
+            if _wants_json_response(request):
+                return JsonResponse({"status": "error", "message": msg}, status=403)
+            messages.error(request, msg)
             return redirect("dashboard:listener")
         return super().dispatch(request, *args, **kwargs)
 
@@ -57,10 +89,10 @@ class ListenerRequiredMixin(LoginRequiredMixin):
         if not request.user.is_authenticated:
             return self.handle_no_permission()
         if getattr(request.user, "role", None) != "listener" and not request.user.is_superuser:
-            messages.error(
-                request,
-                "Access denied: Curators cannot access personal Listener song meanings.",
-            )
+            msg = "Access denied: Curators cannot access personal Listener song meanings."
+            if _wants_json_response(request):
+                return JsonResponse({"status": "error", "message": msg}, status=403)
+            messages.error(request, msg)
             return redirect("dashboard:curator")
         return super().dispatch(request, *args, **kwargs)
 
@@ -69,11 +101,12 @@ class TrackListView(CuratorRequiredMixin, ListView):
     model = Track
     template_name = "music/curator_track_list.html"
     context_object_name = "tracks"
+    http_method_names = ["get", "head", "options"]
 
     def get_queryset(self):
         queryset = Track.objects.select_related("created_by").prefetch_related("moods")
-        q = self.request.GET.get("q", "").strip()
-        mood = self.request.GET.get("mood", "").strip()
+        q = _clean_query_text(self.request.GET.get("q", ""), 200)
+        mood = _clean_query_text(self.request.GET.get("mood", ""), 30)
 
         if q:
             queryset = queryset.filter(
@@ -90,8 +123,8 @@ class TrackListView(CuratorRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["mood_tags"] = MoodTag.objects.all()
-        context["search_query"] = self.request.GET.get("q", "").strip()
-        context["selected_mood"] = self.request.GET.get("mood", "").strip()
+        context["search_query"] = _clean_query_text(self.request.GET.get("q", ""), 200)
+        context["selected_mood"] = _clean_query_text(self.request.GET.get("mood", ""), 30)
         context["total_catalog_count"] = Track.objects.count()
         return context
 
@@ -101,6 +134,7 @@ class TrackCreateView(CuratorRequiredMixin, CreateView):
     form_class = TrackForm
     template_name = "music/curator_track_form.html"
     success_url = reverse_lazy("music:curator_track_list")
+    http_method_names = ["get", "post", "head", "options"]
 
     def form_valid(self, form):
         with transaction.atomic():
@@ -124,13 +158,14 @@ class TrackUpdateView(CuratorRequiredMixin, UpdateView):
     form_class = TrackForm
     template_name = "music/curator_track_form.html"
     success_url = reverse_lazy("music:curator_track_list")
+    http_method_names = ["get", "post", "head", "options"]
 
     def get_queryset(self):
         return Track.objects.select_related("created_by").prefetch_related("moods")
 
     def get_object(self, queryset=None):
         qs = queryset if queryset is not None else self.get_queryset()
-        return get_object_or_404(qs, pk=self.kwargs.get(self.pk_url_kwarg))
+        return _get_object_or_404_safe_pk(qs, self.kwargs.get(self.pk_url_kwarg))
 
     def form_valid(self, form):
         with transaction.atomic():
@@ -160,7 +195,7 @@ class TrackDeleteView(CuratorRequiredMixin, DeleteView):
 
     def get_object(self, queryset=None):
         qs = queryset if queryset is not None else self.get_queryset()
-        return get_object_or_404(qs, pk=self.kwargs.get(self.pk_url_kwarg))
+        return _get_object_or_404_safe_pk(qs, self.kwargs.get(self.pk_url_kwarg))
 
     def form_valid(self, form):
         track_title = self.object.title
@@ -178,11 +213,12 @@ class TrackDiscoverView(ListenerRequiredMixin, ListView):
     model = Track
     template_name = "music/track_discover.html"
     context_object_name = "tracks"
+    http_method_names = ["get", "head", "options"]
 
     def get_queryset(self):
         queryset = Track.objects.select_related("created_by").prefetch_related("moods")
-        q = self.request.GET.get("q", "").strip()
-        mood = self.request.GET.get("mood", "").strip()
+        q = _clean_query_text(self.request.GET.get("q", ""), 200)
+        mood = _clean_query_text(self.request.GET.get("mood", ""), 30)
 
         if q:
             queryset = queryset.filter(
@@ -209,8 +245,8 @@ class TrackDiscoverView(ListenerRequiredMixin, ListView):
             track.user_feeling = feelings_by_track.get(track.pk)
 
         context["mood_tags"] = MoodTag.objects.all()
-        context["search_query"] = self.request.GET.get("q", "").strip()
-        context["selected_mood"] = self.request.GET.get("mood", "").strip()
+        context["search_query"] = _clean_query_text(self.request.GET.get("q", ""), 200)
+        context["selected_mood"] = _clean_query_text(self.request.GET.get("mood", ""), 30)
         context["saved_track_ids"] = set(feelings_by_track.keys())
         context["total_catalog_count"] = Track.objects.count()
         return context
@@ -218,11 +254,12 @@ class TrackDiscoverView(ListenerRequiredMixin, ListView):
 
 class SongFeelingUpsertView(ListenerRequiredMixin, View):
     template_name = "music/song_feeling_form.html"
+    http_method_names = ["get", "post", "head", "options"]
 
     def get_track(self, track_id):
-        return get_object_or_404(
+        return _get_object_or_404_safe_pk(
             Track.objects.select_related("created_by").prefetch_related("moods"),
-            pk=track_id,
+            track_id,
         )
 
     def get(self, request, track_id):
@@ -340,6 +377,7 @@ class MySongFeelingsListView(ListenerRequiredMixin, ListView):
     model = SongFeeling
     template_name = "music/my_feelings_list.html"
     context_object_name = "feelings"
+    http_method_names = ["get", "head", "options"]
 
     def get_queryset(self):
         queryset = (
@@ -347,9 +385,9 @@ class MySongFeelingsListView(ListenerRequiredMixin, ListView):
             .select_related("track", "listener")
             .prefetch_related("moods", "track__moods")
         )
-        mood = self.request.GET.get("mood", "").strip()
-        q = self.request.GET.get("q", "").strip()
-        favorites_only = self.request.GET.get("favorites", "").strip() == "1"
+        mood = _clean_query_text(self.request.GET.get("mood", ""), 30)
+        q = _clean_query_text(self.request.GET.get("q", ""), 200)
+        favorites_only = _clean_query_text(self.request.GET.get("favorites", ""), 10) == "1"
 
         if mood:
             queryset = queryset.filter(moods__slug=mood)
@@ -368,9 +406,9 @@ class MySongFeelingsListView(ListenerRequiredMixin, ListView):
         context = super().get_context_data(**kwargs)
         user_qs = SongFeeling.objects.filter(listener=self.request.user)
         context["mood_tags"] = MoodTag.objects.all()
-        context["selected_mood"] = self.request.GET.get("mood", "").strip()
-        context["search_query"] = self.request.GET.get("q", "").strip()
-        context["favorites_only"] = self.request.GET.get("favorites", "").strip() == "1"
+        context["selected_mood"] = _clean_query_text(self.request.GET.get("mood", ""), 30)
+        context["search_query"] = _clean_query_text(self.request.GET.get("q", ""), 200)
+        context["favorites_only"] = _clean_query_text(self.request.GET.get("favorites", ""), 10) == "1"
         context["total_feelings_count"] = user_qs.count()
         context["favorites_count"] = user_qs.filter(is_favorite=True).count()
         return context
@@ -393,7 +431,7 @@ class SongFeelingDeleteView(ListenerRequiredMixin, DeleteView):
 
     def get_object(self, queryset=None):
         qs = queryset if queryset is not None else self.get_queryset()
-        return get_object_or_404(qs, pk=self.kwargs.get(self.pk_url_kwarg))
+        return _get_object_or_404_safe_pk(qs, self.kwargs.get(self.pk_url_kwarg))
 
     def form_valid(self, form):
         track_title = self.object.track.title
@@ -417,6 +455,7 @@ class SoundProfileInsightsView(ListenerRequiredMixin, TemplateView):
     """
 
     template_name = "music/sound_profile.html"
+    http_method_names = ["get", "head", "options"]
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -593,9 +632,10 @@ class ListeningHistoryListView(ListenerRequiredMixin, ListView):
     template_name = "music/listening_history.html"
     context_object_name = "events"
     paginate_by = 20
+    http_method_names = ["get", "head", "options"]
 
     def get_selected_event(self) -> str:
-        return self.request.GET.get("event", "").strip()
+        return _clean_query_text(self.request.GET.get("event", ""), 40)
 
     def get_queryset(self):
         queryset = (
@@ -639,15 +679,19 @@ _strict_http_url_validator = URLValidator(schemes=["http", "https"])
 
 
 def _clean_optional_url_field(raw_value, field_name: str, errors: dict[str, str]) -> str:
-    value = str(raw_value or "").strip()
+    if raw_value is None:
+        return ""
+    if isinstance(raw_value, bool) or not isinstance(raw_value, str):
+        errors[field_name] = f"Enter a valid public http:// or https:// URL for {field_name}."
+        return ""
+    value = raw_value.replace("\x00", "").strip()
     if not value:
         return ""
     try:
-        _strict_http_url_validator(value)
+        return validate_public_http_url(value, field_label=field_name)
     except ValidationError:
-        errors[field_name] = f"Enter a valid http:// or https:// URL for {field_name}."
+        errors[field_name] = f"Enter a valid public http:// or https:// URL for {field_name}."
         return ""
-    return value
 
 
 def serialize_track_payload(track: Track) -> dict:
@@ -679,24 +723,54 @@ def import_external_track(data: dict, user) -> tuple[Track, bool]:
         raise ValidationError({"__all__": ["Track metadata payload must be an object."]})
 
     errors: dict[str, str] = {}
-    source_provider = str(data.get("source_provider") or Track.SOURCE_ITUNES).strip().lower()
-    if source_provider not in ALLOWED_EXTERNAL_PROVIDERS:
+    raw_provider = data.get("source_provider")
+    if raw_provider is None or raw_provider == "":
+        source_provider = Track.SOURCE_ITUNES
+    elif isinstance(raw_provider, bool) or not isinstance(raw_provider, str):
+        errors["source_provider"] = "Unsupported external music provider."
+        source_provider = ""
+    else:
+        source_provider = raw_provider.replace("\x00", "").strip().lower()
+    if source_provider and source_provider not in ALLOWED_EXTERNAL_PROVIDERS:
         errors["source_provider"] = "Unsupported external music provider."
 
-    external_id = str(data.get("external_id") or "").strip()[:120]
-    if not external_id:
+    raw_ext_id = data.get("external_id")
+    if raw_ext_id is None or raw_ext_id == "":
+        external_id = ""
+    elif isinstance(raw_ext_id, bool) or not isinstance(raw_ext_id, (str, int)):
+        errors["external_id"] = "External track identifier must be a string or integer."
+        external_id = ""
+    else:
+        external_id = str(raw_ext_id).replace("\x00", "").strip()[:120]
+    if not external_id and "external_id" not in errors:
         errors["external_id"] = "External track identifier is required."
 
-    title = str(data.get("title") or "").strip()[:200]
-    if not title:
-        errors["title"] = "Track title is required."
+    def _clean_required_str(key: str, label: str, max_len: int) -> str:
+        raw_val = data.get(key)
+        if raw_val is None:
+            errors[key] = f"{label} is required."
+            return ""
+        if isinstance(raw_val, bool) or not isinstance(raw_val, str):
+            errors[key] = f"{label} must be text."
+            return ""
+        cleaned = raw_val.replace("\x00", "").strip()[:max_len]
+        if not cleaned:
+            errors[key] = f"{label} is required."
+        return cleaned
 
-    artist = str(data.get("artist") or "").strip()[:200]
-    if not artist:
-        errors["artist"] = "Artist name is required."
+    def _clean_optional_str(key: str, label: str, max_len: int) -> str:
+        raw_val = data.get(key)
+        if raw_val is None or raw_val == "":
+            return ""
+        if isinstance(raw_val, bool) or not isinstance(raw_val, str):
+            errors[key] = f"{label} must be text."
+            return ""
+        return raw_val.replace("\x00", "").strip()[:max_len]
 
-    album = str(data.get("album") or "").strip()[:200]
-    genre = str(data.get("genre") or "").strip()[:80]
+    title = _clean_required_str("title", "Track title", 200)
+    artist = _clean_required_str("artist", "Artist name", 200)
+    album = _clean_optional_str("album", "Album", 200)
+    genre = _clean_optional_str("genre", "Genre", 80)
     artwork_url = _clean_optional_url_field(data.get("artwork_url"), "artwork_url", errors)
     preview_url = _clean_optional_url_field(data.get("preview_url"), "preview_url", errors)
     store_url = _clean_optional_url_field(data.get("store_url"), "store_url", errors)
@@ -709,13 +783,16 @@ def import_external_track(data: dict, user) -> tuple[Track, bool]:
     raw_duration = data.get("duration_seconds", 30)
     if raw_duration in (None, ""):
         duration_seconds = 30
+    elif isinstance(raw_duration, bool):
+        errors["duration_seconds"] = "Duration must be a positive integer in seconds."
+        duration_seconds = 30
     else:
         try:
             parsed_duration = int(raw_duration)
-            if parsed_duration <= 0:
+            if parsed_duration <= 0 or parsed_duration > 86_400:
                 raise ValueError
             duration_seconds = min(30, parsed_duration) if source_provider == Track.SOURCE_ITUNES else parsed_duration
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             errors["duration_seconds"] = "Duration must be a positive integer in seconds."
             duration_seconds = 30
 
@@ -776,9 +853,9 @@ def import_external_track(data: dict, user) -> tuple[Track, bool]:
 @require_GET
 def music_search_api_view(request):
     """Authenticated JSON search endpoint (`/music/api/search/?q=<term>`)."""
-    query = request.GET.get("q", "")
+    query = _clean_query_text(request.GET.get("q", ""), 200)
     limit = request.GET.get("limit", 12)
-    country = request.GET.get("country", "PH")
+    country = _clean_query_text(request.GET.get("country", "PH"), 8) or "PH"
 
     payload = search_itunes_tracks(query=query, limit=limit, country=country)
     results = payload.get("results") or []
@@ -900,12 +977,18 @@ def listening_event_api_view(request):
     else:
         try:
             parsed_track_id = int(raw_track_id)
-            if parsed_track_id <= 0:
+            if parsed_track_id <= 0 or parsed_track_id > MAX_DB_INT_PK:
                 raise ValueError
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             errors["track_id"] = "track_id must be a positive integer."
+            parsed_track_id = None
 
-    event_type = str(raw_data.get("event_type") or "").strip()
+    raw_event_type = raw_data.get("event_type")
+    event_type = (
+        raw_event_type.replace("\x00", "").strip()
+        if isinstance(raw_event_type, str)
+        else ""
+    )
     if event_type not in ListeningEvent.VALID_EVENT_TYPES:
         errors["event_type"] = (
             "event_type must be one of: " + ", ".join(ListeningEvent.VALID_EVENT_TYPES) + "."
@@ -918,9 +1001,12 @@ def listening_event_api_view(request):
             errors["listened_seconds"] = "listened_seconds must be an integer."
         else:
             try:
-                parsed_seconds = int(float(raw_seconds))
+                parsed_float = float(raw_seconds)
+                if not math.isfinite(parsed_float):
+                    raise ValueError("Non-finite seconds")
+                parsed_seconds = int(parsed_float)
                 clamped_seconds = max(0, min(3600, parsed_seconds))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 errors["listened_seconds"] = "listened_seconds must be a numeric value."
 
     if errors:
@@ -949,7 +1035,7 @@ def listening_event_api_view(request):
     }
 
     def _write_listening_event():
-        track = get_object_or_404(Track, pk=parsed_track_id)
+        track = _get_object_or_404_safe_pk(Track, parsed_track_id)
         with transaction.atomic():
             event = ListeningEvent(
                 listener=request.user,
@@ -1026,7 +1112,7 @@ def track_checkin_status_api_view(request, track_id: int):
     """
     if not _has_listener_privileges(request.user):
         return _listener_forbidden_json()
-    track = get_object_or_404(Track, pk=track_id)
+    track = _get_object_or_404_safe_pk(Track, track_id)
     has_feeling = SongFeeling.objects.filter(listener=request.user, track=track).exists()
     return JsonResponse(
         {
@@ -1046,7 +1132,7 @@ def track_quick_feeling_api_view(request, track_id: int):
     """
     if not _has_listener_privileges(request.user):
         return _listener_forbidden_json()
-    track = get_object_or_404(Track, pk=track_id)
+    track = _get_object_or_404_safe_pk(Track, track_id)
     content_type = (request.content_type or "").lower()
 
     errors: dict[str, str] = {}
@@ -1074,17 +1160,23 @@ def track_quick_feeling_api_view(request, track_id: int):
                 },
                 status=400,
             )
-        raw_moods = raw_data.get("mood_slugs", [])
+        raw_moods = raw_data.get("mood_slugs")
+        if raw_moods is None and "moods" in raw_data:
+            raw_moods = raw_data.get("moods")
         if raw_moods in (None, ""):
             raw_moods_list = []
         elif isinstance(raw_moods, str):
-            raw_moods_list = [part.strip().lower() for part in raw_moods.split(",") if part.strip()]
+            raw_moods_list = [
+                part.replace("\x00", "").strip().lower()
+                for part in raw_moods.split(",")
+                if part.replace("\x00", "").strip()
+            ]
         elif isinstance(raw_moods, list):
             for item in raw_moods:
                 if not isinstance(item, str):
                     errors["mood_slugs"] = "Each mood slug must be a string."
                     break
-                cleaned_slug = item.strip().lower()
+                cleaned_slug = item.replace("\x00", "").strip().lower()
                 if cleaned_slug:
                     raw_moods_list.append(cleaned_slug)
         else:
@@ -1092,9 +1184,10 @@ def track_quick_feeling_api_view(request, track_id: int):
 
         raw_note = raw_data.get("note", "")
     else:
-        for entry in request.POST.getlist("mood_slugs"):
+        form_mood_entries = request.POST.getlist("mood_slugs") or request.POST.getlist("moods")
+        for entry in form_mood_entries:
             for part in str(entry).split(","):
-                cleaned_slug = part.strip().lower()
+                cleaned_slug = part.replace("\x00", "").strip().lower()
                 if cleaned_slug:
                     raw_moods_list.append(cleaned_slug)
         raw_note = request.POST.get("note", "")
@@ -1110,7 +1203,7 @@ def track_quick_feeling_api_view(request, track_id: int):
         errors["note"] = "Personal note must be text."
         cleaned_note = ""
     else:
-        cleaned_note = raw_note.strip()
+        cleaned_note = raw_note.replace("\x00", "").strip()
         if len(cleaned_note) > 240:
             errors["note"] = "Personal note must be 240 characters or fewer."
 
@@ -1329,7 +1422,7 @@ def mood_chat_api_view(request):
             status=400,
         )
     else:
-        raw_prompt = raw_prompt_val.strip()[:500]
+        raw_prompt = raw_prompt_val.replace("\x00", "").strip()[:500]
 
     raw_feedback_val = raw_data.get("session_feedback", "")
     session_feedback = ""
@@ -1445,7 +1538,7 @@ def track_toggle_favorite_api_view(request, track_id: int):
     """
     if not _has_listener_privileges(request.user):
         return _listener_forbidden_json()
-    track = get_object_or_404(Track, pk=track_id)
+    track = _get_object_or_404_safe_pk(Track, track_id)
 
     natural_key = build_song_feeling_natural_key(request.user.username, track.pk)
     payload = {
@@ -1573,9 +1666,9 @@ def queue_refill_api_view(request):
         else:
             try:
                 parsed_seed_id = int(raw_seed_id)
-                if parsed_seed_id <= 0:
+                if parsed_seed_id <= 0 or parsed_seed_id > MAX_DB_INT_PK:
                     raise ValueError
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 errors["seed_track_id"] = "seed_track_id must be a positive integer."
                 parsed_seed_id = None
 
@@ -1586,7 +1679,7 @@ def queue_refill_api_view(request):
         if isinstance(raw_val, bool) or not isinstance(raw_val, str):
             errors[field_key] = f"{field_key} must be a string."
             return ""
-        return raw_val.strip()[:max_len]
+        return raw_val.replace("\x00", "").strip()[:max_len]
 
     cleaned_seed_title = _clean_optional_seed_text("seed_title", 200)
     cleaned_seed_artist = _clean_optional_seed_text("seed_artist", 200)
@@ -1608,24 +1701,24 @@ def queue_refill_api_view(request):
                     break
                 try:
                     parsed_item = int(item)
-                    if parsed_item <= 0:
+                    if parsed_item <= 0 or parsed_item > MAX_DB_INT_PK:
                         raise ValueError
                     cleaned_excluded_ids.append(parsed_item)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     errors["excluded_ids"] = "Each excluded track ID must be a positive integer."
                     break
     else:
         for entry in request.POST.getlist("excluded_ids"):
             for part in str(entry).split(","):
-                part = part.strip()
+                part = part.replace("\x00", "").strip()
                 if not part:
                     continue
                 try:
                     parsed_item = int(part)
-                    if parsed_item <= 0:
+                    if parsed_item <= 0 or parsed_item > MAX_DB_INT_PK:
                         raise ValueError
                     cleaned_excluded_ids.append(parsed_item)
-                except ValueError:
+                except (ValueError, OverflowError):
                     errors["excluded_ids"] = "Each excluded track ID must be a positive integer."
                     break
 
@@ -1732,11 +1825,21 @@ def queue_refill_api_view(request):
                     QUEUE_REFILL_MIN_LIMIT,
                     min(QUEUE_REFILL_MAX_LIMIT, parsed_limit),
                 )
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 errors["limit"] = "limit must be an integer."
 
     raw_strict_mood = raw_data.get("strict_mood", False)
-    strict_mood = str(raw_strict_mood).strip().lower() in ("1", "true", "yes") if isinstance(raw_strict_mood, str) else bool(raw_strict_mood)
+    strict_mood = False
+    if raw_strict_mood in (None, ""):
+        strict_mood = False
+    elif isinstance(raw_strict_mood, bool):
+        strict_mood = raw_strict_mood
+    elif isinstance(raw_strict_mood, int) and raw_strict_mood in (0, 1):
+        strict_mood = bool(raw_strict_mood)
+    elif isinstance(raw_strict_mood, str):
+        strict_mood = raw_strict_mood.replace("\x00", "").strip().lower() in ("1", "true", "yes")
+    else:
+        errors["strict_mood"] = "strict_mood must be a boolean."
 
     if errors:
         return JsonResponse(

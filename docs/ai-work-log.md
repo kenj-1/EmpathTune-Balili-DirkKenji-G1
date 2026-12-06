@@ -1126,3 +1126,98 @@
 - **Explicit Manual Git Staging & Commit Commands:**
   - `git add config/settings.py config/tests.py .env.example README.md docs/FINAL_SRS_UPDATE_CHECKLIST.md docs/project-context.md docs/ai-work-log.md`
   - `git commit -m "deploy: finalize production settings, static build, and deployment docs"`
+
+
+---
+
+## Entry 28 — Comprehensive System QA Audit, Root-Cause Hardening, & Regression Test Expansion (`qa/comprehensive-system-audit`)
+
+- **Date:** 2026-12-06
+- **Branch:** `qa/comprehensive-system-audit` (branched from `develop` at `651fd35`, after PR #32)
+- **Status:** `In progress`
+- **Planned Scope:**
+  1. **Endpoint Diagnostics (400 & 500 Sweep):** Audit all URL patterns across `config/`, `accounts/`, `dashboard/`, and `music/` under both `DEBUG=True` and `DEBUG=False` (`Client(raise_request_exception=False)`), verifying clean `400`/`404`/`405` handling on malformed JSON, empty POSTs, invalid types, boundary IDs (`999999`), unsupported HTTP methods, and custom `400.html` / `403.html` / `404.html` / `500.html` templates.
+  2. **Queueing Engine & `Tune My Mood` Automation:** Audit and expand automated unit/integration tests for multi-signal scoring (`SongFeeling` priority, behavioral boosts/penalties, English/Taglish negation filtering), dynamic refill & deduplication, artist diversity, manual queue preservation, and `Tune My Mood` autoplay JSON contracts.
+  3. **Fallback & Resilience Testing:** Verify missing/failed `preview_url` handling (zero demo-audio substitution), provider timeout/HTTP error resilience, and empty/low-confidence mood clarification fallbacks.
+  4. **Sync vs. Async Flow Integrity:** Audit atomic DB transactions, `WSGI`/`ASGI` settings, `fetch()` CSRF headers (`X-CSRFToken`), stale-response race protection across rapid mood/skip/PJAX actions, and actual-listening 10-second gentle check-in progression.
+  5. **Security & Data Security Audit:** Enforce CSRF (`Client(enforce_csrf_checks=True)`), RBAC (`listener` vs `curator`), cross-user IDOR isolation, `preview_url` scheme validation (`javascript:`, `data:`, `ftp:`, `file:`), XSS output escaping, and secret-free repository scan.
+  6. **UX, Accessibility & Verification Deliverables:** Audit Midnight Indigo empty/error states, `Escape` dismissal, focus retention, non-blocking check-ins; run `manage.py check`, `manage.py check --deploy`, and full `manage.py test` in isolated local mode (`db.sqlite3` cleaned up); create `docs/QA_AUDIT_REPORT.md` and mark Entry 28 `Complete`.
+
+
+### Completion Update (`In progress` -> `Complete`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Root-Cause Fixes Applied:**
+  1. **`DEF-01` Quick-Feeling Popover `400` Fix (`templates/base.html`, `music/views.py`):** Aligned `#quick-feeling-popover` to post `mood_slugs` and hardened `track_quick_feeling_api_view` to accept both `mood_slugs` and `moods` in JSON and form payloads.
+  2. **`DEF-02` Custom Zero-Context `400.html` (`templates/400.html`):** Created standalone Midnight Indigo `templates/400.html` safe against `DisallowedHost` / pre-auth `SuspiciousOperation` under `DEBUG=False`.
+  3. **`DEF-03` Strict `405 Method Not Allowed` Guards (`accounts/views.py`, `dashboard/views.py`, `music/views.py`):** Added `@require_safe` on dashboard GET views, `@require_http_methods(["GET", "HEAD", "POST"])` on `register_view`, and explicit `http_method_names` across all class-based views.
+  4. **`DEF-04` & `DEF-05` Integer/Float Overflow, NUL-Byte & Type Hardening (`music/views.py`, `music/services/queue_retriever.py`):** Added 64-bit `MAX_DB_INT_PK` bounds (`_get_object_or_404_safe_pk`, `_normalize_positive_ids`), `math.isfinite` + `OverflowError` handling on numeric JSON inputs, `\x00` stripping (`_clean_query_text`), scalar type validation in `import_external_track`, and JSON `403` support on cross-role RBAC checks (`_wants_json_response`).
+  5. **`DEF-06` WSGI/ASGI & Production Security Headers (`config/settings.py`):** Added `ASGI_APPLICATION = "config.asgi.application"`, `resolve_hsts_seconds` (`31536000` in production), `resolve_ssl_redirect` (auto-enabled on Render HTTPS), `SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"`, and `SESSION_COOKIE_HTTPONLY = True`.
+  6. **`DEF-07` & `DEF-08` Frontend Async Race Protection & UX Focus Retention (`static/js/player.js`, `static/js/mood_chat.js`, `static/js/discover.js`, `templates/base.html`):** Added safe non-JSON response parsing (`readJsonResponse`/`parseJsonSafe`), `capturedPlayerSelection`/`checkInSaveSeq`/`popoverSaveSeq` stale-response race guards, keyboard focus retention across `renderQueueUI` reorder/remove updates, `Escape` trigger-focus restoration, and compact `♥`/`♡` `.empath-fav-toggle` icon preservation.
+- **Automated Test Expansion & QA Report (`config/tests.py`, `music/tests.py`, `docs/QA_AUDIT_REPORT.md`):**
+  - Added `+3` test methods in `config/tests.py` and `+7` test methods in `ComprehensiveSystemQAAuditTests` (`music/tests.py`, including a sandboxed Node.js VM harness for `player.js` + `mood_chat.js`), expanding total automated coverage from `66` to **`76` passing tests**.
+  - Created `docs/QA_AUDIT_REPORT.md` documenting all findings, root causes fixed, automated coverage, and the manual browser/provider smoke-test checklist.
+- **Modified & Created Files (Unstaged for Manual Commit):**
+  - `accounts/views.py`
+  - `config/settings.py`
+  - `config/tests.py`
+  - `dashboard/views.py`
+  - `music/services/queue_retriever.py`
+  - `music/tests.py`
+  - `music/views.py`
+  - `static/js/discover.js`
+  - `static/js/mood_chat.js`
+  - `static/js/player.js`
+  - `templates/400.html` *(new)*
+  - `templates/base.html`
+  - `docs/QA_AUDIT_REPORT.md` *(new)*
+  - `docs/project-context.md`
+  - `docs/ai-work-log.md`
+- **Secret-Free Verification Results:**
+  - `node --check static/js/*.js`: Exited `0`.
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected` (`0` database migrations required).
+  - `.\.venv\Scripts\python.exe manage.py check --deploy` (`DJANGO_DEBUG=0`, strong `EMPATH_SECRET_KEY`, `RENDER_EXTERNAL_HOSTNAME` set): `System check identified no issues (0 silenced).`
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test` (`Env:EMPATH_DB_MODE` and temporary `db.sqlite3` cleaned up afterward): **`Ran 76 tests in 39.926s — OK`** (`51` in `music.tests`, `20` in `config.tests`, `3` in `dashboard.tests`, `2` in `accounts.tests`; `db.sqlite3` absent).
+
+
+---
+
+## Entry 29 — System Diagnostic, Database Migration Safety, Cybersecurity (SQLi/IDOR/SSRF/XSS/Mass Assignment), Deployment & Playback Integrity Audit
+
+- **Date:** 2026-12-07
+- **Branch:** `qa/comprehensive-system-audit` (continuing on current branch at `bcd9f6b`, without merging into `develop` or `main`)
+- **Status:** `In progress`
+- **Planned Scope:**
+  1. **Database Migration & Handling Diagnostics:** Verify `makemigrations --check --dry-run`, `showmigrations`, and `migrate --plan`; add PostgreSQL session timeout guards (`statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`) in `config/database.py`; verify `PRAGMA foreign_keys = ON` in local SQLite test mode.
+  2. **Basic & Advanced Cybersecurity Audit:** Scan for SQLi/ORM misuse (`.raw()`, `.extra()`, `RawSQL`, `cursor.execute()`, dynamic `order_by()`/`**kwargs`), enforce SSRF public-host validation rejecting private/loopback IPs & `localhost` on `preview_url`/`artwork_url`/`store_url`, verify mass-assignment immunity (`user_id`, `listener_id`, `role`, `is_staff`, `is_superuser`, `id`), CSRF, Stored/Reflected XSS, and secret hygiene.
+  3. **Deployment Foundation & Playback Integrity:** Explicitly set `CSRF_COOKIE_SAMESITE = "Lax"` and `SESSION_COOKIE_SAMESITE = "Lax"` in `config/settings.py`, verify `check`, `check --deploy`, and `collectstatic --noinput` (cleaning up `staticfiles/` and `db.sqlite3`), expand automated regression tests, and publish `docs/SECURITY_AND_DEPLOYMENT_AUDIT.md`.
+
+
+### Completion Update (`In progress` -> `Complete`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Hardening & Audit Deliverables Completed:**
+  1. **Database Migration & Session Timeout Hardening (`config/database.py`):** Verified `makemigrations --check --dry-run` (`No changes detected`), `showmigrations`, and `migrate --plan`; added PostgreSQL session timeout guards (`-c statement_timeout=30000 -c lock_timeout=10000 -c idle_in_transaction_session_timeout=60000`) to `OPTIONS["options"]`; verified SQLite `PRAGMA foreign_keys = ON` (`1`).
+  2. **SSRF & Public URL Hardening (`music/validators.py`, `music/models.py`, `music/forms.py`, `music/views.py`, `music/services/itunes.py`):** Added `validate_public_http_url` blocking `javascript:`, `data:`, `file:`, `ftp:`, `localhost`, `*.localhost`, `*.local`, `*.internal`, `127.0.0.1`, `169.254.169.254`, RFC1918 private ranges (`10.*`, `172.16–31.*`, `192.168.*`), `::1`, and decimal/hex IPv4 obfuscation with zero new migrations required.
+  3. **Cookie SameSite & Deployment Verification (`config/settings.py`):** Explicitly set `SESSION_COOKIE_SAMESITE = "Lax"` and `CSRF_COOKIE_SAMESITE = "Lax"` alongside `SESSION_COOKIE_HTTPONLY = True`, HSTS, and Render SSL redirect settings (`0` issues on `manage.py check --deploy`, `133` static files compiled cleanly via `collectstatic --noinput`).
+  4. **Expanded Automated Regression Suite & Security Report (`config/tests.py`, `music/tests.py`, `docs/SECURITY_AND_DEPLOYMENT_AUDIT.md`):** Added `+3` comprehensive tests covering PostgreSQL session timeouts / `SameSite=Lax` / SQLite `PRAGMA foreign_keys`, SSRF host blocking across forms/models/import/iTunes, mass-assignment tampering, and SQLi ORM safety (`79/79` tests passing in `70.841s`).
+- **Modified & Created Files (Unstaged for Manual Commit):**
+  - `config/database.py`
+  - `config/settings.py`
+  - `config/tests.py`
+  - `music/validators.py` *(new)*
+  - `music/models.py`
+  - `music/forms.py`
+  - `music/views.py`
+  - `music/services/itunes.py`
+  - `music/tests.py`
+  - `docs/SECURITY_AND_DEPLOYMENT_AUDIT.md` *(new)*
+  - `docs/ai-work-log.md`
+- **Secret-Free Verification Results:**
+  - `manage.py check`: `System check identified no issues (0 silenced).`
+  - `manage.py makemigrations --check --dry-run`: `No changes detected`
+  - `manage.py check --deploy` (Render production env): `System check identified no issues (0 silenced).`
+  - `manage.py collectstatic --noinput` (`staticfiles/` removed afterward): `133 static files copied ... 133 post-processed.`
+  - `manage.py test` (`EMPATH_DB_MODE=local`, `db.sqlite3` removed afterward): **`Ran 79 tests in 70.841s — OK`** (`53` in `music.tests`, `21` in `config.tests`, `3` in `dashboard.tests`, `2` in `accounts.tests`; `db.sqlite3` and `staticfiles/` absent).
+- **Explicit Manual Git Staging & Commit Commands:**
+  - `git add config/database.py config/settings.py config/tests.py music/validators.py music/models.py music/forms.py music/views.py music/services/itunes.py music/tests.py docs/SECURITY_AND_DEPLOYMENT_AUDIT.md docs/ai-work-log.md`
+  - `git commit -m "security(audit): harden DB timeouts, SSRF URL validation, cookies, and regression suite"`
