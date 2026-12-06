@@ -1178,3 +1178,46 @@
   - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected` (`0` database migrations required).
   - `.\.venv\Scripts\python.exe manage.py check --deploy` (`DJANGO_DEBUG=0`, strong `EMPATH_SECRET_KEY`, `RENDER_EXTERNAL_HOSTNAME` set): `System check identified no issues (0 silenced).`
   - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test` (`Env:EMPATH_DB_MODE` and temporary `db.sqlite3` cleaned up afterward): **`Ran 76 tests in 39.926s — OK`** (`51` in `music.tests`, `20` in `config.tests`, `3` in `dashboard.tests`, `2` in `accounts.tests`; `db.sqlite3` absent).
+
+
+---
+
+## Entry 29 — System Diagnostic, Database Migration Safety, Cybersecurity (SQLi/IDOR/SSRF/XSS/Mass Assignment), Deployment & Playback Integrity Audit
+
+- **Date:** 2026-12-07
+- **Branch:** `qa/comprehensive-system-audit` (continuing on current branch at `bcd9f6b`, without merging into `develop` or `main`)
+- **Status:** `In progress`
+- **Planned Scope:**
+  1. **Database Migration & Handling Diagnostics:** Verify `makemigrations --check --dry-run`, `showmigrations`, and `migrate --plan`; add PostgreSQL session timeout guards (`statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`) in `config/database.py`; verify `PRAGMA foreign_keys = ON` in local SQLite test mode.
+  2. **Basic & Advanced Cybersecurity Audit:** Scan for SQLi/ORM misuse (`.raw()`, `.extra()`, `RawSQL`, `cursor.execute()`, dynamic `order_by()`/`**kwargs`), enforce SSRF public-host validation rejecting private/loopback IPs & `localhost` on `preview_url`/`artwork_url`/`store_url`, verify mass-assignment immunity (`user_id`, `listener_id`, `role`, `is_staff`, `is_superuser`, `id`), CSRF, Stored/Reflected XSS, and secret hygiene.
+  3. **Deployment Foundation & Playback Integrity:** Explicitly set `CSRF_COOKIE_SAMESITE = "Lax"` and `SESSION_COOKIE_SAMESITE = "Lax"` in `config/settings.py`, verify `check`, `check --deploy`, and `collectstatic --noinput` (cleaning up `staticfiles/` and `db.sqlite3`), expand automated regression tests, and publish `docs/SECURITY_AND_DEPLOYMENT_AUDIT.md`.
+
+
+### Completion Update (`In progress` -> `Complete`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Hardening & Audit Deliverables Completed:**
+  1. **Database Migration & Session Timeout Hardening (`config/database.py`):** Verified `makemigrations --check --dry-run` (`No changes detected`), `showmigrations`, and `migrate --plan`; added PostgreSQL session timeout guards (`-c statement_timeout=30000 -c lock_timeout=10000 -c idle_in_transaction_session_timeout=60000`) to `OPTIONS["options"]`; verified SQLite `PRAGMA foreign_keys = ON` (`1`).
+  2. **SSRF & Public URL Hardening (`music/validators.py`, `music/models.py`, `music/forms.py`, `music/views.py`, `music/services/itunes.py`):** Added `validate_public_http_url` blocking `javascript:`, `data:`, `file:`, `ftp:`, `localhost`, `*.localhost`, `*.local`, `*.internal`, `127.0.0.1`, `169.254.169.254`, RFC1918 private ranges (`10.*`, `172.16–31.*`, `192.168.*`), `::1`, and decimal/hex IPv4 obfuscation with zero new migrations required.
+  3. **Cookie SameSite & Deployment Verification (`config/settings.py`):** Explicitly set `SESSION_COOKIE_SAMESITE = "Lax"` and `CSRF_COOKIE_SAMESITE = "Lax"` alongside `SESSION_COOKIE_HTTPONLY = True`, HSTS, and Render SSL redirect settings (`0` issues on `manage.py check --deploy`, `133` static files compiled cleanly via `collectstatic --noinput`).
+  4. **Expanded Automated Regression Suite & Security Report (`config/tests.py`, `music/tests.py`, `docs/SECURITY_AND_DEPLOYMENT_AUDIT.md`):** Added `+3` comprehensive tests covering PostgreSQL session timeouts / `SameSite=Lax` / SQLite `PRAGMA foreign_keys`, SSRF host blocking across forms/models/import/iTunes, mass-assignment tampering, and SQLi ORM safety (`79/79` tests passing in `70.841s`).
+- **Modified & Created Files (Unstaged for Manual Commit):**
+  - `config/database.py`
+  - `config/settings.py`
+  - `config/tests.py`
+  - `music/validators.py` *(new)*
+  - `music/models.py`
+  - `music/forms.py`
+  - `music/views.py`
+  - `music/services/itunes.py`
+  - `music/tests.py`
+  - `docs/SECURITY_AND_DEPLOYMENT_AUDIT.md` *(new)*
+  - `docs/ai-work-log.md`
+- **Secret-Free Verification Results:**
+  - `manage.py check`: `System check identified no issues (0 silenced).`
+  - `manage.py makemigrations --check --dry-run`: `No changes detected`
+  - `manage.py check --deploy` (Render production env): `System check identified no issues (0 silenced).`
+  - `manage.py collectstatic --noinput` (`staticfiles/` removed afterward): `133 static files copied ... 133 post-processed.`
+  - `manage.py test` (`EMPATH_DB_MODE=local`, `db.sqlite3` removed afterward): **`Ran 79 tests in 70.841s — OK`** (`53` in `music.tests`, `21` in `config.tests`, `3` in `dashboard.tests`, `2` in `accounts.tests`; `db.sqlite3` and `staticfiles/` absent).
+- **Explicit Manual Git Staging & Commit Commands:**
+  - `git add config/database.py config/settings.py config/tests.py music/validators.py music/models.py music/forms.py music/views.py music/services/itunes.py music/tests.py docs/SECURITY_AND_DEPLOYMENT_AUDIT.md docs/ai-work-log.md`
+  - `git commit -m "security(audit): harden DB timeouts, SSRF URL validation, cookies, and regression suite"`

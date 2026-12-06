@@ -4014,3 +4014,189 @@ vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sandbox);
             f"Node JS integration harness failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}",
         )
         self.assertIn("JS_HARNESS_OK", proc.stdout)
+
+    def test_ssrf_private_and_loopback_hosts_blocked_across_forms_models_imports_and_itunes(self):
+        """3b. SSRF defense rejects localhost, loopback, link-local metadata, private RFC1918, and obfuscated IPs."""
+        from .services.itunes import normalize_itunes_item
+
+        ssrf_urls = (
+            "http://127.0.0.1/audio.mp3",
+            "http://localhost:8000/admin/",
+            "http://sub.localhost/preview.m4a",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.5/internal.mp3",
+            "http://172.16.0.10/private.mp3",
+            "http://192.168.1.50/lan.mp3",
+            "http://[::1]/loopback.mp3",
+            "http://2130706433/decimal-loopback.mp3",
+            "http://0x7f000001/hex-loopback.mp3",
+            "http://internal.local/audio.mp3",
+        )
+        self.client.force_login(self.listener_a)
+        import_url = reverse("music:api_track_import")
+
+        for bad_url in ssrf_urls:
+            with self.subTest(ssrf_url=bad_url):
+                form = TrackForm(
+                    data={"title": "SSRF Track", "artist": "Tester", "preview_url": bad_url}
+                )
+                self.assertFalse(form.is_valid())
+                self.assertIn("preview_url", form.errors)
+
+                unsafe_track = Track(
+                    title="SSRF Model",
+                    artist="Tester",
+                    preview_url=bad_url,
+                    artwork_url=bad_url,
+                    store_url=bad_url,
+                    created_by=self.curator,
+                )
+                with self.assertRaises(ValidationError):
+                    unsafe_track.full_clean()
+                self.assertEqual(unsafe_track.safe_preview_url, "")
+                self.assertEqual(unsafe_track.safe_artwork_url, "")
+                self.assertEqual(unsafe_track.safe_store_url, "")
+
+                imp_resp = self.client.post(
+                    import_url,
+                    data=json.dumps(
+                        {
+                            "external_id": "ssrf-test-1",
+                            "title": "SSRF Track",
+                            "artist": "Tester",
+                            "preview_url": bad_url,
+                            "store_url": "https://music.apple.com/ph/album/test/1",
+                            "source_provider": "itunes",
+                        }
+                    ),
+                    content_type="application/json",
+                )
+                self.assertEqual(imp_resp.status_code, 400)
+
+                normalized = normalize_itunes_item(
+                    {
+                        "trackId": 987654,
+                        "trackName": "SSRF Clip",
+                        "artistName": "Tester",
+                        "previewUrl": bad_url,
+                        "artworkUrl100": bad_url,
+                        "trackViewUrl": "https://music.apple.com/ph/album/test/1",
+                    }
+                )
+                self.assertIsNotNone(normalized)
+                self.assertEqual(normalized["preview_url"], "")
+                self.assertEqual(normalized["artwork_url"], "")
+
+        # Public HTTPS URL passes cleanly
+        good_form = TrackForm(
+            data={
+                "title": "Public Preview",
+                "artist": "Public Artist",
+                "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/valid.m4a",
+            }
+        )
+        self.assertTrue(good_form.is_valid())
+
+    def test_mass_assignment_payload_tampering_and_sqli_safety(self):
+        """3c. Endpoints ignore injected privilege/ownership fields, clamp bounds, and resist SQLi via ORM."""
+        from pathlib import Path
+        from django.conf import settings
+
+        self.client.force_login(self.listener_a)
+
+        # ProfileUpdateView ignores injected role, is_staff, is_superuser, id
+        prof_resp = self.client.post(
+            reverse("dashboard:profile"),
+            {
+                "first_name": "Safe",
+                "last_name": "Listener",
+                "email": self.listener_a.email,
+                "contact_number": "",
+                "bio": "Normal bio",
+                "role": "curator",
+                "is_staff": "1",
+                "is_superuser": "1",
+                "id": self.curator.pk,
+            },
+        )
+        self.assertEqual(prof_resp.status_code, 302)
+        self.listener_a.refresh_from_db()
+        self.assertEqual(self.listener_a.role, User.ROLE_LISTENER)
+        self.assertFalse(self.listener_a.is_staff)
+        self.assertFalse(self.listener_a.is_superuser)
+
+        # Quick-feeling API ignores injected listener_id / user_id
+        qf_resp = self.client.post(
+            reverse("music:api_track_quick_feeling", args=[self.playable_track.pk]),
+            data=json.dumps(
+                {
+                    "mood_slugs": ["calm"],
+                    "note": "Scoped strictly to request.user",
+                    "listener_id": self.listener_b.pk,
+                    "user_id": self.listener_b.pk,
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(qf_resp.status_code, 200)
+        self.assertFalse(SongFeeling.objects.filter(listener=self.listener_b).exists())
+
+        # ListeningEvent API ignores listener_id and clamps listened_seconds to 3600
+        ev_resp = self.client.post(
+            reverse("music:api_listening_events"),
+            data=json.dumps(
+                {
+                    "track_id": self.playable_track.pk,
+                    "event_type": "completion",
+                    "listened_seconds": 999999,
+                    "listener_id": self.listener_b.pk,
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(ev_resp.status_code, 201)
+        self.assertEqual(ev_resp.json()["listened_seconds"], 3600)
+        self.assertFalse(ListeningEvent.objects.filter(listener=self.listener_b).exists())
+
+        # External track import ignores created_by override and clamps iTunes duration_seconds to 30
+        imp_resp = self.client.post(
+            reverse("music:api_track_import"),
+            data=json.dumps(
+                {
+                    "external_id": "mass-assign-101",
+                    "title": "Clamped Track",
+                    "artist": "Clamped Artist",
+                    "duration_seconds": 9999,
+                    "created_by": self.curator.pk,
+                    "created_by_id": self.curator.pk,
+                    "source_provider": "itunes",
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(imp_resp.status_code, 201)
+        imported = Track.objects.get(external_id="mass-assign-101")
+        self.assertEqual(imported.created_by_id, self.listener_a.pk)
+        self.assertEqual(imported.duration_seconds, 30)
+
+        # SQLi payloads execute safely via parameterized Django ORM without errors or data loss
+        sqli_payload = "' OR 1=1; DROP TABLE music_track; --"
+        for url in (
+            reverse("music:track_discover") + "?q=" + sqli_payload + "&mood=" + sqli_payload,
+            reverse("music:my_feelings_list") + "?q=" + sqli_payload,
+            reverse("music:listening_history") + "?event=" + sqli_payload,
+        ):
+            r = self.client.get(url)
+            self.assertEqual(r.status_code, 200)
+        self.assertTrue(Track.objects.filter(pk=self.playable_track.pk).exists())
+
+        # Static ORM safety scan: zero .raw(), .extra(), or RawSQL in application Python files
+        base_dir = Path(settings.BASE_DIR)
+        skip_dirs = {".git", ".venv", "venv", "__pycache__", "migrations"}
+        for py_path in base_dir.rglob("*.py"):
+            if any(part in skip_dirs for part in py_path.parts) or py_path.name == "tests.py":
+                continue
+            src = py_path.read_text(encoding="utf-8")
+            self.assertNotIn(".raw(", src, f"Unexpected .raw() in {py_path}")
+            self.assertNotIn(".extra(", src, f"Unexpected .extra() in {py_path}")
+            self.assertNotIn("RawSQL", src, f"Unexpected RawSQL in {py_path}")

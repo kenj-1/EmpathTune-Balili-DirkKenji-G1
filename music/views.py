@@ -18,6 +18,7 @@ from django.views.generic import CreateView, DeleteView, ListView, TemplateView,
 
 from .forms import SongFeelingForm, TrackForm
 from .models import ListeningEvent, MoodTag, SongFeeling, SyncOutbox, Track
+from .validators import validate_public_http_url
 from .services.itunes import search_itunes_tracks
 from .services.mood_nlp import CANONICAL_MOOD_LABELS, interpret_listening_intent
 from .services.outbox_sync import (
@@ -681,17 +682,16 @@ def _clean_optional_url_field(raw_value, field_name: str, errors: dict[str, str]
     if raw_value is None:
         return ""
     if isinstance(raw_value, bool) or not isinstance(raw_value, str):
-        errors[field_name] = f"Enter a valid http:// or https:// URL for {field_name}."
+        errors[field_name] = f"Enter a valid public http:// or https:// URL for {field_name}."
         return ""
     value = raw_value.replace("\x00", "").strip()
     if not value:
         return ""
     try:
-        _strict_http_url_validator(value)
+        return validate_public_http_url(value, field_label=field_name)
     except ValidationError:
-        errors[field_name] = f"Enter a valid http:// or https:// URL for {field_name}."
+        errors[field_name] = f"Enter a valid public http:// or https:// URL for {field_name}."
         return ""
-    return value
 
 
 def serialize_track_payload(track: Track) -> dict:

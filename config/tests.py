@@ -8,6 +8,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured
+from django.db import connection
 from django.template.loader import render_to_string
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.views.defaults import bad_request, page_not_found, permission_denied, server_error
@@ -571,3 +572,23 @@ class ProductionCustomErrorPageTests(TestCase):
         # Zero-context rendering check for standalone 400.html and 500.html
         self.assertIn("Error 400", render_to_string("400.html", {}))
         self.assertIn("Error 500", render_to_string("500.html", {}))
+
+    def test_postgres_session_timeouts_cookie_samesite_and_sqlite_foreign_keys_pragma(self):
+        """PostgreSQL OPTIONS enforce session timeouts, cookies enforce SameSite=Lax, and SQLite enables foreign_keys."""
+        env = DatabaseConfigValidationTests._valid_postgres_env(EMPATH_DB_MODE="postgres")
+        default_pg = build_databases(env)["default"]
+        pg_options = default_pg["OPTIONS"].get("options", "")
+        self.assertIn("statement_timeout=30000", pg_options)
+        self.assertIn("lock_timeout=10000", pg_options)
+        self.assertIn("idle_in_transaction_session_timeout=60000", pg_options)
+        self.assertEqual(default_pg["OPTIONS"]["sslmode"], "require")
+        self.assertTrue(default_pg["CONN_HEALTH_CHECKS"])
+
+        self.assertEqual(settings.SESSION_COOKIE_SAMESITE, "Lax")
+        self.assertEqual(settings.CSRF_COOKIE_SAMESITE, "Lax")
+        self.assertTrue(settings.SESSION_COOKIE_HTTPONLY)
+
+        if connection.vendor == "sqlite":
+            with connection.cursor() as cursor:
+                cursor.execute("PRAGMA foreign_keys;")
+                self.assertEqual(cursor.fetchone()[0], 1)

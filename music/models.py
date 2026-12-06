@@ -3,6 +3,8 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxLengthValidator, MinLengthValidator, URLValidator
 from django.db import models
 
+from .validators import validate_public_http_url
+
 
 http_url_validator = URLValidator(schemes=["http", "https"])
 
@@ -96,6 +98,14 @@ class Track(models.Model):
         self.source_provider = (self.source_provider or self.SOURCE_CURATOR).strip().lower() or self.SOURCE_CURATOR
         self.external_id = (self.external_id or "").strip()
 
+        for url_field in ("preview_url", "artwork_url", "store_url"):
+            raw_val = getattr(self, url_field)
+            if raw_val:
+                try:
+                    setattr(self, url_field, validate_public_http_url(raw_val, field_label=url_field))
+                except ValidationError as exc:
+                    errors[url_field] = exc.messages[0]
+
         if errors:
             raise ValidationError(errors)
 
@@ -105,10 +115,9 @@ class Track(models.Model):
         if not url:
             return ""
         try:
-            http_url_validator(url)
+            return validate_public_http_url(url)
         except ValidationError:
             return ""
-        return url
 
     @property
     def safe_preview_url(self):
