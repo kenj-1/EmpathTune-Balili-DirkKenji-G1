@@ -98,7 +98,7 @@
     var gentleCheckInsEnabled = true;
 
     /* Timestamp & Auto-Resume Fallback State */
-    var RESUME_PERSIST_THROTTLE_MS = 1000;
+    var RESUME_PERSIST_THROTTLE_MS = 500;
     var pendingRestoreTime = null;
     var pendingResumePlay = false;
     var lastTimePersistAt = 0;
@@ -2491,6 +2491,183 @@
         window.scrollTo(0, 0);
     }
 
+    function applyPjaxDocumentSwap(htmlText, finalUrl, pushHistory, opts) {
+        var options = opts || {};
+        var parser = new window.DOMParser();
+        var fetchedDoc = parser.parseFromString(htmlText, "text/html");
+        var nextMain = fetchedDoc ? fetchedDoc.getElementById("empath-main") : null;
+        if (!nextMain) {
+            return false;
+        }
+
+        mainContentEl.innerHTML = nextMain.innerHTML;
+        mainContentEl.classList.remove("is-pjax-entered");
+        void mainContentEl.offsetWidth;
+        mainContentEl.classList.add("is-pjax-entered");
+        updateChromeAfterSwap(fetchedDoc, finalUrl);
+
+        var swappedParsed = new URL(finalUrl, window.location.href);
+        currentPjaxPathKey = swappedParsed.pathname + swappedParsed.search;
+        if (pushHistory && finalUrl !== window.location.href) {
+            window.history.pushState(
+                { empathPjax: true, url: finalUrl },
+                "",
+                finalUrl
+            );
+        }
+
+        scrollAfterPjaxSwap(finalUrl);
+        syncTriggerHighlights();
+        var pageLoadedDetail = {
+            url: finalUrl,
+            isPopState: Boolean(options.isPopState),
+        };
+        document.dispatchEvent(
+            new window.CustomEvent("empathtune:page-loaded", {
+                detail: pageLoadedDetail,
+            })
+        );
+        document.dispatchEvent(
+            new window.CustomEvent("empath:page-loaded", {
+                detail: pageLoadedDetail,
+            })
+        );
+        return true;
+    }
+
+    function isPjaxPostForm(form, actionUrl) {
+        if (!form || !actionUrl) {
+            return false;
+        }
+        if (form.hasAttribute("data-pjax-form")) {
+            return true;
+        }
+        var pathname = actionUrl.pathname || "";
+        return (
+            pathname.indexOf("/music/track/") === 0 ||
+            pathname.indexOf("/music/feeling/") === 0
+        );
+    }
+
+    function pjaxSubmitForm(form, actionUrl, submitter) {
+        if (!mainContentEl || typeof window.DOMParser !== "function") {
+            return false;
+        }
+        if (form.getAttribute("data-pjax-submitting") === "1") {
+            return true;
+        }
+
+        form.setAttribute("data-pjax-submitting", "1");
+        var submitButtons = [];
+        var candidates = form.querySelectorAll('button[type="submit"], input[type="submit"], button:not([type])');
+        for (var bIdx = 0; bIdx < candidates.length; bIdx += 1) {
+            if (!candidates[bIdx].disabled) {
+                candidates[bIdx].disabled = true;
+                submitButtons.push(candidates[bIdx]);
+            }
+        }
+
+        function unlockForm() {
+            form.removeAttribute("data-pjax-submitting");
+            for (var i = 0; i < submitButtons.length; i += 1) {
+                submitButtons[i].disabled = false;
+            }
+        }
+
+        var formData = new FormData(form);
+        if (submitter && submitter.name) {
+            formData.append(submitter.name, submitter.value || "");
+        }
+
+        var seq = ++pjaxRequestSeq;
+        if (pjaxAbortController) {
+            pjaxAbortController.abort();
+            pjaxAbortController = null;
+        }
+
+        mainContentEl.setAttribute("aria-busy", "true");
+        mainContentEl.classList.add("is-pjax-loading");
+
+        fetch(actionUrl.href, {
+            method: "POST",
+            body: formData,
+            credentials: "same-origin",
+            redirect: "follow",
+            headers: {
+                "X-Requested-With": "EmpathTune-PJAX",
+                Accept: "text/html,application/xhtml+xml",
+            },
+        })
+            .then(function (resp) {
+                var finalUrl = resp.url || actionUrl.href;
+                var finalParsed;
+                try {
+                    finalParsed = new URL(finalUrl, window.location.href);
+                } catch (_err) {
+                    finalParsed = actionUrl;
+                }
+                if (finalParsed.origin !== window.location.origin || isExcludedPjaxPath(finalParsed.pathname)) {
+                    persistState();
+                    window.location.assign(finalUrl);
+                    return null;
+                }
+                var contentType = (resp.headers.get("Content-Type") || "").toLowerCase();
+                if (contentType && contentType.indexOf("text/html") === -1) {
+                    return { fallbackToNative: true, finalUrl: finalUrl, redirected: Boolean(resp.redirected) };
+                }
+                return resp.text().then(function (htmlText) {
+                    return {
+                        fallbackToNative: false,
+                        htmlText: htmlText,
+                        finalUrl: finalUrl,
+                        redirected: Boolean(resp.redirected),
+                    };
+                });
+            })
+            .then(function (result) {
+                if (!result || seq !== pjaxRequestSeq) {
+                    return false;
+                }
+                if (result.fallbackToNative) {
+                    persistState();
+                    if (result.redirected) {
+                        window.location.assign(result.finalUrl);
+                    } else {
+                        unlockForm();
+                        window.HTMLFormElement.prototype.submit.call(form);
+                    }
+                    return false;
+                }
+                var swapped = applyPjaxDocumentSwap(result.htmlText, result.finalUrl, true, {
+                    isPopState: false,
+                });
+                if (!swapped) {
+                    persistState();
+                    window.location.assign(result.finalUrl);
+                    return false;
+                }
+                return true;
+            })
+            .catch(function (err) {
+                if (err && err.name === "AbortError") {
+                    return false;
+                }
+                unlockForm();
+                persistState();
+                window.HTMLFormElement.prototype.submit.call(form);
+                return false;
+            })
+            .finally(function () {
+                unlockForm();
+                if (seq === pjaxRequestSeq && mainContentEl) {
+                    mainContentEl.removeAttribute("aria-busy");
+                    mainContentEl.classList.remove("is-pjax-loading");
+                }
+            });
+
+        return true;
+    }
+
     function pjaxNavigate(rawUrl, options) {
         var opts = options || {};
         var pushHistory = opts.pushState !== false;
@@ -2568,46 +2745,11 @@
                 if (!result || seq !== pjaxRequestSeq) {
                     return false;
                 }
-                var parser = new window.DOMParser();
-                var fetchedDoc = parser.parseFromString(result.htmlText, "text/html");
-                var nextMain = fetchedDoc ? fetchedDoc.getElementById("empath-main") : null;
-                if (!nextMain) {
+                var swapped = applyPjaxDocumentSwap(result.htmlText, result.finalUrl, pushHistory, opts);
+                if (!swapped) {
                     window.location.assign(result.finalUrl);
                     return false;
                 }
-
-                mainContentEl.innerHTML = nextMain.innerHTML;
-                mainContentEl.classList.remove("is-pjax-entered");
-                void mainContentEl.offsetWidth;
-                mainContentEl.classList.add("is-pjax-entered");
-                updateChromeAfterSwap(fetchedDoc, result.finalUrl);
-
-                var swappedParsed = new URL(result.finalUrl, window.location.href);
-                currentPjaxPathKey = swappedParsed.pathname + swappedParsed.search;
-                if (pushHistory && result.finalUrl !== window.location.href) {
-                    window.history.pushState(
-                        { empathPjax: true, url: result.finalUrl },
-                        "",
-                        result.finalUrl
-                    );
-                }
-
-                scrollAfterPjaxSwap(result.finalUrl);
-                syncTriggerHighlights();
-                var pageLoadedDetail = {
-                    url: result.finalUrl,
-                    isPopState: Boolean(opts.isPopState),
-                };
-                document.dispatchEvent(
-                    new window.CustomEvent("empathtune:page-loaded", {
-                        detail: pageLoadedDetail,
-                    })
-                );
-                document.dispatchEvent(
-                    new window.CustomEvent("empath:page-loaded", {
-                        detail: pageLoadedDetail,
-                    })
-                );
                 return true;
             })
             .catch(function (err) {
@@ -2658,9 +2800,6 @@
             return;
         }
         var method = (form.getAttribute("method") || "get").trim().toLowerCase();
-        if (method !== "get") {
-            return;
-        }
         var actionRaw = form.getAttribute("action") || window.location.href;
         var actionUrl;
         try {
@@ -2669,6 +2808,17 @@
             return;
         }
         if (actionUrl.origin !== window.location.origin || isExcludedPjaxPath(actionUrl.pathname)) {
+            return;
+        }
+        if (method === "post") {
+            if (!isPjaxPostForm(form, actionUrl)) {
+                return;
+            }
+            event.preventDefault();
+            pjaxSubmitForm(form, actionUrl, event.submitter || null);
+            return;
+        }
+        if (method !== "get") {
             return;
         }
         event.preventDefault();
