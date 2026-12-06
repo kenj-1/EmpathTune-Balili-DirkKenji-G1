@@ -2,8 +2,15 @@
 (function () {
     "use strict";
 
-    var STORAGE_KEY = "empathtune_player_state_v2";
-    var LEGACY_STORAGE_KEY = "empathtune_player_state_v1";
+    var ACTIVE_USER_STORAGE_KEY = "empath_active_user_id";
+    var STATE_STORAGE_PREFIX = "empath_player_state_v1:";
+    var QUEUE_STORAGE_PREFIX = "empath_player_queue_v1:";
+    var LEGACY_STORAGE_KEYS = [
+        "empathtune_player_state_v2",
+        "empathtune_player_state_v1",
+        "empath_player_state_v1",
+        "empath_player_queue_v1",
+    ];
     var ITUNES_ATTRIBUTION = "Preview provided by Apple Music / iTunes";
     var SILENT_UNLOCK_WAV =
         "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
@@ -29,6 +36,99 @@
     var quickFeelingTemplate =
         playerBar.getAttribute("data-quick-feeling-template") || "/music/api/tracks/0/quick-feeling/";
     var barCsrfToken = playerBar.getAttribute("data-csrf-token") || "";
+
+    function resolveActiveUserId() {
+        var rawId = "";
+        if (document.body) {
+            if (document.body.dataset && document.body.dataset.userId) {
+                rawId = String(document.body.dataset.userId).trim();
+            } else if (typeof document.body.getAttribute === "function") {
+                rawId = String(document.body.getAttribute("data-user-id") || "").trim();
+            }
+        }
+        if (!rawId && playerBar && typeof playerBar.getAttribute === "function") {
+            rawId = String(playerBar.getAttribute("data-user-id") || "").trim();
+        }
+        return rawId || "anon";
+    }
+
+    var activeUserId = resolveActiveUserId();
+    var STORAGE_KEY = STATE_STORAGE_PREFIX + activeUserId;
+    var QUEUE_STORAGE_KEY = QUEUE_STORAGE_PREFIX + activeUserId;
+    var isLoggingOut = false;
+    var isResettingState = false;
+
+    function safeGetStorageItem(key) {
+        try {
+            if (window.sessionStorage && typeof window.sessionStorage.getItem === "function") {
+                return window.sessionStorage.getItem(key);
+            }
+        } catch (_err) {
+            /* sessionStorage unavailable */
+        }
+        return null;
+    }
+
+    function safeSetStorageItem(key, value) {
+        try {
+            if (window.sessionStorage && typeof window.sessionStorage.setItem === "function") {
+                window.sessionStorage.setItem(key, String(value));
+            }
+        } catch (_err) {
+            /* sessionStorage unavailable or quota exceeded */
+        }
+    }
+
+    function safeRemoveStorageItem(key) {
+        try {
+            if (!window.sessionStorage) {
+                return;
+            }
+            if (typeof window.sessionStorage.removeItem === "function") {
+                window.sessionStorage.removeItem(key);
+            } else {
+                delete window.sessionStorage[key];
+            }
+        } catch (_err) {
+            /* sessionStorage unavailable */
+        }
+    }
+
+    function purgePlayerSessionStorage() {
+        try {
+            var store = window.sessionStorage;
+            if (!store) {
+                return;
+            }
+            var keysToRemove = LEGACY_STORAGE_KEYS.concat([STORAGE_KEY, QUEUE_STORAGE_KEY]);
+            if (typeof store.length === "number" && typeof store.key === "function") {
+                for (var idx = 0; idx < store.length; idx += 1) {
+                    var k = store.key(idx);
+                    if (
+                        k &&
+                        (k.indexOf("empath_player_") === 0 || k.indexOf("empathtune_player_") === 0)
+                    ) {
+                        keysToRemove.push(k);
+                    }
+                }
+            }
+            var propKeys = Object.keys(store);
+            for (var pIdx = 0; pIdx < propKeys.length; pIdx += 1) {
+                var pk = propKeys[pIdx];
+                if (
+                    pk &&
+                    (pk.indexOf("empath_player_") === 0 || pk.indexOf("empathtune_player_") === 0)
+                ) {
+                    keysToRemove.push(pk);
+                }
+            }
+            for (var rIdx = 0; rIdx < keysToRemove.length; rIdx += 1) {
+                safeRemoveStorageItem(keysToRemove[rIdx]);
+            }
+        } catch (_err) {
+            /* Ignore storage iteration restrictions */
+        }
+    }
 
     var titleEl = document.getElementById("empath-track-title");
     var artistEl = document.getElementById("empath-track-artist");
@@ -899,6 +999,9 @@
     }
 
     function persistState() {
+        if (isLoggingOut || isResettingState || activeUserId === "anon") {
+            return;
+        }
         try {
             var rawCurrentTime = Number.isFinite(audio.currentTime) ? Math.max(0, audio.currentTime) : 0;
             var resolvedTime =
@@ -914,11 +1017,13 @@
                     !audio.ended &&
                     (!audio.paused || pendingResumePlay)
             );
+            var boundedQueue = queue.slice(0, MAX_QUEUE_ITEMS);
             var payload = {
+                userId: activeUserId,
                 track: activeTrack,
                 currentTime: resolvedTime,
                 wasPlaying: isCurrentlyPlaying,
-                queue: queue.slice(0, MAX_QUEUE_ITEMS),
+                queue: boundedQueue,
                 history: history.slice(0, MAX_HISTORY_ITEMS),
                 autoplayQueue: autoplayQueue,
                 autoRefillPaused: autoRefillPaused,
@@ -932,10 +1037,76 @@
                 volume: audio.volume,
                 muted: audio.muted,
             };
-            window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+            safeSetStorageItem(ACTIVE_USER_STORAGE_KEY, activeUserId);
+            safeSetStorageItem(STORAGE_KEY, JSON.stringify(payload));
+            safeSetStorageItem(QUEUE_STORAGE_KEY, JSON.stringify(boundedQueue));
         } catch (_err) {
             /* sessionStorage unavailable or quota exceeded */
         }
+    }
+
+    function resetPlayerToEmptyState() {
+        isResettingState = true;
+        try {
+            ++selectionId;
+            ++refillRequestSeq;
+            ++moodPillRequestSeq;
+            refillInFlight = false;
+            isSilentGestureUnlock = false;
+
+            activeTrack = null;
+            queue = [];
+            history = [];
+            autoplayQueue = true;
+            autoRefillPaused = false;
+            advanceOnRefillArrival = false;
+            lastExhaustedSignature = "";
+            sessionTargetMood = "";
+            sessionAvoidedMoods = [];
+            pendingRestoreTime = null;
+            pendingResumePlay = false;
+            lastCheckInPromptAt = 0;
+            snoozedUntilByTrack = {};
+            answeredTracks = {};
+            dismissedTracks = {};
+
+            audio.pause();
+            audio.removeAttribute("src");
+            try {
+                audio.currentTime = 0;
+            } catch (_timeErr) {
+                /* Ignore reset seek errors when no media is loaded */
+            }
+            if (typeof audio.load === "function") {
+                audio.load();
+            }
+
+            if (titleEl) {
+                titleEl.textContent = "Select a track to preview";
+            }
+            if (artistEl) {
+                artistEl.textContent = "Ready to preview";
+            }
+            renderArtwork("", "");
+            renderAttribution("", "");
+            syncQueueNowPlaying(null, 0, 30);
+            resetTimelineUI();
+            resetListeningSession();
+            hideGentleCheckIn(false);
+            setQueuePanelOpen(false, false);
+            setStatus("Ready", false);
+            updateVolumeUI();
+            renderQueueUI();
+        } finally {
+            isResettingState = false;
+        }
+    }
+
+    function handleLogoutReset() {
+        isLoggingOut = true;
+        resetPlayerToEmptyState();
+        purgePlayerSessionStorage();
+        safeRemoveStorageItem(ACTIVE_USER_STORAGE_KEY);
     }
 
     function pushHistory(track) {
@@ -1634,7 +1805,7 @@
         audio.pause();
         if (audio.muted && (!opts || opts.muted !== true)) {
             try {
-                var savedRaw = window.sessionStorage.getItem(STORAGE_KEY);
+                var savedRaw = safeGetStorageItem(STORAGE_KEY);
                 var parsedSaved = savedRaw ? JSON.parse(savedRaw) : null;
                 if (!parsedSaved || parsedSaved.muted !== true) {
                     audio.muted = false;
@@ -2780,14 +2951,40 @@
     });
 
     window.addEventListener("pagehide", function () {
-        persistState();
+        if (!isLoggingOut) {
+            persistState();
+        }
     });
 
+    function isLogoutForm(form) {
+        if (!form || form.tagName !== "FORM") {
+            return false;
+        }
+        if (form.hasAttribute("data-empath-logout-form")) {
+            return true;
+        }
+        var rawAction = (form.getAttribute("action") || "").trim();
+        if (!rawAction) {
+            return false;
+        }
+        try {
+            var parsedAction = new URL(rawAction, window.location.href);
+            return /\/logout\/?$/i.test(parsedAction.pathname);
+        } catch (_err) {
+            return rawAction.indexOf("/logout") !== -1;
+        }
+    }
+
     document.addEventListener("submit", function (event) {
+        var rawTarget = event.target;
+        if (rawTarget && isLogoutForm(rawTarget)) {
+            handleLogoutReset();
+            return;
+        }
         if (event.defaultPrevented) {
             return;
         }
-        var form = event.target;
+        var form = rawTarget;
         if (!form || form.tagName !== "FORM" || !mainContentEl) {
             return;
         }
@@ -2951,18 +3148,37 @@
         }
     });
 
-    /* Restore Session State Across Full-Page Reloads / POST Redirects */
+    /* Restore Session State Scoped Strictly to the Authenticated User */
     (function restoreSessionState() {
         try {
-            var raw =
-                window.sessionStorage.getItem(STORAGE_KEY) ||
-                window.sessionStorage.getItem(LEGACY_STORAGE_KEY);
-            if (!raw) {
-                updateVolumeUI();
-                renderQueueUI();
+            activeUserId = resolveActiveUserId();
+            STORAGE_KEY = STATE_STORAGE_PREFIX + activeUserId;
+            QUEUE_STORAGE_KEY = QUEUE_STORAGE_PREFIX + activeUserId;
+
+            var storedOwnerId = safeGetStorageItem(ACTIVE_USER_STORAGE_KEY);
+            if (activeUserId === "anon" || storedOwnerId !== activeUserId) {
+                purgePlayerSessionStorage();
+                resetPlayerToEmptyState();
+                safeSetStorageItem(ACTIVE_USER_STORAGE_KEY, activeUserId);
                 return;
             }
-            var saved = JSON.parse(raw);
+
+            safeSetStorageItem(ACTIVE_USER_STORAGE_KEY, activeUserId);
+            var raw = safeGetStorageItem(STORAGE_KEY);
+            var rawQueue = safeGetStorageItem(QUEUE_STORAGE_KEY);
+            if (!raw && !rawQueue) {
+                updateVolumeUI();
+                renderQueueUI();
+                updateTransportUI();
+                return;
+            }
+            var saved = raw ? JSON.parse(raw) : {};
+            if (saved && saved.userId && String(saved.userId) !== activeUserId) {
+                purgePlayerSessionStorage();
+                resetPlayerToEmptyState();
+                safeSetStorageItem(ACTIVE_USER_STORAGE_KEY, activeUserId);
+                return;
+            }
             if (saved && typeof saved.volume === "number" && Number.isFinite(saved.volume)) {
                 audio.volume = Math.max(0, Math.min(1, saved.volume));
             }
@@ -3003,8 +3219,22 @@
             if (saved && saved.dismissedTracks && typeof saved.dismissedTracks === "object") {
                 dismissedTracks = saved.dismissedTracks;
             }
-            if (saved && Array.isArray(saved.queue)) {
-                queue = saved.queue
+            var parsedQueueSource = null;
+            if (rawQueue) {
+                try {
+                    var candidateQueue = JSON.parse(rawQueue);
+                    if (Array.isArray(candidateQueue)) {
+                        parsedQueueSource = candidateQueue;
+                    }
+                } catch (_qErr) {
+                    parsedQueueSource = null;
+                }
+            }
+            if (!parsedQueueSource && saved && Array.isArray(saved.queue)) {
+                parsedQueueSource = saved.queue;
+            }
+            if (Array.isArray(parsedQueueSource)) {
+                queue = parsedQueueSource
                     .map(normalizeTrackInput)
                     .filter(function (t) { return Boolean(t.previewUrl); })
                     .slice(0, MAX_QUEUE_ITEMS);
@@ -3052,8 +3282,12 @@
         unlockAudioGesture: unlockAudioGesture,
         syncHighlights: syncTriggerHighlights,
         navigate: function (url) { return pjaxNavigate(url, { pushState: true }); },
+        resetForLogout: handleLogoutReset,
         getState: function () {
             return {
+                userId: activeUserId,
+                storageKey: STORAGE_KEY,
+                queueStorageKey: QUEUE_STORAGE_KEY,
                 selectionId: selectionId,
                 hasLoadedMetadata: hasLoadedMetadata,
                 track: activeTrack,

@@ -4794,3 +4794,320 @@ class AdaptiveColdStartAndCollectiveQueueTests(TestCase):
         self.assertLessEqual(co_scores[self.cooccur_track.pk], 24)
         self.assertNotIn(self.unplayable_crowd_track.pk, co_scores)
 
+    def test_per_user_session_storage_isolation_and_logout_reset_across_user_switches(self):
+        """5. base.html exposes data-user-id & data-empath-logout-form, and player.js isolates sessionStorage per user & resets on logout/switch."""
+        from pathlib import Path
+        import shutil
+        import subprocess
+        from django.conf import settings
+
+        # A. Guest page renders data-user-id="anon"
+        self.client.logout()
+        guest_html = self.client.get(reverse("login")).content.decode("utf-8")
+        self.assertIn('data-user-id="anon"', guest_html)
+
+        # B. Authenticated users render their exact PK in data-user-id plus data-empath-logout-form
+        self.client.force_login(self.veteran_1)
+        user1_html = self.client.get(reverse("music:track_discover")).content.decode("utf-8")
+        self.assertIn(f'data-user-id="{self.veteran_1.pk}"', user1_html)
+        self.assertIn("data-empath-logout-form", user1_html)
+        self.assertIn("data-no-pjax", user1_html)
+
+        self.client.force_login(self.new_listener)
+        user2_html = self.client.get(reverse("music:track_discover")).content.decode("utf-8")
+        self.assertIn(f'data-user-id="{self.new_listener.pk}"', user2_html)
+        self.assertNotIn(f'<body data-user-id="{self.veteran_1.pk}"', user2_html)
+
+        # C. Static source inspection + Node VM behavioral verification of user scoping & logout reset
+        player_js_path = Path(settings.BASE_DIR) / "static" / "js" / "player.js"
+        player_js_src = player_js_path.read_text(encoding="utf-8")
+        self.assertIn("empath_active_user_id", player_js_src)
+        self.assertIn("empath_player_state_v1:", player_js_src)
+        self.assertIn("empath_player_queue_v1:", player_js_src)
+        self.assertIn("data-empath-logout-form", player_js_src)
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin, "Node.js is required to execute player.js runtime isolation harness.")
+
+        vm_script = r"""
+const fs = require("fs");
+const vm = require("vm");
+
+function createSessionStore(initial = {}) {
+  const map = Object.assign(Object.create(null), initial);
+  const store = {
+    get length() { return Object.keys(map).length; },
+    key(i) { return Object.keys(map)[i] || null; },
+    getItem(k) { return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null; },
+    setItem(k, v) { map[k] = String(v); },
+    removeItem(k) { delete map[k]; },
+    dump() { return Object.assign({}, map); },
+  };
+  return store;
+}
+
+function mountPlayer(userId, sharedSessionStorage) {
+  const byId = Object.create(null);
+  class FakeEl {
+    constructor(tag, id = "") {
+      this.tagName = tag.toUpperCase();
+      this.id = id;
+      this.attrs = Object.create(null);
+      this.dataset = Object.create(null);
+      this.children = [];
+      this.parentNode = null;
+      this.hidden = false;
+      this.disabled = false;
+      this.checked = true;
+      this.value = "";
+      this.textContent = "";
+      this.innerHTML = "";
+      this.src = "";
+      this.paused = true;
+      this.ended = false;
+      this.seeking = false;
+      this.muted = false;
+      this.volume = 1;
+      this.duration = 30;
+      this.currentTime = 0;
+      this.listeners = Object.create(null);
+      this.classList = {
+        set: new Set(),
+        add(...c) { c.forEach(x => this.set.add(x)); },
+        remove(...c) { c.forEach(x => this.set.delete(x)); },
+        toggle(c, f) {
+          const on = f === undefined ? !this.set.has(c) : Boolean(f);
+          if (on) this.set.add(c); else this.set.delete(c);
+          return on;
+        },
+        contains(c) { return this.set.has(c); },
+      };
+    }
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      if (k === "id") { this.id = String(v); byId[this.id] = this; }
+      if (k.startsWith("data-")) {
+        const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        this.dataset[camel] = String(v);
+      }
+    }
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    removeAttribute(k) {
+      delete this.attrs[k];
+      if (k === "src") this.src = "";
+    }
+    appendChild(ch) { ch.parentNode = this; this.children.push(ch); return ch; }
+    addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
+    removeEventListener() {}
+    dispatchEvent(ev) {
+      (this.listeners[ev.type] || []).slice().forEach(fn => fn.call(this, ev));
+      return !ev.defaultPrevented;
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) { if (cur === this) return true; cur = cur.parentNode; }
+      return false;
+    }
+    matches(sel) {
+      if (sel.startsWith("#")) return this.id === sel.slice(1);
+      const m = sel.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+      if (m) return this.hasAttribute(m[1]) && (m[2] === undefined || this.getAttribute(m[1]) === m[2]);
+      return false;
+    }
+    closest(sel) {
+      let cur = this;
+      while (cur && cur.matches) { if (cur.matches(sel)) return cur; cur = cur.parentNode; }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = n => { for (const c of n.children) { if (c.matches(sel)) out.push(c); walk(c); } };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    focus() {}
+    pause() { this.paused = true; this.dispatchEvent({ type: "pause" }); }
+    load() {}
+    play() {
+      this.paused = false;
+      this.ended = false;
+      this.dispatchEvent({ type: "play" });
+      this.dispatchEvent({ type: "playing" });
+      return Promise.resolve();
+    }
+  }
+
+  function makeEl(tag, id, attrs = {}) {
+    const el = new FakeEl(tag, id);
+    if (id) byId[id] = el;
+    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+    return el;
+  }
+
+  const body = makeEl("body", "", { "data-user-id": String(userId) });
+  const winListeners = Object.create(null);
+  const docListeners = Object.create(null);
+
+  const playerBar = body.appendChild(makeEl("section", "empath-player-bar", {
+    "data-events-url": "/music/api/listening-events/",
+    "data-queue-refill-url": "/music/api/queue/refill/",
+    "data-checkin-status-template": "/music/api/tracks/0/check-in-status/",
+    "data-quick-feeling-template": "/music/api/tracks/0/quick-feeling/",
+    "data-user-id": String(userId),
+    "data-csrf-token": "csrf-123",
+  }));
+  const audio = playerBar.appendChild(makeEl("audio", "empath-audio"));
+  [
+    "empath-track-title", "empath-track-artist", "empath-artwork-wrap",
+    "empath-attribution-row", "empath-attribution-text", "empath-store-link",
+    "empath-prev-btn", "empath-play-btn", "empath-next-btn", "empath-replay-btn",
+    "empath-player-status", "empath-current-time", "empath-duration", "empath-seek",
+    "empath-queue-toggle-btn", "empath-queue-count", "empath-mute-btn",
+    "empath-volume", "empath-volume-value", "empath-quick-feeling-btn"
+  ].forEach(id => playerBar.appendChild(makeEl("div", id)));
+  byId["empath-track-title"].textContent = "Select a track to preview";
+  byId["empath-track-artist"].textContent = "Ready to preview";
+  byId["empath-player-status"].textContent = "Ready";
+
+  const queuePanel = body.appendChild(makeEl("section", "empath-queue-panel"));
+  queuePanel.hidden = true;
+  ["empath-queue-list", "empath-queue-summary", "empath-queue-refill-status",
+   "empath-queue-clear-btn", "empath-queue-close-btn", "empath-queue-now-playing",
+   "empath-queue-now-art", "empath-queue-now-title", "empath-queue-now-artist",
+   "empath-queue-now-time", "empath-autoplay-toggle", "empath-checkins-toggle"
+  ].forEach(id => queuePanel.appendChild(makeEl("div", id)));
+
+  const logoutForm = body.appendChild(makeEl("form", "logout-form", {
+    action: "/accounts/logout/",
+    method: "post",
+    "data-empath-logout-form": "",
+    "data-no-pjax": "",
+  }));
+
+  const document = {
+    readyState: "complete",
+    cookie: "csrftoken=csrf-123",
+    body,
+    activeElement: body,
+    getElementById: id => byId[id] || null,
+    createElement: tag => new FakeEl(tag),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    querySelector: sel => body.querySelector(sel),
+    addEventListener(t, fn) { (docListeners[t] = docListeners[t] || []).push(fn); },
+    dispatchEvent(ev) { (docListeners[ev.type] || []).slice().forEach(fn => fn(ev)); return !ev.defaultPrevented; },
+  };
+
+  const sandbox = {
+    window: null,
+    document,
+    navigator: {},
+    URL,
+    URLSearchParams,
+    CustomEvent: function(type, init) { this.type = type; this.detail = init && init.detail; },
+    Date,
+    fetch: () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('{"status":"ok","tracks":[]}'), json: () => Promise.resolve({ status: "ok", tracks: [] }) }),
+    addEventListener(t, fn) { (winListeners[t] = winListeners[t] || []).push(fn); },
+    removeEventListener() {},
+    dispatchWindowEvent(ev) { (winListeners[ev.type] || []).slice().forEach(fn => fn(ev)); },
+    scrollTo() {},
+    history: { pushState() {}, replaceState() {} },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    sessionStorage: sharedSessionStorage,
+    console,
+  };
+  sandbox.window = sandbox;
+  sandbox.window.location = new URL("http://localhost:8000/music/discover/");
+
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), sandbox);
+  return { sandbox, byId, audio, logoutForm, document };
+}
+
+// 1. User 41 (maysilee) plays a track & queues a song -> stored under user-scoped keys
+const sharedStore = createSessionStore();
+const session1 = mountPlayer("41", sharedStore);
+session1.sandbox.window.EmpathPlayer.playTrack({
+  id: 701, title: "Maysilee Song", artist: "Artist M", previewUrl: "https://example.com/m.mp3"
+});
+session1.sandbox.window.EmpathPlayer.enqueueTrack({
+  id: 702, title: "Maysilee Queued", artist: "Artist Q", previewUrl: "https://example.com/q.mp3"
+}, { next: false });
+
+if (sharedStore.getItem("empath_active_user_id") !== "41") {
+  throw new Error("Expected empath_active_user_id=41");
+}
+if (!sharedStore.getItem("empath_player_state_v1:41") || !sharedStore.getItem("empath_player_queue_v1:41")) {
+  throw new Error("Expected user-scoped state & queue keys for user 41");
+}
+
+// Same-user reload (user 41) preserves track & queue
+const session1Reload = mountPlayer("41", sharedStore);
+const stReload = session1Reload.sandbox.window.EmpathPlayer.getState();
+if (!stReload.activeTrack || stReload.activeTrack.id !== 701 || stReload.queue.length !== 1) {
+  throw new Error("Same-user reload failed to restore user 41 track & queue");
+}
+
+// 2. Submitting logout form clears audio, UI, queue, and storage (even after pagehide fires!)
+let logoutPrevented = false;
+session1Reload.document.dispatchEvent({
+  type: "submit",
+  target: session1Reload.logoutForm,
+  preventDefault() { logoutPrevented = true; this.defaultPrevented = true; },
+});
+session1Reload.sandbox.dispatchWindowEvent({ type: "pagehide" });
+
+if (logoutPrevented) {
+  throw new Error("Logout form submit should not be preventDefault-blocked");
+}
+if (!session1Reload.audio.paused || session1Reload.audio.src !== "") {
+  throw new Error("Audio element not paused and cleared on logout");
+}
+if (session1Reload.byId["empath-track-title"].textContent !== "Select a track to preview") {
+  throw new Error("Player bar title not reset to default on logout");
+}
+if (session1Reload.byId["empath-player-status"].textContent !== "Ready") {
+  throw new Error("Player status not reset to Ready on logout");
+}
+if (Object.keys(sharedStore.dump()).length !== 0) {
+  throw new Error("Expected sessionStorage purged on logout, got: " + JSON.stringify(sharedStore.dump()));
+}
+
+// 3. Direct user switch (e.g. stale storage from user 41 + legacy key, then user 99 kenj logs in)
+const dirtyStore = createSessionStore({
+  "empath_active_user_id": "41",
+  "empath_player_state_v1:41": JSON.stringify({ track: { id: 701, title: "Maysilee Leak", artist: "Leak", previewUrl: "https://example.com/m.mp3" }, queue: [{ id: 702, title: "Leak Q", artist: "Leak", previewUrl: "https://example.com/q.mp3" }] }),
+  "empath_player_queue_v1:41": JSON.stringify([{ id: 702, title: "Leak Q", artist: "Leak", previewUrl: "https://example.com/q.mp3" }]),
+  "empathtune_player_state_v2": JSON.stringify({ track: { id: 700, title: "Legacy Leak", artist: "Old", previewUrl: "https://example.com/old.mp3" } }),
+});
+const sessionKenj = mountPlayer("99", dirtyStore);
+const stKenj = sessionKenj.sandbox.window.EmpathPlayer.getState();
+if (stKenj.activeTrack !== null || stKenj.queue.length !== 0) {
+  throw new Error("User 99 inherited previous user's track or queue!");
+}
+if (dirtyStore.getItem("empath_active_user_id") !== "99") {
+  throw new Error("Expected empath_active_user_id updated to 99");
+}
+if (dirtyStore.getItem("empath_player_state_v1:41") || dirtyStore.getItem("empathtune_player_state_v2")) {
+  throw new Error("Stale user 41 or legacy player keys were not purged on user switch");
+}
+console.log("USER_ISOLATION_VM_OK");
+"""
+        proc = subprocess.run(
+            [node_bin, "-e", vm_script, str(player_js_path)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=f"player.js user isolation VM test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+        self.assertIn("USER_ISOLATION_VM_OK", proc.stdout)
+
+

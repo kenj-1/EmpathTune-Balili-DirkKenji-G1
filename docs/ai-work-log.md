@@ -1293,3 +1293,19 @@
 - **Explicit Manual Git Staging & Commit Commands (Commit 3):**
   - `git add music/tests.py docs/ai-work-log.md`
   - `git commit -m "test(queue): add adaptive cold-start learning tests and AI work log entry"`
+
+### Follow-Up Hardening Under Entry 31 — Per-User Player & Queue `sessionStorage` Isolation (`feature/adaptive-cold-start-queue`)
+- **Date:** 2026-12-07
+- **Status:** `In progress` -> `Complete` (following Commit 3 `e981ad5`)
+- **Root Cause & Fix:**
+  1. **Authenticated User Session Scoping (`templates/base.html`, `static/js/player.js`):** Added `data-user-id="{% if user.is_authenticated %}{{ user.id }}{% else %}anon{% endif %}"` on `<body>` (plus `data-user-id="{{ user.id }}"` on `#empath-player-bar`) and marked the logout form with `data-empath-logout-form` and `data-no-pjax`.
+  2. **Scoped Keys, User-Switch Purge & Logout Reset (`static/js/player.js`):** Namespaced player and queue storage under `empath_player_state_v1:${userId}` and `empath_player_queue_v1:${userId}` alongside `empath_active_user_id`. On initialization (`userId === "anon"` or owner mismatch) and on logout form submission (`form[data-empath-logout-form]` or `/logout/`, suppressing `pagehide` re-writes), `player.js` purges legacy/other-user `empath_player_*` / `empathtune_player_*` keys, pauses and clears `<audio id="empath-audio">`, empties the `Up Next` queue, and resets the bottom player bar to `"Select a track to preview"` / `"Ready"`.
+  3. **Regression Test (`music/tests.py`):** Added `test_per_user_session_storage_isolation_and_logout_reset_across_user_switches` verifying template rendering and Node VM multi-user reload, logout + `pagehide` purge, and cross-user session switch isolation (`88/88` tests passing in `81.501s`; `node --check static/js/player.js` exited `0`; `0` migrations; `db.sqlite3` absent).
+- **Modified Files (Unstaged for Manual Commit):**
+  - `templates/base.html`
+  - `static/js/player.js`
+  - `music/tests.py`
+  - `docs/ai-work-log.md`
+- **Explicit Manual Git Staging & Commit Commands:**
+  - `git add templates/base.html static/js/player.js music/tests.py docs/ai-work-log.md`
+  - `git commit -m "fix(player): isolate player and queue sessionStorage per user and reset on logout"`

@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="{% static 'css/theme.css' %}">
     <link rel="stylesheet" href="{% static 'css/player.css' %}">
 </head>
-<body{% if user.is_authenticated %} class="has-empath-player"{% endif %}>
+<body data-user-id="{% if user.is_authenticated %}{{ user.id }}{% else %}anon{% endif %}"{% if user.is_authenticated %} class="has-empath-player"{% endif %}>
     {% if user.is_authenticated %}
     {% with active_route=request.resolver_match.url_name %}
     <div class="empath-shell">
@@ -139,7 +139,7 @@
                         <div class="text-muted" style="font-size: 0.72rem;">{% if user.role == 'curator' %}Curator{% else %}Listener{% endif %}</div>
                     </div>
                 </div>
-                <form action="{% url 'logout' %}" method="post" class="m-0">
+                <form action="{% url 'logout' %}" method="post" class="m-0" data-empath-logout-form data-no-pjax>
                     {% csrf_token %}
                     <button type="submit" class="empath-logout-btn">Log out</button>
                 </form>
@@ -459,6 +459,7 @@
         data-queue-refill-url="{% url 'music:api_queue_refill' %}"
         data-checkin-status-template="{% url 'music:api_track_checkin_status' 0 %}"
         data-quick-feeling-template="{% url 'music:api_track_quick_feeling' 0 %}"
+        data-user-id="{{ user.id }}"
         data-csrf-token="{{ csrf_token }}"
     >
         <audio id="empath-audio" preload="none"></audio>
