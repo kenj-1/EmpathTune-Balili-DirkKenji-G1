@@ -4766,7 +4766,8 @@ class AdaptiveColdStartAndCollectiveQueueTests(TestCase):
         )
         self.assertIn(solitary_track.pk, priors_single)
         self.assertFalse(priors_single[solitary_track.pk].has_consensus)
-        self.assertLessEqual(priors_single[solitary_track.pk].raw_score, 8)
+        self.assertTrue(priors_single[solitary_track.pk].has_recommendation_signal)
+        self.assertLessEqual(priors_single[solitary_track.pk].raw_score, 18)
 
         # Once a second distinct listener completes the track, k>=2 consensus unlocks (<= +28)
         ListeningEvent.objects.create(
@@ -4781,7 +4782,7 @@ class AdaptiveColdStartAndCollectiveQueueTests(TestCase):
             exclude_user_id=self.new_listener.pk,
         )
         self.assertTrue(priors_corroborated[solitary_track.pk].has_consensus)
-        self.assertGreater(priors_corroborated[solitary_track.pk].raw_score, 8)
+        self.assertGreater(priors_corroborated[solitary_track.pk].raw_score, 18)
         self.assertLessEqual(priors_corroborated[solitary_track.pk].raw_score, 28)
 
         # Seed co-occurrence stays bounded <= 24 and excludes unplayable tracks
@@ -5109,5 +5110,130 @@ console.log("USER_ISOLATION_VM_OK");
             msg=f"player.js user isolation VM test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
         )
         self.assertIn("USER_ISOLATION_VM_OK", proc.stdout)
+
+    def test_two_way_collective_learning_loop_with_privacy_and_clean_client_copy(self):
+        """6. User A's SongFeeling + completion immediately trains recommendations for User B with zero privacy/dev-jargon leaks, while User B's personal meaning & early_skip override."""
+        from pathlib import Path
+        from django.conf import settings
+
+        energy = MoodTag.objects.get(slug="energy")
+        two_way_track = Track.objects.create(
+            title="Neon Pulse Runner",
+            artist="Synth Horizon",
+            genre="Electronic",
+            preview_url="https://example.com/audio/neon-pulse-runner.mp3",
+            created_by=self.curator,
+        )
+        user_a_secret = "USER_A_PRIVATE_JOURNAL_88421"
+
+        # Step 1: User A saves a SongFeeling + completes two_way_track (no curator MoodTag on track)
+        a_feeling = SongFeeling.objects.create(
+            listener=self.veteran_1,
+            track=two_way_track,
+            note=user_a_secret,
+        )
+        a_feeling.moods.set([energy])
+        ListeningEvent.objects.create(
+            listener=self.veteran_1,
+            track=two_way_track,
+            event_type=ListeningEvent.EventType.COMPLETION,
+            listened_seconds=28,
+        )
+
+        # Step 2: User B immediately receives two_way_track as an anonymized mood recommendation
+        self.client.force_login(self.new_listener)
+        chat_resp = self.client.post(
+            reverse("music:api_mood_chat"),
+            data=json.dumps({"prompt": "Give me energized music"}),
+            content_type="application/json",
+        )
+        self.assertEqual(chat_resp.status_code, 200)
+        raw_chat = chat_resp.content.decode("utf-8")
+        chat_data = chat_resp.json()
+        self.assertEqual(chat_data["autoplay_track"]["id"], two_way_track.pk)
+        self.assertEqual(chat_data["recommendations"][0]["explanation"], REASON_POPULAR_FOR_MOOD)
+        self.assertEqual(REASON_POPULAR_FOR_MOOD, "Recommended for this mood")
+
+        refill_resp = self.client.post(
+            reverse("music:api_queue_refill"),
+            data=json.dumps({"target_mood": "energy", "limit": 10}),
+            content_type="application/json",
+        )
+        self.assertEqual(refill_resp.status_code, 200)
+        raw_refill = refill_resp.content.decode("utf-8")
+        refill_tracks = refill_resp.json()["tracks"]
+        refill_by_id = {t["id"]: t for t in refill_tracks}
+        self.assertEqual(refill_tracks[0]["id"], two_way_track.pk)
+        self.assertEqual(refill_by_id[two_way_track.pk]["reason"], REASON_POPULAR_FOR_MOOD)
+
+        # Zero leak of User A's private note, username, or email
+        for body_text in (raw_chat, raw_refill):
+            self.assertNotIn(user_a_secret, body_text)
+            self.assertNotIn(self.veteran_1.username, body_text)
+            self.assertNotIn(self.veteran_1.email, body_text)
+
+        # Step 3: User B saves their own SongFeeling (+100) and early-skips two_way_track (-40) -> personal meaning overrides
+        user_b_track = Track.objects.create(
+            title="My Personal Anthem",
+            artist="Own Favorite Band",
+            genre="Pop",
+            preview_url="https://example.com/audio/my-personal-anthem.mp3",
+            created_by=self.curator,
+        )
+        b_feeling = SongFeeling.objects.create(
+            listener=self.new_listener,
+            track=user_b_track,
+            note="My go-to morning energy boost",
+        )
+        b_feeling.moods.set([energy])
+        ListeningEvent.objects.create(
+            listener=self.new_listener,
+            track=two_way_track,
+            event_type=ListeningEvent.EventType.EARLY_SKIP,
+            listened_seconds=2,
+        )
+
+        refill_after = self.client.post(
+            reverse("music:api_queue_refill"),
+            data=json.dumps({"target_mood": "energy", "limit": 10}),
+            content_type="application/json",
+        ).json()["tracks"]
+        after_by_id = {t["id"]: t for t in refill_after}
+        self.assertEqual(refill_after[0]["id"], user_b_track.pk)
+        self.assertEqual(after_by_id[user_b_track.pk]["reason"], REASON_SAVED_FEELING)
+        self.assertLess(
+            after_by_id[two_way_track.pk]["score"],
+            after_by_id[self.fresh_untagged.pk]["score"],
+        )
+
+        chat_after = self.client.post(
+            reverse("music:api_mood_chat"),
+            data=json.dumps({"prompt": "Give me energized music"}),
+            content_type="application/json",
+        ).json()
+        self.assertEqual(chat_after["autoplay_track"]["id"], user_b_track.pk)
+        self.assertIn("personal", chat_after["recommendations"][0]["explanation"].lower())
+
+        # Step 4: Client-facing HTML & JS copy audit — zero dev/internal/vendor jargon leaks
+        forbidden_ui_phrases = (
+            "cold start",
+            "seed co-occurrence",
+            "heuristic",
+            "seeded yet",
+            "tracked event",
+            "syncing to supabase",
+            "synced to supabase",
+            "audio preview url",
+        )
+        for url_name in ("dashboard:listener", "music:track_discover", "music:sound_profile", "music:listening_history"):
+            rendered = self.client.get(reverse(url_name)).content.decode("utf-8").lower()
+            for phrase in forbidden_ui_phrases:
+                self.assertNotIn(phrase, rendered, msg=f"Internal phrase '{phrase}' leaked into {url_name}")
+
+        for js_rel in ("static/js/player.js", "static/js/mood_chat.js", "static/js/sync_status.js"):
+            js_lower = (Path(settings.BASE_DIR) / js_rel).read_text(encoding="utf-8").lower()
+            for phrase in ("syncing to supabase", "synced to supabase", "audio preview url", "cold start", "seed co-occurrence"):
+                self.assertNotIn(phrase, js_lower, msg=f"Internal phrase '{phrase}' leaked into {js_rel}")
+
 
 

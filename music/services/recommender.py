@@ -302,7 +302,7 @@ def recommend_tracks_for_user(
             )
             score += collective_boost
             if (
-                prior.has_consensus
+                (prior.has_consensus or prior.has_recommendation_signal)
                 and collective_boost >= 5
                 and (not target_moods or bool(prior.matched_mood_slugs))
             ):

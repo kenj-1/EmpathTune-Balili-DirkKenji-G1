@@ -1309,3 +1309,45 @@
 - **Explicit Manual Git Staging & Commit Commands:**
   - `git add templates/base.html static/js/player.js music/tests.py docs/ai-work-log.md`
   - `git commit -m "fix(player): isolate player and queue sessionStorage per user and reset on logout"`
+
+
+---
+
+## Entry 32 — Integration Polish: Account-Owned Learning Loop & Client-Facing UI Copy Cleanup (`feature/adaptive-cold-start-queue`)
+
+- **Date:** 2026-12-07
+- **Branch:** `feature/adaptive-cold-start-queue` (continuing from `8ebc8ca`)
+- **Status:** `In progress`
+- **Planned Scope:**
+  1. Tighten the two-way collective + personal learning loop in `music/services/queue_retriever.py` and `music/services/recommender.py` so newly saved `SongFeeling` records and positive `ListeningEvent` completions from User A immediately contribute anonymized mood priors and transition recommendations to User B (even as early community consensus grows), while User B's own `SongFeeling` (`+100`) and `early_skip` (`-40`) always override and zero private `note` text or usernames leak.
+  2. Audit and sanitize client-facing UI copy across listener templates (`templates/base.html`, `templates/dashboard/listener_dashboard.html`, `templates/music/*.html`) and JS/API explanation badges (`queue_retriever.py`, `recommender.py`, `player.js`, `mood_chat.js`, `sync_status.js`) to remove any developer/internal jargon (e.g., `"seeded"`, `"Primary DB"`, `"outbox"`, raw technical phrasing) while preserving all DOM IDs, `data-*` attributes, accessibility labels, and `Preview provided by Apple Music / iTunes` attribution.
+  3. Add end-to-end two-way learning & UI copy regression tests in `music/tests.py`, run `manage.py check` and `manage.py test`, and finalize Entry 32 as **1 clean atomic commit**.
+
+### Completion Update (`In progress` -> `Complete`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Deliverables Completed:**
+  1. **Two-Way Collective + Personal Learning Loop (`music/services/queue_retriever.py`, `music/services/recommender.py`):**
+     - Added `CollectiveMoodPrior.has_recommendation_signal` so newly saved `SongFeeling` records corroborated by a positive `ListeningEvent` (`meaningful_listen`, `completion`, `replay`) from User A immediately contribute anonymized mood recommendations (`<= +18`) to User B as community consensus grows, while $k \ge 2$ distinct-listener consensus (`has_consensus=True`) unlocks up to `+28`, User B's own `SongFeeling` (`+100`) always ranks first, and User B's personal `early_skip` (`-40`) suppresses positive crowd boosts.
+     - Updated cross-user recommendation reason copy to warm, optional-recommendation phrasing (`"Recommended for this mood"`, `"Often queued next"`, `"Suggested for you"`), keeping `"Matches your saved feeling"` first whenever personal data exists and guaranteeing zero leak of another user's `username`, `email`, `id`, or `SongFeeling.note`.
+  2. **Client-Facing UI Copy Cleanup (`static/js/player.js`, `static/js/mood_chat.js`, `static/js/sync_status.js`, `templates/dashboard/listener_dashboard.html`, `templates/music/listening_history.html`):**
+     - Removed developer/infrastructure wording across listener UI (`"No mood tags seeded yet."` -> `"No moods available yet."`, `"tracked event"` -> `"listening moment"`, `"Syncing to Supabase..."` / `"Synced to Supabase ✓"` -> `"Syncing your library..."` / `"All changes saved ✓"`, `"audio preview URL"` -> `"playable preview"`, `"Auto-refill paused..."` -> `"Autoplay paused..."`, `"Feeling queued locally for sync"` -> `"Meaning saved offline — will sync soon"`) while preserving all DOM IDs, `data-*` attributes, accessibility labels, and `Preview provided by Apple Music / iTunes` attribution.
+  3. **End-to-End Two-Way Integration & UI Copy Audit Test (`music/tests.py`):**
+     - Added `test_two_way_collective_learning_loop_with_privacy_and_clean_client_copy` verifying User A `SongFeeling` + `COMPLETION` -> User B immediate anonymized recommendation with zero privacy leak -> User B personal `SongFeeling` (`+100`) & `early_skip` (`-40`) override -> zero forbidden internal/dev phrases across listener HTML templates and JS files.
+- **Modified Files (Unstaged for 1 Single Manual Commit):**
+  - `music/services/queue_retriever.py`
+  - `music/services/recommender.py`
+  - `static/js/player.js`
+  - `static/js/mood_chat.js`
+  - `static/js/sync_status.js`
+  - `templates/dashboard/listener_dashboard.html`
+  - `templates/music/listening_history.html`
+  - `music/tests.py`
+  - `docs/ai-work-log.md`
+- **Secret-Free Verification Results:**
+  - `node --check static/js/player.js`, `static/js/mood_chat.js`, `static/js/sync_status.js`: Exited `0`.
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected` (`0` migrations modified).
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test` (`Env:EMPATH_DB_MODE` and `db.sqlite3` removed afterward): **`Ran 89 tests in 72.158s — OK`** (`63` in `music.tests`, `21` in `config.tests`, `3` in `dashboard.tests`, `2` in `accounts.tests`; `db.sqlite3` absent).
+- **Explicit Manual Git Staging & Commit Commands:**
+  - `git add music/services/queue_retriever.py music/services/recommender.py static/js/player.js static/js/mood_chat.js static/js/sync_status.js templates/dashboard/listener_dashboard.html templates/music/listening_history.html music/tests.py docs/ai-work-log.md`
+  - `git commit -m "chore(ux): polish two-way collective learning loop and client-facing copy"`

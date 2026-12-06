@@ -50,11 +50,11 @@ REASON_SAVED_FEELING = "Matches your saved feeling"
 REASON_FAVORITE = "One of your favorites"
 REASON_SIMILAR_VIBE = "Similar vibe to current track"
 REASON_MOOD_MATCH = "Matches your selected mood"
-REASON_POPULAR_FOR_MOOD = "Popular for this mood"
-REASON_COOCCURRENCE = "Listeners also queued after this"
+REASON_POPULAR_FOR_MOOD = "Recommended for this mood"
+REASON_COOCCURRENCE = "Often queued next"
 REASON_GENRE_AFFINITY = "Similar genre & vibe"
 REASON_SAME_ARTIST = "More from this artist"
-REASON_COLD_START_DISCOVERY = "Fresh discovery for you"
+REASON_COLD_START_DISCOVERY = "Suggested for you"
 REASON_NOVELTY = "Fresh catalog discovery"
 REASON_REPLAYED = "Played & replayed by you"
 
@@ -181,6 +181,7 @@ class CollectiveMoodPrior:
     crowd_mood_slugs: tuple[str, ...]
     has_consensus: bool
     raw_score: int
+    has_recommendation_signal: bool = False
 
     def __getitem__(self, key: str) -> Any:
         return getattr(self, key)
@@ -393,6 +394,7 @@ def get_collective_mood_priors(
             # Without mood tag alignment on an explicit mood query, cap engagement-only prior lightly
             raw_score = min(8, pos_listeners * 3 + min(2, fav_listeners))
             has_consensus = False
+            has_recommendation_signal = False
         else:
             cross_user_corroborated = bool(
                 mood_listeners >= 1
@@ -409,6 +411,10 @@ def get_collective_mood_priors(
                 or cross_user_corroborated
                 or (not target_set and pos_listeners >= 2)
             )
+            # Single-user corroborated contribution (feeling + positive listen) immediately trains
+            # early recommendations (capped <= 18) while k>=2 multi-user consensus unlocks full <= 28.
+            has_early_corroboration = bool(mood_listeners >= 1 and pos_listeners >= 1)
+            has_recommendation_signal = bool(has_consensus or has_early_corroboration)
             full_score = min(
                 WEIGHT_MAX_COLLECTIVE_MOOD,
                 (mood_listeners * 12)
@@ -416,8 +422,12 @@ def get_collective_mood_priors(
                 + min(4, completions * 2)
                 + min(3, fav_listeners * 2),
             )
-            # Enforce k>=2 crowd consensus before unlocking full collective boost (cap single-user signal <= 8)
-            raw_score = full_score if has_consensus else min(8, full_score)
+            if has_consensus:
+                raw_score = full_score
+            elif has_early_corroboration:
+                raw_score = min(18, full_score)
+            else:
+                raw_score = min(8, full_score)
 
         if raw_score > 0 or ordered_crowd_slugs:
             priors[tid] = CollectiveMoodPrior(
@@ -430,6 +440,7 @@ def get_collective_mood_priors(
                 crowd_mood_slugs=ordered_crowd_slugs,
                 has_consensus=has_consensus,
                 raw_score=raw_score,
+                has_recommendation_signal=has_recommendation_signal,
             )
 
     return priors
@@ -1159,7 +1170,7 @@ def score_queue_candidates(
             )
             score += collective_boost
             has_collective_consensus = bool(
-                prior.has_consensus
+                (prior.has_consensus or prior.has_recommendation_signal)
                 and collective_boost >= 5
                 and (not active_mood_set or bool(prior.matched_mood_slugs))
             )

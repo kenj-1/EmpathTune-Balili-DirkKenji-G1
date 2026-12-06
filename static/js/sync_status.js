@@ -38,7 +38,10 @@
         if (isSyncing) {
             wasActive = true;
             pill.classList.add("is-syncing");
-            textEl.textContent = pending > 0 ? "Syncing " + pending + " queued..." : "Syncing to Supabase...";
+            textEl.textContent =
+                pending > 0
+                    ? "Syncing " + pending + " update" + (pending === 1 ? "" : "s") + "..."
+                    : "Syncing your library...";
             pill.hidden = false;
             return;
         }
@@ -47,8 +50,8 @@
             wasActive = true;
             pill.classList.add("is-queued");
             textEl.textContent = dbHealthy
-                ? pending + " queued for sync"
-                : pending + " queued locally (offline)";
+                ? pending + " waiting to sync"
+                : pending + " saved offline";
             pill.hidden = false;
             return;
         }
@@ -56,7 +59,7 @@
         if (wasActive) {
             wasActive = false;
             pill.classList.add("is-synced");
-            textEl.textContent = "Synced to Supabase ✓";
+            textEl.textContent = "All changes saved ✓";
             pill.hidden = false;
             hideTimer = window.setTimeout(function () {
                 pill.hidden = true;

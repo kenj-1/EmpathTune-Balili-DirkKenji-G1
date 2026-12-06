@@ -514,7 +514,7 @@
                 }
                 if (res.body.queued) {
                     if (activeTrack && activeTrack.id === targetTrackId) {
-                        setStatus("Feeling queued locally for sync", false);
+                        setStatus("Meaning saved offline — will sync soon", false);
                     }
                     document.dispatchEvent(new CustomEvent("empathtune:outbox-updated"));
                 } else if (activeTrack && activeTrack.id === targetTrackId) {
@@ -720,6 +720,15 @@
         if (lower === "fresh catalog discovery") {
             return "Queued because it's a fresh discovery";
         }
+        if (lower === "recommended for this mood") {
+            return "Recommended for this mood";
+        }
+        if (lower === "often queued next") {
+            return "Often queued next";
+        }
+        if (lower === "suggested for you") {
+            return "Suggested for you";
+        }
         if (/^matches your\b/i.test(text)) {
             return "Queued because it " + text.charAt(0).toLowerCase() + text.slice(1);
         }
@@ -760,12 +769,12 @@
             return;
         }
         if (refillInFlight) {
-            queueRefillStatusEl.textContent = "Tuning personalized Up Next tracks...";
+            queueRefillStatusEl.textContent = "Finding songs for Up Next...";
             queueRefillStatusEl.hidden = false;
             return;
         }
         if (autoplayQueue && autoRefillPaused && queue.length === 0) {
-            queueRefillStatusEl.textContent = "Auto-refill paused until you play a track or toggle Autoplay.";
+            queueRefillStatusEl.textContent = "Autoplay paused until you play a track or turn Autoplay back on.";
             queueRefillStatusEl.hidden = false;
             return;
         }
