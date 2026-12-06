@@ -6,7 +6,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from django.core.exceptions import ValidationError
-from django.core.validators import URLValidator
+
+from music.validators import validate_public_http_url
 
 ITUNES_SEARCH_ENDPOINT = "https://itunes.apple.com/search"
 ITUNES_PROVIDER = "itunes"
@@ -16,21 +17,17 @@ DEFAULT_SEARCH_LIMIT = 12
 MAX_SEARCH_LIMIT = 25
 DEFAULT_TIMEOUT_SECONDS = 6.0
 
-_http_url_validator = URLValidator(schemes=["http", "https"])
-
-
 def _clean_http_url(value: Any) -> str:
-    """Validate and return an http/https URL string, or '' if invalid/absent."""
+    """Validate and return a public http/https URL string, or '' if invalid/private/absent."""
     if not isinstance(value, str):
         return ""
     candidate = value.strip()
     if not candidate:
         return ""
     try:
-        _http_url_validator(candidate)
+        return validate_public_http_url(candidate)
     except ValidationError:
         return ""
-    return candidate
 
 
 def _resolve_preview_duration_seconds(raw_track_time_millis: Any) -> int:

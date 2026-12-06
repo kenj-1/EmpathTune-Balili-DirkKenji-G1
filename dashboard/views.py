@@ -4,7 +4,9 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.messages.views import SuccessMessageMixin
 from django.db import IntegrityError, transaction
+from django.http import JsonResponse
 from django.urls import reverse_lazy
+from django.views.decorators.http import require_safe
 from django.views.generic.edit import UpdateView
 from accounts.forms import UserProfileForm
 from accounts.models import User
@@ -12,6 +14,7 @@ from music.models import ListeningEvent, MoodTag, SongFeeling, Track
 
 
 @login_required
+@require_safe
 def dashboard_router(request):
     """Dispatches users directly to their designated role dashboard."""
     if request.user.role == "curator" or request.user.is_superuser:
@@ -19,11 +22,23 @@ def dashboard_router(request):
     return redirect("dashboard:listener")
 
 
+def _wants_json_response(request) -> bool:
+    accept = (request.headers.get("Accept") or "").lower()
+    content_type = (request.content_type or "").lower()
+    return ("application/json" in accept and "text/html" not in accept) or (
+        "application/json" in content_type
+    )
+
+
 @login_required
+@require_safe
 def listener_dashboard(request):
     """Listener-only space with personal mood preferences, saved song meanings, and listening activity."""
     if request.user.role != "listener" and not request.user.is_superuser:
-        messages.error(request, "Access denied: Curators cannot access the personal Listener workspace.")
+        msg = "Access denied: Curators cannot access the personal Listener workspace."
+        if _wants_json_response(request):
+            return JsonResponse({"status": "error", "message": msg}, status=403)
+        messages.error(request, msg)
         return redirect("dashboard:curator")
 
     user_feelings_qs = (
@@ -65,10 +80,14 @@ def listener_dashboard(request):
 
 
 @login_required
+@require_safe
 def curator_dashboard(request):
     """Curator-only administrative catalog space with URL tamper defense."""
     if request.user.role != "curator" and not request.user.is_superuser:
-        messages.error(request, "Access denied: You do not have Curator privileges to view that page.")
+        msg = "Access denied: You do not have Curator privileges to view that page."
+        if _wants_json_response(request):
+            return JsonResponse({"status": "error", "message": msg}, status=403)
+        messages.error(request, msg)
         return redirect("dashboard:listener")
 
     total_tracks = Track.objects.count()
@@ -98,6 +117,7 @@ class ProfileUpdateView(LoginRequiredMixin, SuccessMessageMixin, UpdateView):
     template_name = "dashboard/profile.html"
     success_url = reverse_lazy("dashboard:profile")
     success_message = "Your profile has been updated successfully!"
+    http_method_names = ["get", "post", "head", "options"]
 
     def get_object(self, queryset=None):
         # Security Guard: strictly returns the logged-in user so URL manipulation cannot touch other records

@@ -1,0 +1,158 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>400 — Bad Request | EmpathTune</title>
+    <link rel="stylesheet" href="{% static 'css/theme.css' %}">
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            background:
+                radial-gradient(ellipse at 50% 45%, rgba(99, 102, 241, 0.24) 0%, rgba(99, 102, 241, 0.10) 48%, rgba(16, 21, 34, 0) 100%),
+                #101522;
+            color: #F8FAFC;
+            font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            line-height: 1.5;
+        }
+        header {
+            background: rgba(24, 32, 52, 0.72);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 12px 32px rgba(5, 8, 18, 0.45);
+            padding: 12px 24px;
+        }
+        .brand-fallback {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            color: #F8FAFC;
+            font-weight: 800;
+            font-size: 1.16rem;
+            letter-spacing: -0.025em;
+            text-decoration: none;
+        }
+        .eq-fallback {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            height: 20px;
+        }
+        .eq-fallback span {
+            display: block;
+            width: 3px;
+            border-radius: 9999px;
+            background: linear-gradient(180deg, #818CF8 0%, #6366F1 100%);
+        }
+        .eq-fallback span:nth-child(1) { height: 10px; }
+        .eq-fallback span:nth-child(2) { height: 18px; }
+        .eq-fallback span:nth-child(3) { height: 14px; }
+        .eq-fallback span:nth-child(4) { height: 9px; }
+        main {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 32px 16px;
+        }
+        .error-card {
+            width: 100%;
+            max-width: 480px;
+            background: rgba(24, 32, 52, 0.72);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            border-radius: 16px;
+            padding: 32px;
+            text-align: center;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 12px 32px rgba(5, 8, 18, 0.45);
+        }
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 5px 14px;
+            border-radius: 9999px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            background-color: rgba(239, 68, 68, 0.16);
+            border: 1px solid rgba(248, 113, 113, 0.36);
+            color: #FCA5A5;
+            margin-bottom: 16px;
+        }
+        h1 {
+            margin: 0 0 8px;
+            font-size: clamp(1.32rem, 1.08rem + 0.9vw, 1.75rem);
+            font-weight: 700;
+            color: #F8FAFC;
+        }
+        p {
+            margin: 0 0 24px;
+            color: #94A3B8;
+            font-size: 0.9rem;
+        }
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 8px;
+        }
+        .btn-primary-pill {
+            display: inline-block;
+            background-color: #6366F1;
+            color: #ffffff;
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 0.88rem;
+            padding: 9px 22px;
+            border-radius: 9999px;
+        }
+        .btn-secondary-pill {
+            display: inline-block;
+            background-color: rgba(16, 21, 34, 0.65);
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            color: #F8FAFC;
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 0.88rem;
+            padding: 9px 20px;
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <a href="/" class="empath-brand brand-fallback">
+            <span class="empath-eq-bars eq-fallback" aria-hidden="true">
+                <span></span><span></span><span></span><span></span>
+            </span>
+            <span>EmpathTune.</span>
+        </a>
+    </header>
+    <main>
+        <div class="empath-error-card error-card">
+            <div class="empath-eq-bars eq-fallback" style="height: 48px; gap: 6px; margin: 0 auto 20px;" aria-hidden="true">
+                <span style="width: 6px; height: 24px; opacity: 0.65;"></span>
+                <span style="width: 6px; height: 48px; opacity: 0.65;"></span>
+                <span style="width: 6px; height: 36px; opacity: 0.65;"></span>
+                <span style="width: 6px; height: 16px; opacity: 0.65;"></span>
+            </div>
+            <div>
+                <span class="empath-status-pill empath-status-pill--danger status-pill">Error 400</span>
+            </div>
+            <h1>Bad Request</h1>
+            <p>The request could not be understood or verified. Please return to your workspace and try again.</p>
+            <div class="actions">
+                <a href="/" class="btn-primary-pill">Back to Dashboard</a>
+                <a href="/accounts/login/" class="btn-secondary-pill">Log In</a>
+            </div>
+        </div>
+    </main>
+</body>
+</html>

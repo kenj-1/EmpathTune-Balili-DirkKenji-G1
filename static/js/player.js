@@ -118,6 +118,7 @@
     var checkInSelectedMoods = [];
     var checkInStatusInFlight = false;
     var checkInSaveInFlight = false;
+    var checkInSaveSeq = 0;
 
     /* Actual-Listening Clock & Session Event Flags */
     var actualListenedSeconds = 0;
@@ -140,6 +141,20 @@
         }
         var input = document.querySelector("input[name='csrfmiddlewaretoken']");
         return input && input.value ? input.value : "";
+    }
+
+    function readJsonResponse(resp) {
+        return resp.text().then(function (rawText) {
+            var parsed = null;
+            if (rawText) {
+                try {
+                    parsed = JSON.parse(rawText);
+                } catch (_err) {
+                    parsed = null;
+                }
+            }
+            return { ok: resp.ok, status: resp.status, body: parsed };
+        });
     }
 
     function parsePositiveTrackId(rawId) {
@@ -233,7 +248,10 @@
         }
     }
 
-    function hideGentleCheckIn() {
+    function hideGentleCheckIn(restoreTriggerFocus) {
+        var hadFocusInside = Boolean(
+            checkinCardEl && document.activeElement && checkinCardEl.contains(document.activeElement)
+        );
         checkInTrackId = null;
         checkInSelectedMoods = [];
         syncCheckInMoodButtons();
@@ -243,6 +261,12 @@
         setCheckInFeedback("", false);
         if (checkinCardEl) {
             checkinCardEl.hidden = true;
+        }
+        if (restoreTriggerFocus && hadFocusInside) {
+            var fallbackBtn = document.getElementById("empath-quick-feeling-btn") || playBtn;
+            if (fallbackBtn && !fallbackBtn.disabled) {
+                fallbackBtn.focus();
+            }
         }
     }
 
@@ -351,6 +375,7 @@
         }
 
         var targetTrackId = checkInTrackId;
+        var capturedSaveSeq = ++checkInSaveSeq;
         checkInSaveInFlight = true;
         if (checkinSaveBtn) {
             checkinSaveBtn.disabled = true;
@@ -370,32 +395,36 @@
                 note: noteText,
             }),
         })
-            .then(function (resp) {
-                return resp.json().then(function (body) {
-                    return { ok: resp.ok, body: body };
-                });
-            })
+            .then(readJsonResponse)
             .then(function (res) {
                 var isOkStatus = res.body && (res.body.status === "ok" || res.body.status === "queued");
                 if (!res.ok || !isOkStatus) {
-                    var msg =
-                        (res.body && res.body.message) ||
-                        "Could not save your feeling right now.";
-                    setCheckInFeedback(msg, true);
+                    if (capturedSaveSeq === checkInSaveSeq && checkInTrackId === targetTrackId) {
+                        var msg =
+                            (res.body && res.body.message) ||
+                            "Could not save your feeling right now.";
+                        setCheckInFeedback(msg, true);
+                    }
                     return;
                 }
                 answeredTracks[String(targetTrackId)] = true;
                 persistState();
-                hideGentleCheckIn();
+                if (checkInTrackId === targetTrackId) {
+                    hideGentleCheckIn(false);
+                }
                 if (res.body.queued) {
-                    setStatus("Feeling queued locally for sync", false);
+                    if (activeTrack && activeTrack.id === targetTrackId) {
+                        setStatus("Feeling queued locally for sync", false);
+                    }
                     document.dispatchEvent(new CustomEvent("empathtune:outbox-updated"));
-                } else {
+                } else if (activeTrack && activeTrack.id === targetTrackId) {
                     setStatus("Personal meaning saved ✓", false);
                 }
             })
             .catch(function () {
-                setCheckInFeedback("Network error while saving. Playback continues.", true);
+                if (capturedSaveSeq === checkInSaveSeq && checkInTrackId === targetTrackId) {
+                    setCheckInFeedback("Network error while saving. Playback continues.", true);
+                }
             })
             .finally(function () {
                 checkInSaveInFlight = false;
@@ -675,7 +704,7 @@
         }
     }
 
-    function renderQueueUI() {
+    function renderQueueUI(focusTarget) {
         var autoCount = countAutoQueuedTracks();
         if (queueCountEl) {
             queueCountEl.textContent = String(queue.length);
@@ -701,6 +730,18 @@
             return;
         }
 
+        var desiredFocus = focusTarget || null;
+        if (!desiredFocus && document.activeElement && queueListEl.contains(document.activeElement)) {
+            var activeControl = document.activeElement.getAttribute("data-queue-control") || "";
+            var activeRow = document.activeElement.closest("[data-queue-index]");
+            if (activeRow) {
+                desiredFocus = {
+                    index: Number(activeRow.getAttribute("data-queue-index")),
+                    control: activeControl || "main",
+                };
+            }
+        }
+
         queueListEl.textContent = "";
         if (queue.length === 0) {
             var emptyDiv = document.createElement("div");
@@ -708,6 +749,9 @@
             emptyDiv.textContent =
                 'Your Up Next queue is empty. Click "+ Queue" or "Play Next" on any playable track to line up previews.';
             queueListEl.appendChild(emptyDiv);
+            if (desiredFocus && queueCloseBtn) {
+                queueCloseBtn.focus();
+            }
             updateTransportUI();
             return;
         }
@@ -715,10 +759,12 @@
         queue.forEach(function (item, idx) {
             var row = document.createElement("div");
             row.className = "empath-queue-item" + (item.isAuto ? " is-auto-queued" : "");
+            row.setAttribute("data-queue-index", String(idx));
 
             var mainBtn = document.createElement("button");
             mainBtn.type = "button";
             mainBtn.className = "empath-queue-item__main";
+            mainBtn.setAttribute("data-queue-control", "main");
             mainBtn.setAttribute("aria-label", "Play queued track " + item.title);
             mainBtn.addEventListener("click", function () {
                 var selected = queue.splice(idx, 1)[0];
@@ -788,6 +834,7 @@
             var upBtn = document.createElement("button");
             upBtn.type = "button";
             upBtn.className = "empath-queue-mini-btn";
+            upBtn.setAttribute("data-queue-control", "up");
             upBtn.textContent = "↑";
             upBtn.disabled = idx === 0;
             upBtn.setAttribute("aria-label", "Move up");
@@ -798,6 +845,7 @@
             var downBtn = document.createElement("button");
             downBtn.type = "button";
             downBtn.className = "empath-queue-mini-btn";
+            downBtn.setAttribute("data-queue-control", "down");
             downBtn.textContent = "↓";
             downBtn.disabled = idx === queue.length - 1;
             downBtn.setAttribute("aria-label", "Move down");
@@ -808,6 +856,7 @@
             var removeBtn = document.createElement("button");
             removeBtn.type = "button";
             removeBtn.className = "empath-queue-mini-btn";
+            removeBtn.setAttribute("data-queue-control", "remove");
             removeBtn.textContent = "×";
             removeBtn.setAttribute("aria-label", "Remove from queue");
             removeBtn.addEventListener("click", function () {
@@ -822,6 +871,29 @@
             row.appendChild(actionsWrap);
             queueListEl.appendChild(row);
         });
+
+        if (desiredFocus && Number.isInteger(desiredFocus.index) && queue.length > 0) {
+            var clampedFocusIdx = Math.max(0, Math.min(queue.length - 1, desiredFocus.index));
+            var targetRow = queueListEl.querySelector('[data-queue-index="' + clampedFocusIdx + '"]');
+            if (targetRow) {
+                var candidateControl = targetRow.querySelector(
+                    '[data-queue-control="' + (desiredFocus.control || "main") + '"]'
+                );
+                if (!candidateControl || candidateControl.disabled) {
+                    var fallbackOrder = ["up", "down", "remove", "main"];
+                    for (var fIdx = 0; fIdx < fallbackOrder.length; fIdx += 1) {
+                        var altBtn = targetRow.querySelector('[data-queue-control="' + fallbackOrder[fIdx] + '"]');
+                        if (altBtn && !altBtn.disabled) {
+                            candidateControl = altBtn;
+                            break;
+                        }
+                    }
+                }
+                if (candidateControl && typeof candidateControl.focus === "function") {
+                    candidateControl.focus();
+                }
+            }
+        }
 
         updateTransportUI();
     }
@@ -1108,13 +1180,12 @@
                 limit: requestedLimit,
             }),
         })
-            .then(function (resp) {
-                if (!resp.ok) {
-                    throw new Error("HTTP " + resp.status);
+            .then(readJsonResponse)
+            .then(function (res) {
+                if (!res.ok || !res.body) {
+                    throw new Error("HTTP " + res.status);
                 }
-                return resp.json();
-            })
-            .then(function (data) {
+                var data = res.body;
                 if (currentRefillSeq !== refillRequestSeq) {
                     return false;
                 }
@@ -1231,8 +1302,11 @@
         if (index < 0 || index >= queue.length) {
             return;
         }
+        var hadQueueFocus = Boolean(
+            queueListEl && document.activeElement && queueListEl.contains(document.activeElement)
+        );
         queue.splice(index, 1);
-        renderQueueUI();
+        renderQueueUI(hadQueueFocus ? { index: Math.min(index, Math.max(0, queue.length - 1)), control: "remove" } : null);
         persistState();
         if (autoplayQueue && !autoRefillPaused && queue.length < AUTO_REFILL_THRESHOLD) {
             maybeRefillQueue("low_queue");
@@ -1244,6 +1318,9 @@
         if (index < 0 || index >= queue.length || targetIndex < 0 || targetIndex >= queue.length) {
             return;
         }
+        var hadQueueFocus = Boolean(
+            queueListEl && document.activeElement && queueListEl.contains(document.activeElement)
+        );
         var moved = queue.splice(index, 1)[0];
         queue.splice(targetIndex, 0, moved);
         // If user manually moves an auto track ahead of a manual item, promote it to manual
@@ -1251,7 +1328,11 @@
             moved.isAuto = false;
             moved.reason = "";
         }
-        renderQueueUI();
+        renderQueueUI(
+            hadQueueFocus
+                ? { index: targetIndex, control: offset < 0 ? "up" : "down" }
+                : null
+        );
         persistState();
     }
 
@@ -1784,6 +1865,7 @@
         }
         unlockAudioGesture();
         var seq = ++moodPillRequestSeq;
+        var capturedSelection = selectionId;
         return fetch(queueRefillUrl, {
             method: "POST",
             credentials: "same-origin",
@@ -1799,14 +1881,13 @@
                 limit: 15,
             }),
         })
-            .then(function (resp) {
-                if (!resp.ok) {
-                    throw new Error("HTTP " + resp.status);
+            .then(readJsonResponse)
+            .then(function (res) {
+                if (!res.ok || !res.body) {
+                    throw new Error("HTTP " + res.status);
                 }
-                return resp.json();
-            })
-            .then(function (data) {
-                if (seq !== moodPillRequestSeq) {
+                var data = res.body;
+                if (seq !== moodPillRequestSeq || selectionId !== capturedSelection) {
                     return false;
                 }
                 var moodTracks = data && Array.isArray(data.tracks) ? data.tracks : [];
@@ -1893,13 +1974,20 @@
         }
     }
 
-    function setQueuePanelOpen(open) {
+    function setQueuePanelOpen(open, restoreTriggerFocus) {
         if (!queuePanelEl || !queueToggleBtn) {
             return;
         }
         var nextState = Boolean(open);
+        var wasOpen = !queuePanelEl.hidden;
+        var hadFocusInside = Boolean(
+            document.activeElement && queuePanelEl.contains(document.activeElement)
+        );
         queuePanelEl.hidden = !nextState;
         queueToggleBtn.setAttribute("aria-expanded", nextState ? "true" : "false");
+        if (!nextState && wasOpen && (restoreTriggerFocus || hadFocusInside)) {
+            queueToggleBtn.focus();
+        }
     }
 
     /* Audio Element Event Listeners */
@@ -2085,7 +2173,7 @@
 
     if (queueCloseBtn) {
         queueCloseBtn.addEventListener("click", function () {
-            setQueuePanelOpen(false);
+            setQueuePanelOpen(false, true);
         });
     }
 
@@ -2180,13 +2268,13 @@
     document.addEventListener("keydown", function (ev) {
         if (ev.key === "Escape") {
             if (queuePanelEl && !queuePanelEl.hidden) {
-                setQueuePanelOpen(false);
+                setQueuePanelOpen(false, true);
             } else if (checkinCardEl && !checkinCardEl.hidden) {
                 if (checkInTrackId) {
                     snoozedUntilByTrack[String(checkInTrackId)] = Date.now() + CHECKIN_TRACK_SNOOZE_MS;
                     persistState();
                 }
-                hideGentleCheckIn();
+                hideGentleCheckIn(true);
             }
         }
     });
@@ -2623,13 +2711,12 @@
                     "X-CSRFToken": getCsrfToken(),
                 },
             })
-                .then(function (resp) {
-                    if (!resp.ok) {
-                        throw new Error("HTTP " + resp.status);
+                .then(readJsonResponse)
+                .then(function (res) {
+                    if (!res.ok || !res.body) {
+                        throw new Error("HTTP " + res.status);
                     }
-                    return resp.json();
-                })
-                .then(function (data) {
+                    var data = res.body;
                     var isFav = Boolean(data && data.is_favorite);
                     var selector = favTrackId
                         ? '[data-toggle-favorite][data-track-id="' + favTrackId + '"]'
@@ -2638,7 +2725,11 @@
                     for (var i = 0; i < buttons.length; i += 1) {
                         buttons[i].classList.toggle("is-favorite", isFav);
                         buttons[i].setAttribute("aria-pressed", isFav ? "true" : "false");
-                        buttons[i].textContent = isFav ? "★ Favorited" : "☆ Favorite";
+                        if (buttons[i].classList.contains("empath-fav-toggle")) {
+                            buttons[i].textContent = isFav ? "♥" : "♡";
+                        } else {
+                            buttons[i].textContent = isFav ? "★ Favorited" : "☆ Favorite";
+                        }
                     }
                     if (favTrackId) {
                         var badges = document.querySelectorAll(

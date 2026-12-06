@@ -44,6 +44,14 @@ DEFAULT_POSTGRES_PORT = "5432"
 UNSUPPORTED_TRANSACTION_POOLER_PORT = "6543"
 DEFAULT_CONNECT_TIMEOUT = 15
 DEFAULT_FALLBACK_TIMEOUT = 3.0
+DEFAULT_STATEMENT_TIMEOUT_MS = 30000
+DEFAULT_LOCK_TIMEOUT_MS = 10000
+DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT_MS = 60000
+DEFAULT_POSTGRES_SESSION_OPTIONS = (
+    f"-c statement_timeout={DEFAULT_STATEMENT_TIMEOUT_MS} "
+    f"-c lock_timeout={DEFAULT_LOCK_TIMEOUT_MS} "
+    f"-c idle_in_transaction_session_timeout={DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT_MS}"
+)
 
 
 @dataclass(frozen=True)
@@ -349,6 +357,7 @@ def _build_postgres_databases_dict(
             "OPTIONS": {
                 "sslmode": "require",
                 "connect_timeout": DEFAULT_CONNECT_TIMEOUT,
+                "options": DEFAULT_POSTGRES_SESSION_OPTIONS,
             },
         },
         "local_fallback": _local_fallback_db_config(base_dir),

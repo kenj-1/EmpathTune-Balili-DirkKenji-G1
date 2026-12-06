@@ -347,3 +347,21 @@ Increment 3 hardens existing PD1 Standard Features and PD2 Core Features without
   - Updated `README.md` with Live Deployment Link placeholder, GitHub Repository Link, Test Accounts per Role (`curator` + `listener`), and exact Render + Supabase Session Pooler (`5432`) deployment steps (`Build Command`: `pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`, `Start Command`: `gunicorn config.wsgi:application`).
   - Verified `manage.py check`, `manage.py collectstatic --noinput` (`133` static files copied & post-processed, `staticfiles/` cleaned afterward), and **`66/66` passing automated tests** (`17` in `config.tests`, `2` in `accounts.tests`, `3` in `dashboard.tests`, `44` in `music.tests`), including `DEBUG=False` custom `404.html` rendering and `SECRET_KEY` fail-fast validation.
 
+
+---
+
+## 16. QA Branch: `qa/comprehensive-system-audit` (Branched from `develop`)
+
+### Comprehensive QA Audit, Root-Cause Hardening & Automated Regression Expansion (Complete)
+
+- **Endpoint Diagnostics, Method Guards & Overflow/NUL Hardening (`music/views.py`, `music/services/queue_retriever.py`, `accounts/views.py`, `dashboard/views.py`, `templates/400.html`, `templates/base.html`):**
+  - Fixed `#quick-feeling-popover` JSON key mismatch (`DEF-01`: `templates/base.html` now sends `mood_slugs` and `track_quick_feeling_api_view` accepts both `mood_slugs` and `moods`).
+  - Added standalone zero-context-safe Midnight Indigo `templates/400.html` (`DEF-02`), preventing `DisallowedHost` / `SuspiciousOperation` context-processor crashes when `DEBUG=False`.
+  - Added `@require_safe` on GET-only dashboard views, `@require_http_methods(["GET", "HEAD", "POST"])` on `register_view`, and explicit `http_method_names` across all class-based views (`DEF-03`) so unsupported HTTP methods return `405`.
+  - Added 64-bit `MAX_DB_INT_PK` bounds (`_get_object_or_404_safe_pk` + `_normalize_positive_ids`), `math.isfinite` / `OverflowError` handling on numeric JSON fields (`DEF-04`), and NUL-byte (`\x00`) + scalar type sanitization across search/filter queries and JSON APIs (`DEF-05`).
+  - Updated `CuratorRequiredMixin`, `ListenerRequiredMixin`, `listener_dashboard`, and `curator_dashboard` to return `403 Forbidden` JSON on `Accept: application/json` requests while preserving `302` redirects with `messages.error` alerts on HTML navigation.
+- **WSGI/ASGI, Production Transport Headers, Async Race Protection & UX Focus Retention (`config/settings.py`, `static/js/player.js`, `static/js/mood_chat.js`, `static/js/discover.js`, `templates/base.html`):**
+  - Added `ASGI_APPLICATION = "config.asgi.application"`, `resolve_hsts_seconds` (`SECURE_HSTS_SECONDS = 31536000` when `DEBUG=False`), `resolve_ssl_redirect` (auto-enabled on Render HTTPS when `DEBUG=False`), `SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"`, and `SESSION_COOKIE_HTTPONLY = True` (`0` issues on `manage.py check --deploy`).
+  - Replaced bare `resp.json()` calls with safe `readJsonResponse` / `parseJsonSafe` helpers, added `capturedPlayerSelection` / `checkInSaveSeq` / `popoverSaveSeq` async race guards, preserved keyboard focus across `renderQueueUI` reorder/remove rebuilds, and restored trigger focus on `Escape` dismissal across drawers/popovers.
+- **Expanded Regression Suite & QA Report (`config/tests.py`, `music/tests.py`, `docs/QA_AUDIT_REPORT.md`):**
+  - Added `+10` comprehensive test methods (including a sandboxed Node.js VM harness executing `player.js` and `mood_chat.js`), bringing the automated test suite to **`76/76` passing tests (`39.926s`)**, and published `docs/QA_AUDIT_REPORT.md`.

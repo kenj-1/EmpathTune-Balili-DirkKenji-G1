@@ -64,6 +64,20 @@
             return match ? decodeURIComponent(match[1]) : "";
         }
 
+        function readJsonResponse(resp) {
+            return resp.text().then(function (rawText) {
+                var parsed = null;
+                if (rawText) {
+                    try {
+                        parsed = JSON.parse(rawText);
+                    } catch (_err) {
+                        parsed = null;
+                    }
+                }
+                return { ok: resp.ok, status: resp.status, data: parsed, body: parsed };
+            });
+        }
+
         function setStatusBanner(message, tone) {
             if (!statusEl) {
                 return;
@@ -412,6 +426,10 @@
             ) {
                 window.EmpathPlayer.unlockAudioGesture();
             }
+            var capturedPlayerSelection =
+                window.EmpathPlayer && typeof window.EmpathPlayer.getState === "function"
+                    ? window.EmpathPlayer.getState().selectionId
+                    : null;
 
             if (submitBtn) {
                 submitBtn.disabled = true;
@@ -429,11 +447,7 @@
                 },
                 body: JSON.stringify({ prompt: promptText }),
             })
-                .then(function (resp) {
-                    return resp.json().then(function (data) {
-                        return { ok: resp.ok, data: data };
-                    });
-                })
+                .then(readJsonResponse)
                 .then(function (res) {
                     if (seq !== requestSeq) {
                         return;
@@ -511,6 +525,21 @@
                             ? currentInterpretation.avoided_moods
                             : [];
                     var primaryMood = targetMoods.length ? targetMoods[0] : "";
+                    var latestPlayerSelection =
+                        window.EmpathPlayer && typeof window.EmpathPlayer.getState === "function"
+                            ? window.EmpathPlayer.getState().selectionId
+                            : null;
+                    if (
+                        capturedPlayerSelection !== null &&
+                        latestPlayerSelection !== null &&
+                        latestPlayerSelection !== capturedPlayerSelection
+                    ) {
+                        setStatusBanner(
+                            "Matched tracks ready below — kept your newer track playing.",
+                            "ok"
+                        );
+                        return;
+                    }
 
                     if (
                         window.EmpathPlayer &&
@@ -589,11 +618,7 @@
                     session_feedback: rating,
                 }),
             })
-                .then(function (resp) {
-                    return resp.json().then(function (body) {
-                        return { ok: resp.ok, body: body };
-                    });
-                })
+                .then(readJsonResponse)
                 .then(function (res) {
                     if (!feedbackAckEl) {
                         return;
