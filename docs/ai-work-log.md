@@ -1221,3 +1221,43 @@
 - **Explicit Manual Git Staging & Commit Commands:**
   - `git add config/database.py config/settings.py config/tests.py music/validators.py music/models.py music/forms.py music/views.py music/services/itunes.py music/tests.py docs/SECURITY_AND_DEPLOYMENT_AUDIT.md docs/ai-work-log.md`
   - `git commit -m "security(audit): harden DB timeouts, SSRF URL validation, cookies, and regression suite"`
+
+
+---
+
+## Entry 30 — Fix: Continuous Audio Playback Across Song Meaning Saves & Redirects (`fix/persistent-audio-on-meaning-save`)
+
+- **Date:** 2026-12-07
+- **Branch:** `fix/persistent-audio-on-meaning-save` (branched from `develop` at `cdfc0de`, after PR #34)
+- **Status:** `In progress`
+- **Root Cause:** `static/js/player.js` intercepted `<a>` clicks and `GET` forms via PJAX (`#empath-main`), but returned early on `POST` forms (`if (method !== "get") return;`), causing `POST /music/track/<id>/feeling/` and `POST /music/feeling/<pk>/delete/` to trigger native full-page `302` reloads that destroyed `<audio id="empath-audio">` mid-playback.
+- **Planned Scope:**
+  1. Add `data-pjax-form` hooks to `templates/music/song_feeling_form.html` and `templates/music/song_feeling_confirm_delete.html` and implement delegated PJAX `POST` form submission (with double-submit lock, `FormData` + `X-Requested-With: EmpathTune-PJAX`, `#empath-main` DOM swap on both `200` validation re-renders and followed `302` redirects, `history.pushState`, and native `form.submit()` fallback on network/non-HTML errors) in `static/js/player.js`.
+  2. Tune `sessionStorage` timestamp persistence (`RESUME_PERSIST_THROTTLE_MS = 500`) alongside `pagehide` and `loadedmetadata` resume fallback (`NotAllowedError`-safe) for true full-page reloads.
+  3. Add automated PJAX song-meaning create/update/validation-error/delete and template-hook regression tests in `music/tests.py`, run `manage.py check` and `manage.py test`, and finalize Entry 30.
+
+
+### Completion Update (`In progress` -> `Complete`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Deliverables Completed:**
+  1. **PJAX `POST` Form Interception (`static/js/player.js`, `templates/music/song_feeling_form.html`, `templates/music/song_feeling_confirm_delete.html`):**
+     - Added `data-pjax-form` to the song-meaning create/edit form and delete confirmation form, and added `isPjaxPostForm(form, actionUrl)` auto-detecting `form[data-pjax-form]` plus same-origin `POST` forms targeting `/music/track/` or `/music/feeling/` while strictly excluding `/accounts/logout/`, `/accounts/login/`, `/accounts/signup/`, `/admin/`, and `/music/api/`.
+     - Implemented `pjaxSubmitForm(...)` and shared `applyPjaxDocumentSwap(...)` in `static/js/player.js`: locks submit buttons to prevent double-POSTs, sends `new FormData(form)` via `fetch(..., { method: "POST", headers: { "X-Requested-With": "EmpathTune-PJAX" }, credentials: "same-origin", redirect: "follow" })`, swaps `<main id="empath-main">` on both `200` validation re-renders and followed `302` redirects to `/music/my-feelings/`, updates `document.title`, sidebar active highlights, and `history.pushState`, dispatches `empathtune:page-loaded` / `empath:page-loaded`, and falls back cleanly to native `form.submit()` on network or non-HTML errors—leaving `<audio id="empath-audio">` playing uninterrupted.
+  2. **Timestamp & Playback Resume Fallback (`static/js/player.js`):**
+     - Tuned `RESUME_PERSIST_THROTTLE_MS = 500` alongside `pagehide` persistence and `loadedmetadata` seek + `NotAllowedError`-safe `audio.play()` resume for true full-page reloads.
+  3. **Automated Regression Tests (`music/tests.py`):**
+     - Added `PersistentAudioPjaxSongMeaningTests` (`4` test methods) verifying PJAX `SongFeelingUpsertView` create/update with CSRF (`302` -> `/music/my-feelings/` + `#empath-main` + success banner), invalid PJAX POST (`200` + `#empath-main` + validation alert), owner-scoped PJAX `SongFeelingDeleteView` (`404` on other user, `302` + `#empath-main` on owner), and `#empath-main` / `data-pjax-form` / `player.js` hook integrity.
+- **Modified Files (Unstaged for Manual Commit):**
+  - `static/js/player.js`
+  - `templates/music/song_feeling_form.html`
+  - `templates/music/song_feeling_confirm_delete.html`
+  - `music/tests.py`
+  - `docs/ai-work-log.md`
+- **Secret-Free Verification Results:**
+  - `node --check static/js/player.js`: Exited `0`.
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected` (`0` migrations modified).
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test` (`Env:EMPATH_DB_MODE` and `db.sqlite3` removed afterward): **`Ran 83 tests in 57.973s — OK`** (`57` in `music.tests`, `21` in `config.tests`, `3` in `dashboard.tests`, `2` in `accounts.tests`; `db.sqlite3` absent).
+- **Explicit Manual Git Staging & Commit Commands:**
+  - `git add static/js/player.js templates/music/song_feeling_form.html templates/music/song_feeling_confirm_delete.html music/tests.py docs/ai-work-log.md`
+  - `git commit -m "fix(player): preserve continuous audio across song meaning PJAX form saves and deletes"`

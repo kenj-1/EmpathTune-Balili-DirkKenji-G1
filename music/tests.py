@@ -4200,3 +4200,183 @@ vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sandbox);
             self.assertNotIn(".raw(", src, f"Unexpected .raw() in {py_path}")
             self.assertNotIn(".extra(", src, f"Unexpected .extra() in {py_path}")
             self.assertNotIn("RawSQL", src, f"Unexpected RawSQL in {py_path}")
+
+
+class PersistentAudioPjaxSongMeaningTests(TestCase):
+    """Regression tests for PJAX song-meaning create/edit/error/delete flows preserving <audio id='empath-audio'>."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.curator = User.objects.create_user(
+            username="pjax_curator",
+            email="pjax_curator@example.com",
+            password="StrongPassword123!",
+            role="curator",
+        )
+        cls.listener_a = User.objects.create_user(
+            username="pjax_listener_a",
+            email="pjax_listener_a@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.listener_b = User.objects.create_user(
+            username="pjax_listener_b",
+            email="pjax_listener_b@example.com",
+            password="StrongPassword123!",
+            role="listener",
+        )
+        cls.calm = MoodTag.objects.get(slug="calm")
+        cls.focus = MoodTag.objects.get(slug="focus")
+        cls.track = Track.objects.create(
+            title="Midnight PJAX Study",
+            artist="Continuous Ensemble",
+            preview_url="https://example.com/audio/midnight-pjax.mp3",
+            created_by=cls.curator,
+        )
+
+    def test_pjax_song_feeling_create_and_update_redirects_with_empath_main_and_success_banner(self):
+        """1. PJAX POST to SongFeelingUpsertView with valid CSRF creates/updates, redirects to /music/my-feelings/, and renders #empath-main."""
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.listener_a)
+        upsert_url = reverse("music:song_feeling_upsert", args=[self.track.pk])
+
+        get_resp = csrf_client.get(upsert_url)
+        self.assertEqual(get_resp.status_code, 200)
+        token = csrf_client.cookies["csrftoken"].value
+
+        # Create via PJAX
+        create_resp = csrf_client.post(
+            upsert_url,
+            {
+                "csrfmiddlewaretoken": token,
+                "moods": [self.calm.pk],
+                "note": "Saved while audio keeps playing.",
+                "is_favorite": "on",
+            },
+            HTTP_X_REQUESTED_WITH="EmpathTune-PJAX",
+            follow=True,
+        )
+        self.assertRedirects(create_resp, reverse("music:my_feelings_list"))
+        create_html = create_resp.content.decode("utf-8")
+        self.assertIn('id="empath-main"', create_html)
+        self.assertIn("has been saved.", create_html)
+        self.assertIn("Saved while audio keeps playing.", create_html)
+
+        feeling = SongFeeling.objects.get(listener=self.listener_a, track=self.track)
+        self.assertTrue(feeling.is_favorite)
+
+        # Update via PJAX
+        update_resp = csrf_client.post(
+            upsert_url,
+            {
+                "csrfmiddlewaretoken": token,
+                "moods": [self.calm.pk, self.focus.pk],
+                "note": "Updated seamlessly without interrupting audio.",
+            },
+            HTTP_X_REQUESTED_WITH="EmpathTune-PJAX",
+            follow=True,
+        )
+        self.assertRedirects(update_resp, reverse("music:my_feelings_list"))
+        update_html = update_resp.content.decode("utf-8")
+        self.assertIn('id="empath-main"', update_html)
+        self.assertIn("has been updated.", update_html)
+        feeling.refresh_from_db()
+        self.assertEqual(feeling.note, "Updated seamlessly without interrupting audio.")
+
+    def test_pjax_song_feeling_invalid_post_returns_200_with_empath_main_and_validation_alert(self):
+        """2. Invalid PJAX POST (no moods and empty note) returns 200 with #empath-main and validation alert."""
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.listener_a)
+        upsert_url = reverse("music:song_feeling_upsert", args=[self.track.pk])
+        csrf_client.get(upsert_url)
+        token = csrf_client.cookies["csrftoken"].value
+
+        invalid_resp = csrf_client.post(
+            upsert_url,
+            {
+                "csrfmiddlewaretoken": token,
+                "moods": [],
+                "note": "   ",
+            },
+            HTTP_X_REQUESTED_WITH="EmpathTune-PJAX",
+        )
+        self.assertEqual(invalid_resp.status_code, 200)
+        html = invalid_resp.content.decode("utf-8")
+        self.assertIn('id="empath-main"', html)
+        self.assertIn("data-pjax-form", html)
+        self.assertIn("Please select at least 1 mood tag or write a non-empty personal note.", html)
+        self.assertFalse(SongFeeling.objects.filter(listener=self.listener_a, track=self.track).exists())
+
+    def test_pjax_song_feeling_delete_removes_only_owners_record_and_renders_empath_main(self):
+        """3. PJAX POST to SongFeelingDeleteView deletes only request.user's record and renders #empath-main."""
+        feeling_a = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track,
+            note="Listener A removable reflection",
+        )
+        feeling_b = SongFeeling.objects.create(
+            listener=self.listener_b,
+            track=self.track,
+            note="Listener B protected reflection",
+        )
+
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.listener_a)
+        delete_a_url = reverse("music:song_feeling_delete", args=[feeling_a.pk])
+        delete_b_url = reverse("music:song_feeling_delete", args=[feeling_b.pk])
+        csrf_client.get(delete_a_url)
+        token = csrf_client.cookies["csrftoken"].value
+
+        # Attempting to delete Listener B's record over PJAX returns 404 and leaves B's record intact
+        idor_resp = csrf_client.post(
+            delete_b_url,
+            {"csrfmiddlewaretoken": token},
+            HTTP_X_REQUESTED_WITH="EmpathTune-PJAX",
+        )
+        self.assertEqual(idor_resp.status_code, 404)
+        self.assertTrue(SongFeeling.objects.filter(pk=feeling_b.pk).exists())
+
+        # Deleting Listener A's own record succeeds via PJAX redirect and renders #empath-main
+        del_resp = csrf_client.post(
+            delete_a_url,
+            {"csrfmiddlewaretoken": token},
+            HTTP_X_REQUESTED_WITH="EmpathTune-PJAX",
+            follow=True,
+        )
+        self.assertRedirects(del_resp, reverse("music:my_feelings_list"))
+        del_html = del_resp.content.decode("utf-8")
+        self.assertIn('id="empath-main"', del_html)
+        self.assertIn("was removed.", del_html)
+        self.assertFalse(SongFeeling.objects.filter(pk=feeling_a.pk).exists())
+        self.assertTrue(SongFeeling.objects.filter(pk=feeling_b.pk).exists())
+
+    def test_templates_and_player_js_expose_empath_main_and_pjax_form_hooks(self):
+        """4. base.html, song_feeling_form.html, song_feeling_confirm_delete.html, and player.js expose PJAX hooks."""
+        from pathlib import Path
+        from django.conf import settings
+
+        feeling = SongFeeling.objects.create(
+            listener=self.listener_a,
+            track=self.track,
+            note="Hook verification",
+        )
+        self.client.force_login(self.listener_a)
+
+        form_html = self.client.get(
+            reverse("music:song_feeling_upsert", args=[self.track.pk])
+        ).content.decode("utf-8")
+        self.assertIn('id="empath-main"', form_html)
+        self.assertIn('id="empath-audio"', form_html)
+        self.assertIn("data-pjax-form", form_html)
+
+        del_html = self.client.get(
+            reverse("music:song_feeling_delete", args=[feeling.pk])
+        ).content.decode("utf-8")
+        self.assertIn('id="empath-main"', del_html)
+        self.assertIn('id="empath-audio"', del_html)
+        self.assertIn("data-pjax-form", del_html)
+
+        player_js = (Path(settings.BASE_DIR) / "static" / "js" / "player.js").read_text(encoding="utf-8")
+        self.assertIn("function pjaxSubmitForm(", player_js)
+        self.assertIn('form.hasAttribute("data-pjax-form")', player_js)
+        self.assertIn("RESUME_PERSIST_THROTTLE_MS = 500", player_js)
