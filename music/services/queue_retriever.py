@@ -1,8 +1,8 @@
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import re
 from typing import Any, Iterable
 
-from django.db.models import Q
+from django.db.models import Count, Min, Q
 
 from music.models import ListeningEvent, SongFeeling, Track
 
@@ -11,26 +11,50 @@ from .mood_nlp import CANONICAL_MOOD_LABELS, score_note_mood_associations
 MAX_CANDIDATE_POOL = 200
 DEFAULT_BATCH_SIZE = 15
 RECENT_LISTENING_WINDOW = 50
+MAX_COOCCURRENCE_COHORT_USERS = 200
 MAX_DB_INT_PK = 9_223_372_036_854_775_807
+
+# Listener Maturity Stages & Thresholds
+STAGE_COLD_START = "cold_start"
+STAGE_MATURING = "maturing"
+STAGE_VETERAN = "veteran"
+
+COLD_START_MAX_FEELINGS = 3
+COLD_START_MAX_EVENTS = 5
+VETERAN_MIN_FEELINGS = 8
+VETERAN_MIN_EVENTS = 20
 
 # Deterministic Heuristic Scoring Weights & Diversity Guards
 WEIGHT_PERSONAL_FEELING = 100
 WEIGHT_SEED_MOOD_OVERLAP = 35
 WEIGHT_GENRE_VIBE_AFFINITY = 30
+WEIGHT_MAX_COLLECTIVE_MOOD = 28
 WEIGHT_SEARCH_SEED_ARTIST = 25
+WEIGHT_MAX_SEED_COOCCURRENCE = 24
 WEIGHT_SAME_ARTIST_OR_ALBUM = 20
+WEIGHT_COLD_START_EXPLORATION = 16
+WEIGHT_MATURING_EXPLORATION = 10
 WEIGHT_POSITIVE_BEHAVIOR = 12
 WEIGHT_UNPLAYED_NOVELTY = 8
 PENALTY_EARLY_SKIP = -40
 PENALTY_ARTIST_REPEAT = -15
 MAX_CONSECUTIVE_SAME_ARTIST = 2
 
+POSITIVE_COLLECTIVE_EVENT_TYPES: tuple[str, ...] = (
+    ListeningEvent.EventType.MEANINGFUL_LISTEN,
+    ListeningEvent.EventType.COMPLETION,
+    ListeningEvent.EventType.REPLAY,
+)
+
 REASON_SAVED_FEELING = "Matches your saved feeling"
 REASON_FAVORITE = "One of your favorites"
 REASON_SIMILAR_VIBE = "Similar vibe to current track"
 REASON_MOOD_MATCH = "Matches your selected mood"
+REASON_POPULAR_FOR_MOOD = "Recommended for this mood"
+REASON_COOCCURRENCE = "Often queued next"
 REASON_GENRE_AFFINITY = "Similar genre & vibe"
 REASON_SAME_ARTIST = "More from this artist"
+REASON_COLD_START_DISCOVERY = "Suggested for you"
 REASON_NOVELTY = "Fresh catalog discovery"
 REASON_REPLAYED = "Played & replayed by you"
 
@@ -96,6 +120,7 @@ class CandidateRetrievalContext:
     seed_title: str = ""
     seed_artist: str = ""
     seed_genre: str = ""
+    user_feelings_count: int = 0
 
 
 def _normalize_positive_ids(raw_ids: Iterable[Any] | None) -> set[int]:
@@ -112,6 +137,424 @@ def _normalize_positive_ids(raw_ids: Iterable[Any] | None) -> set[int]:
         if 0 < parsed <= MAX_DB_INT_PK:
             cleaned.add(parsed)
     return cleaned
+
+
+@dataclass(frozen=True)
+class ListenerMaturityProfile:
+    """
+    Adaptive cold-start vs. veteran weight profile derived from a listener's
+    saved `SongFeeling` count and `ListeningEvent` history.
+    """
+
+    stage: str
+    feelings_count: int
+    events_count: int
+    collective_mood_multiplier: float
+    cooccurrence_multiplier: float
+    exploration_multiplier: float
+    personal_multiplier: float
+    exploration_bonus: int
+
+    def __getitem__(self, key: str) -> Any:
+        return getattr(self, key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return getattr(self, key, default)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CollectiveMoodPrior:
+    """
+    Anonymized crowd-validated mood & positive-completion summary for a candidate `Track`.
+    Never stores or exposes individual usernames or private `SongFeeling.note` text.
+    """
+
+    track_id: int
+    mood_listener_count: int
+    positive_listener_count: int
+    completion_count: int
+    favorite_listener_count: int
+    matched_mood_slugs: tuple[str, ...]
+    crowd_mood_slugs: tuple[str, ...]
+    has_consensus: bool
+    raw_score: int
+    has_recommendation_signal: bool = False
+
+    def __getitem__(self, key: str) -> Any:
+        return getattr(self, key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return getattr(self, key, default)
+
+
+def _parse_single_positive_id(raw_id: Any) -> int | None:
+    parsed = _normalize_positive_ids([raw_id] if raw_id is not None else [])
+    return next(iter(parsed), None)
+
+
+def get_listener_maturity(
+    user: Any,
+    *,
+    feelings_count: int | None = None,
+    events_count: int | None = None,
+) -> ListenerMaturityProfile:
+    """
+    Classify `user` into `"cold_start"` (`feelings < 3 and events < 5`), `"maturing"`,
+    or `"veteran"` (`feelings >= 8 or events >= 20`) and return adaptive multipliers
+    for collective mood consensus, seed co-occurrence, and exploration bonus.
+    """
+    is_auth = bool(user is not None and getattr(user, "is_authenticated", False))
+    if not is_auth:
+        resolved_feelings = 0
+        resolved_events = 0
+    else:
+        resolved_feelings = (
+            max(0, int(feelings_count))
+            if feelings_count is not None
+            else SongFeeling.objects.filter(listener=user).count()
+        )
+        resolved_events = (
+            max(0, int(events_count))
+            if events_count is not None
+            else ListeningEvent.objects.filter(listener=user).count()
+        )
+
+    if resolved_feelings >= VETERAN_MIN_FEELINGS or resolved_events >= VETERAN_MIN_EVENTS:
+        return ListenerMaturityProfile(
+            stage=STAGE_VETERAN,
+            feelings_count=resolved_feelings,
+            events_count=resolved_events,
+            collective_mood_multiplier=0.25,
+            cooccurrence_multiplier=0.30,
+            exploration_multiplier=1.0,
+            personal_multiplier=1.0,
+            exploration_bonus=WEIGHT_UNPLAYED_NOVELTY,
+        )
+
+    if resolved_feelings < COLD_START_MAX_FEELINGS and resolved_events < COLD_START_MAX_EVENTS:
+        return ListenerMaturityProfile(
+            stage=STAGE_COLD_START,
+            feelings_count=resolved_feelings,
+            events_count=resolved_events,
+            collective_mood_multiplier=1.0,
+            cooccurrence_multiplier=1.0,
+            exploration_multiplier=2.0,
+            personal_multiplier=1.0,
+            exploration_bonus=WEIGHT_COLD_START_EXPLORATION,
+        )
+
+    return ListenerMaturityProfile(
+        stage=STAGE_MATURING,
+        feelings_count=resolved_feelings,
+        events_count=resolved_events,
+        collective_mood_multiplier=0.55,
+        cooccurrence_multiplier=0.60,
+        exploration_multiplier=1.25,
+        personal_multiplier=1.0,
+        exploration_bonus=WEIGHT_MATURING_EXPLORATION,
+    )
+
+
+def get_collective_mood_priors(
+    candidate_ids: Iterable[Any] | None,
+    target_moods: Iterable[str] | str | None = None,
+    exclude_user_id: Any = None,
+) -> dict[int, CollectiveMoodPrior]:
+    """
+    Aggregate anonymized `SongFeeling` mood tags and positive `ListeningEvent` completions
+    (`meaningful_listen`, `completion`, `replay`) across *other* listeners for `candidate_ids`.
+
+    Privacy guarantee: Queries only grouped integer IDs, mood slugs, and distinct listener counts;
+    never accesses `SongFeeling.note` or listener identity fields.
+    """
+    bounded_ids = sorted(_normalize_positive_ids(candidate_ids))[:MAX_CANDIDATE_POOL]
+    if not bounded_ids:
+        return {}
+
+    if isinstance(target_moods, str):
+        normalized_targets = _normalize_mood_slugs([target_moods])
+    else:
+        normalized_targets = _normalize_mood_slugs(target_moods)
+    target_set = set(normalized_targets)
+    excluded_uid = _parse_single_positive_id(exclude_user_id)
+
+    feeling_qs = SongFeeling.objects.filter(track_id__in=bounded_ids)
+    if excluded_uid is not None:
+        feeling_qs = feeling_qs.exclude(listener_id=excluded_uid)
+
+    mood_rows = (
+        feeling_qs.filter(moods__slug__isnull=False)
+        .values("track_id", "moods__slug")
+        .annotate(listener_count=Count("listener_id", distinct=True))
+    )
+
+    fav_rows = (
+        feeling_qs.filter(is_favorite=True)
+        .values("track_id")
+        .annotate(fav_listener_count=Count("listener_id", distinct=True))
+    )
+
+    matched_feeling_listeners: dict[int, int] = {}
+    feeling_sample_uid_by_track: dict[int, int | None] = {}
+    if target_set:
+        matched_rows = (
+            feeling_qs.filter(moods__slug__in=target_set)
+            .values("track_id")
+            .annotate(
+                listener_count=Count("listener_id", distinct=True),
+                sample_uid=Min("listener_id"),
+            )
+        )
+        for row in matched_rows:
+            tid = int(row["track_id"])
+            matched_feeling_listeners[tid] = int(row["listener_count"] or 0)
+            feeling_sample_uid_by_track[tid] = row["sample_uid"]
+    else:
+        any_mood_rows = (
+            feeling_qs.filter(moods__slug__isnull=False)
+            .values("track_id")
+            .annotate(sample_uid=Min("listener_id"))
+        )
+        for row in any_mood_rows:
+            feeling_sample_uid_by_track[int(row["track_id"])] = row["sample_uid"]
+
+    event_qs = ListeningEvent.objects.filter(
+        track_id__in=bounded_ids,
+        event_type__in=POSITIVE_COLLECTIVE_EVENT_TYPES,
+    )
+    if excluded_uid is not None:
+        event_qs = event_qs.exclude(listener_id=excluded_uid)
+
+    event_rows = event_qs.values("track_id").annotate(
+        positive_listener_count=Count("listener_id", distinct=True),
+        sample_uid=Min("listener_id"),
+        completion_count=Count(
+            "id",
+            filter=Q(
+                event_type__in=[
+                    ListeningEvent.EventType.COMPLETION,
+                    ListeningEvent.EventType.REPLAY,
+                ]
+            ),
+        ),
+    )
+
+    slug_counts_by_track: dict[int, dict[str, int]] = {}
+    for row in mood_rows:
+        tid = int(row["track_id"])
+        slug = str(row["moods__slug"] or "").strip().lower()
+        cnt = int(row["listener_count"] or 0)
+        if slug and cnt > 0:
+            slug_counts_by_track.setdefault(tid, {})[slug] = cnt
+
+    fav_counts_by_track: dict[int, int] = {
+        int(row["track_id"]): int(row["fav_listener_count"] or 0)
+        for row in fav_rows
+    }
+
+    event_stats_by_track: dict[int, tuple[int, int, int | None]] = {
+        int(row["track_id"]): (
+            int(row["positive_listener_count"] or 0),
+            int(row["completion_count"] or 0),
+            row["sample_uid"],
+        )
+        for row in event_rows
+    }
+
+    priors: dict[int, CollectiveMoodPrior] = {}
+    active_track_ids = (
+        set(slug_counts_by_track.keys())
+        | set(fav_counts_by_track.keys())
+        | set(event_stats_by_track.keys())
+    )
+
+    for tid in active_track_ids:
+        slug_map = slug_counts_by_track.get(tid, {})
+        ordered_crowd_slugs = tuple(
+            slug
+            for slug, _cnt in sorted(
+                slug_map.items(),
+                key=lambda kv: (-kv[1], kv[0]),
+            )
+        )
+        matched_slugs = tuple(slug for slug in normalized_targets if slug in slug_map)
+        pos_listeners, completions, event_sample_uid = event_stats_by_track.get(tid, (0, 0, None))
+        fav_listeners = fav_counts_by_track.get(tid, 0)
+        feeling_sample_uid = feeling_sample_uid_by_track.get(tid)
+
+        if target_set:
+            mood_listeners = matched_feeling_listeners.get(tid, 0)
+        else:
+            mood_listeners = max(slug_map.values(), default=0)
+
+        if target_set and mood_listeners == 0:
+            # Without mood tag alignment on an explicit mood query, cap engagement-only prior lightly
+            raw_score = min(8, pos_listeners * 3 + min(2, fav_listeners))
+            has_consensus = False
+            has_recommendation_signal = False
+        else:
+            cross_user_corroborated = bool(
+                mood_listeners >= 1
+                and pos_listeners >= 1
+                and (
+                    pos_listeners >= 2
+                    or feeling_sample_uid is None
+                    or event_sample_uid is None
+                    or feeling_sample_uid != event_sample_uid
+                )
+            )
+            has_consensus = bool(
+                mood_listeners >= 2
+                or cross_user_corroborated
+                or (not target_set and pos_listeners >= 2)
+            )
+            # Single-user corroborated contribution (feeling + positive listen) immediately trains
+            # early recommendations (capped <= 18) while k>=2 multi-user consensus unlocks full <= 28.
+            has_early_corroboration = bool(mood_listeners >= 1 and pos_listeners >= 1)
+            has_recommendation_signal = bool(has_consensus or has_early_corroboration)
+            full_score = min(
+                WEIGHT_MAX_COLLECTIVE_MOOD,
+                (mood_listeners * 12)
+                + (pos_listeners * 5)
+                + min(4, completions * 2)
+                + min(3, fav_listeners * 2),
+            )
+            if has_consensus:
+                raw_score = full_score
+            elif has_early_corroboration:
+                raw_score = min(18, full_score)
+            else:
+                raw_score = min(8, full_score)
+
+        if raw_score > 0 or ordered_crowd_slugs:
+            priors[tid] = CollectiveMoodPrior(
+                track_id=tid,
+                mood_listener_count=mood_listeners,
+                positive_listener_count=pos_listeners,
+                completion_count=completions,
+                favorite_listener_count=fav_listeners,
+                matched_mood_slugs=matched_slugs,
+                crowd_mood_slugs=ordered_crowd_slugs,
+                has_consensus=has_consensus,
+                raw_score=raw_score,
+                has_recommendation_signal=has_recommendation_signal,
+            )
+
+    return priors
+
+
+def _get_seed_cohort_listener_ids(
+    parsed_seed_id: int,
+    excluded_uid: int | None,
+) -> set[int]:
+    seed_feeling_qs = SongFeeling.objects.filter(track_id=parsed_seed_id)
+    seed_event_qs = ListeningEvent.objects.filter(
+        track_id=parsed_seed_id,
+        event_type__in=POSITIVE_COLLECTIVE_EVENT_TYPES,
+    )
+    if excluded_uid is not None:
+        seed_feeling_qs = seed_feeling_qs.exclude(listener_id=excluded_uid)
+        seed_event_qs = seed_event_qs.exclude(listener_id=excluded_uid)
+
+    cohort_ids: set[int] = set(
+        seed_feeling_qs.order_by("-updated_at")
+        .values_list("listener_id", flat=True)[:MAX_COOCCURRENCE_COHORT_USERS]
+    )
+    if len(cohort_ids) < MAX_COOCCURRENCE_COHORT_USERS:
+        remaining = MAX_COOCCURRENCE_COHORT_USERS - len(cohort_ids)
+        cohort_ids.update(
+            seed_event_qs.order_by("-created_at")
+            .values_list("listener_id", flat=True)[:remaining]
+        )
+    return cohort_ids
+
+
+def get_seed_cooccurrence_scores(
+    seed_track_id: Any,
+    candidate_ids: Iterable[Any] | None,
+    exclude_user_id: Any = None,
+) -> dict[int, int]:
+    """
+    Compute collaborative session-transition scores (`0..24`) for playable `candidate_ids`
+    frequently completed, replayed, meaningfully listened to, or tagged by other listeners
+    who also positively engaged with `seed_track_id`.
+    """
+    parsed_seed_id = _parse_single_positive_id(seed_track_id)
+    if parsed_seed_id is None:
+        return {}
+
+    clean_candidates = sorted(
+        _normalize_positive_ids(candidate_ids) - {parsed_seed_id}
+    )[:MAX_CANDIDATE_POOL]
+    if not clean_candidates:
+        return {}
+
+    excluded_uid = _parse_single_positive_id(exclude_user_id)
+    cohort_ids = _get_seed_cohort_listener_ids(parsed_seed_id, excluded_uid)
+    if not cohort_ids:
+        return {}
+
+    playable_candidate_ids = set(
+        Track.objects.filter(pk__in=clean_candidates)
+        .exclude(preview_url="")
+        .values_list("id", flat=True)
+    )
+    if not playable_candidate_ids:
+        return {}
+
+    co_feeling_rows = (
+        SongFeeling.objects.filter(
+            listener_id__in=cohort_ids,
+            track_id__in=playable_candidate_ids,
+        )
+        .values("track_id")
+        .annotate(listener_count=Count("listener_id", distinct=True))
+    )
+    co_event_rows = (
+        ListeningEvent.objects.filter(
+            listener_id__in=cohort_ids,
+            track_id__in=playable_candidate_ids,
+            event_type__in=POSITIVE_COLLECTIVE_EVENT_TYPES,
+        )
+        .values("track_id")
+        .annotate(
+            listener_count=Count("listener_id", distinct=True),
+            completion_count=Count(
+                "id",
+                filter=Q(
+                    event_type__in=[
+                        ListeningEvent.EventType.COMPLETION,
+                        ListeningEvent.EventType.REPLAY,
+                    ]
+                ),
+            ),
+        )
+    )
+
+    feeling_by_track: dict[int, int] = {
+        int(row["track_id"]): int(row["listener_count"] or 0)
+        for row in co_feeling_rows
+    }
+    event_by_track: dict[int, tuple[int, int]] = {
+        int(row["track_id"]): (
+            int(row["listener_count"] or 0),
+            int(row["completion_count"] or 0),
+        )
+        for row in co_event_rows
+    }
+
+    scores: dict[int, int] = {}
+    for tid in set(feeling_by_track.keys()) | set(event_by_track.keys()):
+        f_users = feeling_by_track.get(tid, 0)
+        e_users, completions = event_by_track.get(tid, (0, 0))
+        combined_strength = (f_users * 10) + (e_users * 10) + min(4, completions * 2)
+        if combined_strength > 0:
+            scores[tid] = min(WEIGHT_MAX_SEED_COOCCURRENCE, combined_strength)
+
+    return scores
 
 
 def _normalize_mood_slugs(raw_moods: Iterable[Any] | None) -> list[str]:
@@ -420,13 +863,50 @@ def retrieve_queue_candidates(
                 break
             _register_candidate(feeling.track, POOL_PERSONAL_MEANING)
 
-    # 2. Seed & Session Context Pool: tracks sharing MoodTags, artist, or genre context
+    # 2. Seed, Session & Collective Context Pool: tracks sharing MoodTags, crowd mood consensus,
+    #    collaborative seed co-occurrence, artist, or genre context
     if len(candidates_by_id) < clamped_pool_size:
         context_query = Q()
         has_context_filter = False
+        excluded_uid = _parse_single_positive_id(getattr(user, "pk", None) if is_authenticated_user else None)
+        collective_context_ids: set[int] = set()
 
         if active_context_moods:
             context_query |= Q(moods__slug__in=active_context_moods)
+            has_context_filter = True
+
+            crowd_mood_qs = SongFeeling.objects.filter(moods__slug__in=active_context_moods)
+            if excluded_uid is not None:
+                crowd_mood_qs = crowd_mood_qs.exclude(listener_id=excluded_uid)
+            if hard_excluded_ids:
+                crowd_mood_qs = crowd_mood_qs.exclude(track_id__in=hard_excluded_ids)
+            collective_context_ids.update(
+                row["track_id"]
+                for row in crowd_mood_qs.values("track_id")
+                .annotate(listener_count=Count("listener_id", distinct=True))
+                .order_by("-listener_count", "-track_id")[:clamped_pool_size]
+            )
+
+        if resolved_seed_id is not None:
+            cohort_ids = _get_seed_cohort_listener_ids(resolved_seed_id, excluded_uid)
+            if cohort_ids:
+                co_f_qs = SongFeeling.objects.filter(listener_id__in=cohort_ids)
+                co_e_qs = ListeningEvent.objects.filter(
+                    listener_id__in=cohort_ids,
+                    event_type__in=POSITIVE_COLLECTIVE_EVENT_TYPES,
+                )
+                if hard_excluded_ids:
+                    co_f_qs = co_f_qs.exclude(track_id__in=hard_excluded_ids)
+                    co_e_qs = co_e_qs.exclude(track_id__in=hard_excluded_ids)
+                collective_context_ids.update(
+                    co_f_qs.values_list("track_id", flat=True).distinct()[:clamped_pool_size]
+                )
+                collective_context_ids.update(
+                    co_e_qs.values_list("track_id", flat=True).distinct()[:clamped_pool_size]
+                )
+
+        if collective_context_ids:
+            context_query |= Q(pk__in=collective_context_ids)
             has_context_filter = True
 
         if effective_seed_artist:
@@ -488,6 +968,7 @@ def retrieve_queue_candidates(
         seed_title=effective_seed_title,
         seed_artist=effective_seed_artist,
         seed_genre=effective_seed_genre,
+        user_feelings_count=len(ordered_user_feelings),
     )
 
 
@@ -519,13 +1000,15 @@ def score_queue_candidates(
     context: CandidateRetrievalContext,
 ) -> list[ScoredQueueCandidate]:
     """
-    Deterministically score retrieved `QueueCandidate` items across personal meanings,
-    seed/mood overlap, artist/album continuity, behavioral history, novelty, and skips.
+    Deterministically score retrieved `QueueCandidate` items across personal meanings (`+100`),
+    seed/mood overlap, adaptive collective crowd priors (`<= +28`), seed co-occurrence (`<= +24`),
+    artist/album continuity, behavioral history, adaptive cold-start exploration, and early skips (`-40`).
     """
     if not context.candidates:
         return []
 
     is_authenticated_user = bool(user is not None and getattr(user, "is_authenticated", False))
+    user_pk = getattr(user, "pk", None) if is_authenticated_user else None
     candidate_ids = [c.track.pk for c in context.candidates if c.track.pk]
     events_by_track: dict[int, list[str]] = {}
 
@@ -546,8 +1029,33 @@ def score_queue_candidates(
         for track_id, event_type in relevant_events:
             events_by_track.setdefault(track_id, []).append(event_type)
 
+    maturity = get_listener_maturity(
+        user,
+        feelings_count=context.user_feelings_count if is_authenticated_user else 0,
+    )
+    is_day_one_cold_start = bool(
+        maturity.stage == STAGE_COLD_START
+        and maturity.feelings_count == 0
+        and maturity.events_count == 0
+    )
+
     explicit_and_seed_mood_set = set(context.target_mood_slugs) | context.seed_mood_slugs
     active_mood_set = explicit_and_seed_mood_set | context.inferred_seed_mood_slugs
+    collective_priors = get_collective_mood_priors(
+        candidate_ids,
+        target_moods=list(active_mood_set),
+        exclude_user_id=user_pk,
+    )
+    cooccurrence_scores = (
+        get_seed_cooccurrence_scores(
+            context.seed_track.pk,
+            candidate_ids,
+            exclude_user_id=user_pk,
+        )
+        if (context.seed_track is not None and context.seed_track.pk)
+        else {}
+    )
+
     is_unsaved_search_seed = bool(
         context.seed_track is None
         and (context.seed_title or context.seed_artist or context.seed_genre)
@@ -575,7 +1083,7 @@ def score_queue_candidates(
         feeling = item.feeling
         score = 0
 
-        # 1. Personal Song Meaning (`SongFeeling` match): +100
+        # 1. Personal Song Meaning (`SongFeeling` match): +100 (always outranks collective signals)
         has_personal_match = False
         if feeling is not None:
             combined_personal_slugs = (
@@ -635,39 +1143,94 @@ def score_queue_candidates(
             if has_seed_continuity:
                 score += WEIGHT_SAME_ARTIST_OR_ALBUM
 
-        # 4. Positive Behavioral History (`completion` / `replay` or `is_favorite=True`): +12
+        # 4. Personal Behavioral History (`+12` completion/replay/favorite, `-40` recent `early_skip`)
         track_events = events_by_track.get(track.pk, [])
         is_favorite = bool(feeling and feeling.is_favorite)
         has_completion_or_replay = any(
             ev in (ListeningEvent.EventType.COMPLETION, ListeningEvent.EventType.REPLAY)
             for ev in track_events
         )
-        if is_favorite or has_completion_or_replay:
-            score += WEIGHT_POSITIVE_BEHAVIOR
-
-        # 5. Unplayed Catalog Novelty Bonus: +8
-        is_novel = item.is_unplayed_novelty and (track.pk not in events_by_track)
-        if is_novel:
-            score += WEIGHT_UNPLAYED_NOVELTY
-
-        # 6. Recent / Early-Skip Penalty (`early_skip` in `ListeningEvent`): -40
         has_recent_early_skip = bool(
             track_events and track_events[0] == ListeningEvent.EventType.EARLY_SKIP
         )
+        if is_favorite or has_completion_or_replay:
+            score += WEIGHT_POSITIVE_BEHAVIOR
         if has_recent_early_skip:
             score += PENALTY_EARLY_SKIP
 
-        # Concise, transparent reason badge copy
+        # 5. Adaptive Collective Mood Consensus (`<= +28` on cold-start, tapered for maturing/veteran;
+        #    suppressed if the current user personally early-skipped this track)
+        prior = collective_priors.get(track.pk) if track.pk else None
+        collective_boost = 0
+        has_collective_consensus = False
+        if prior is not None and not has_recent_early_skip:
+            collective_boost = min(
+                WEIGHT_MAX_COLLECTIVE_MOOD,
+                int(round(prior.raw_score * maturity.collective_mood_multiplier)),
+            )
+            score += collective_boost
+            has_collective_consensus = bool(
+                (prior.has_consensus or prior.has_recommendation_signal)
+                and collective_boost >= 5
+                and (not active_mood_set or bool(prior.matched_mood_slugs))
+            )
+
+        # 6. Adaptive Collaborative Seed Co-occurrence (`<= +24` on cold-start, tapered for maturing/veteran;
+        #    suppressed if the current user personally early-skipped this track)
+        co_raw = cooccurrence_scores.get(track.pk, 0) if track.pk else 0
+        cooccurrence_boost = 0
+        has_cooccurrence_signal = False
+        if co_raw > 0 and not has_recent_early_skip:
+            cooccurrence_boost = min(
+                WEIGHT_MAX_SEED_COOCCURRENCE,
+                int(round(co_raw * maturity.cooccurrence_multiplier)),
+            )
+            score += cooccurrence_boost
+            has_cooccurrence_signal = bool(cooccurrence_boost >= 10)
+
+        # 7. Adaptive Exploration / Unplayed Catalog Bonus (`+16` cold-start, `+10` maturing, `+8` veteran)
+        is_novel = (
+            item.is_unplayed_novelty
+            and (track.pk not in events_by_track)
+            and not has_recent_early_skip
+        )
+        if is_novel:
+            score += maturity.exploration_bonus
+
+        # Concise, privacy-safe reason badge copy (personal meaning ALWAYS first)
         has_saved_reflection = bool(
             feeling
             and (item.feeling_mood_slugs or (feeling.note and feeling.note.strip()))
         )
+        prefer_cooccurrence_badge = bool(
+            has_cooccurrence_signal
+            and (
+                not has_mood_overlap
+                or (
+                    maturity.stage == STAGE_COLD_START
+                    and cooccurrence_boost >= 12
+                    and cooccurrence_boost >= collective_boost
+                )
+            )
+        )
+        prefer_collective_badge = bool(
+            has_collective_consensus
+            and (
+                not has_mood_overlap
+                or (maturity.stage == STAGE_COLD_START and collective_boost >= 16)
+            )
+        )
+
         if has_personal_match and is_favorite and not has_saved_reflection:
             reason = REASON_FAVORITE
         elif has_personal_match:
             reason = REASON_SAVED_FEELING
         elif is_favorite:
             reason = REASON_FAVORITE
+        elif prefer_cooccurrence_badge:
+            reason = REASON_COOCCURRENCE
+        elif prefer_collective_badge:
+            reason = REASON_POPULAR_FOR_MOOD
         elif has_mood_overlap:
             if has_any_seed:
                 reason = REASON_SIMILAR_VIBE
@@ -679,6 +1242,10 @@ def score_queue_candidates(
                     if mood_label
                     else REASON_MOOD_MATCH
                 )
+        elif has_cooccurrence_signal:
+            reason = REASON_COOCCURRENCE
+        elif has_collective_consensus:
+            reason = REASON_POPULAR_FOR_MOOD
         elif has_seed_continuity:
             reason = REASON_SAME_ARTIST
         elif has_genre_vibe_affinity:
@@ -689,6 +1256,8 @@ def score_queue_candidates(
             )
         elif has_completion_or_replay:
             reason = REASON_REPLAYED
+        elif is_day_one_cold_start and is_novel:
+            reason = REASON_COLD_START_DISCOVERY
         else:
             reason = REASON_NOVELTY
 
