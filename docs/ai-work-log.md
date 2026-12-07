@@ -1261,3 +1261,93 @@
 - **Explicit Manual Git Staging & Commit Commands:**
   - `git add static/js/player.js templates/music/song_feeling_form.html templates/music/song_feeling_confirm_delete.html music/tests.py docs/ai-work-log.md`
   - `git commit -m "fix(player): preserve continuous audio across song meaning PJAX form saves and deletes"`
+
+
+---
+
+## Entry 31 — Feature: Adaptive Cold-Start & Collective Learning Queue Engine (`feature/adaptive-cold-start-queue`)
+
+- **Date:** 2026-12-07
+- **Branch:** `feature/adaptive-cold-start-queue` (branched from `develop` at `b0802dd`, after PR #36)
+- **Status:** `In progress` -> `Complete`
+- **Architectural & Research Rationale:**
+  - Grounded in cold-start music recommendation research (Bayesian shrinkage / contextual multi-armed bandit exploration-to-exploitation schedules, item-to-item session co-occurrence, and $k$-anonymous folksonomy priors): static ranking weights under-serve Day-1 listeners (`0` saved meanings, `0` listening events) while over-smoothing veteran listeners who have strong personal preferences.
+  - Adaptive maturity scaling gives cold-start listeners immediate crowd-validated mood priors (`<= +28`), collaborative seed co-occurrence (`<= +24`), and higher exploration diversity (`+16`), then tapers collective multipliers on `"maturing"` (`0.55x`/`0.60x`, `+10`) and `"veteran"` (`0.25x`/`0.30x`, `+8`) stages so a listener's own `SongFeeling` (`+100`) and personal `early_skip` (`-40`) always govern.
+- **3-Commit Implementation Summary:**
+  1. **Commit 1 (`807d4c4` — `feat(queue): add listener maturity profiling and collective crowd/co-occurrence signals`, `music/services/queue_retriever.py`):**
+     - Added `ListenerMaturityProfile`, `CollectiveMoodPrior`, `get_listener_maturity()` (`"cold_start"` for `feelings < 3 and events < 5`, `"maturing"`, `"veteran"` for `feelings >= 8 or events >= 20`), `get_collective_mood_priors()`, and `get_seed_cooccurrence_scores()` using bounded pure Django ORM `values(...).annotate(Count("listener_id", distinct=True))` queries with zero schema/migration changes and zero access to private `SongFeeling.note` text or usernames.
+  2. **Commit 2 (`38c53d1` — `feat(recommender): blend adaptive cold-start exploration with personal meaning priority`, `music/services/queue_retriever.py`, `music/services/recommender.py`):**
+     - Enforced $k \ge 2$ distinct-listener corroboration (`Min("listener_id")` cross-check) before unlocking full collective consensus (`<= +28`), expanded `POOL_SEED_CONTEXT` (`<= 200` bounded playable candidates) to retrieve crowd-mood and seed-co-occurring tracks even when curator `Track.moods` is empty, and integrated adaptive blending into `score_queue_candidates()` (`POST /music/api/queue/refill/`) and `recommend_tracks_for_user()` (`POST /music/api/mood-chat/`).
+     - Suppressed positive crowd/co-occurrence boosts whenever the current listener personally logged `early_skip` (`-40`), restricted queue eligibility strictly to playable catalog `Track`s (`preview_url` valid), and added privacy-safe badges (`"Popular for this mood"`, `"Listeners also queued after this"`, `"Fresh discovery for you"`) while keeping `"Matches your saved feeling"` first whenever personal data exists.
+  3. **Commit 3 (`music/tests.py`, `docs/ai-work-log.md`):**
+     - Added `AdaptiveColdStartAndCollectiveQueueTests` (`4` test methods) verifying listener maturity stage transitions & multiplier tapering, Day-1 cold-start immersion across `/music/api/queue/refill/` and `/music/api/mood-chat/`, personal `SongFeeling` (`+100`) & `early_skip` (`-40`) override, strict non-leakage of private `SongFeeling.note` strings and usernames, and $k \ge 2$ distinct-listener consensus gating.
+- **Modified Files Across Branch:**
+  - `music/services/queue_retriever.py` *(Commits 1 & 2)*
+  - `music/services/recommender.py` *(Commit 2)*
+  - `music/tests.py` *(Commit 3)*
+  - `docs/ai-work-log.md` *(Commit 3)*
+- **Secret-Free Verification Results:**
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected` (`0` database migrations required).
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test` (`Env:EMPATH_DB_MODE` and `db.sqlite3` removed afterward): **`Ran 87 tests in 25.105s — OK`** (`61` in `music.tests`, `21` in `config.tests`, `3` in `dashboard.tests`, `2` in `accounts.tests`; `db.sqlite3` absent).
+- **Explicit Manual Git Staging & Commit Commands (Commit 3):**
+  - `git add music/tests.py docs/ai-work-log.md`
+  - `git commit -m "test(queue): add adaptive cold-start learning tests and AI work log entry"`
+
+### Follow-Up Hardening Under Entry 31 — Per-User Player & Queue `sessionStorage` Isolation (`feature/adaptive-cold-start-queue`)
+- **Date:** 2026-12-07
+- **Status:** `In progress` -> `Complete` (following Commit 3 `e981ad5`)
+- **Root Cause & Fix:**
+  1. **Authenticated User Session Scoping (`templates/base.html`, `static/js/player.js`):** Added `data-user-id="{% if user.is_authenticated %}{{ user.id }}{% else %}anon{% endif %}"` on `<body>` (plus `data-user-id="{{ user.id }}"` on `#empath-player-bar`) and marked the logout form with `data-empath-logout-form` and `data-no-pjax`.
+  2. **Scoped Keys, User-Switch Purge & Logout Reset (`static/js/player.js`):** Namespaced player and queue storage under `empath_player_state_v1:${userId}` and `empath_player_queue_v1:${userId}` alongside `empath_active_user_id`. On initialization (`userId === "anon"` or owner mismatch) and on logout form submission (`form[data-empath-logout-form]` or `/logout/`, suppressing `pagehide` re-writes), `player.js` purges legacy/other-user `empath_player_*` / `empathtune_player_*` keys, pauses and clears `<audio id="empath-audio">`, empties the `Up Next` queue, and resets the bottom player bar to `"Select a track to preview"` / `"Ready"`.
+  3. **Regression Test (`music/tests.py`):** Added `test_per_user_session_storage_isolation_and_logout_reset_across_user_switches` verifying template rendering and Node VM multi-user reload, logout + `pagehide` purge, and cross-user session switch isolation (`88/88` tests passing in `81.501s`; `node --check static/js/player.js` exited `0`; `0` migrations; `db.sqlite3` absent).
+- **Modified Files (Unstaged for Manual Commit):**
+  - `templates/base.html`
+  - `static/js/player.js`
+  - `music/tests.py`
+  - `docs/ai-work-log.md`
+- **Explicit Manual Git Staging & Commit Commands:**
+  - `git add templates/base.html static/js/player.js music/tests.py docs/ai-work-log.md`
+  - `git commit -m "fix(player): isolate player and queue sessionStorage per user and reset on logout"`
+
+
+---
+
+## Entry 32 — Integration Polish: Account-Owned Learning Loop & Client-Facing UI Copy Cleanup (`feature/adaptive-cold-start-queue`)
+
+- **Date:** 2026-12-07
+- **Branch:** `feature/adaptive-cold-start-queue` (continuing from `8ebc8ca`)
+- **Status:** `In progress`
+- **Planned Scope:**
+  1. Tighten the two-way collective + personal learning loop in `music/services/queue_retriever.py` and `music/services/recommender.py` so newly saved `SongFeeling` records and positive `ListeningEvent` completions from User A immediately contribute anonymized mood priors and transition recommendations to User B (even as early community consensus grows), while User B's own `SongFeeling` (`+100`) and `early_skip` (`-40`) always override and zero private `note` text or usernames leak.
+  2. Audit and sanitize client-facing UI copy across listener templates (`templates/base.html`, `templates/dashboard/listener_dashboard.html`, `templates/music/*.html`) and JS/API explanation badges (`queue_retriever.py`, `recommender.py`, `player.js`, `mood_chat.js`, `sync_status.js`) to remove any developer/internal jargon (e.g., `"seeded"`, `"Primary DB"`, `"outbox"`, raw technical phrasing) while preserving all DOM IDs, `data-*` attributes, accessibility labels, and `Preview provided by Apple Music / iTunes` attribution.
+  3. Add end-to-end two-way learning & UI copy regression tests in `music/tests.py`, run `manage.py check` and `manage.py test`, and finalize Entry 32 as **1 clean atomic commit**.
+
+### Completion Update (`In progress` -> `Complete`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Deliverables Completed:**
+  1. **Two-Way Collective + Personal Learning Loop (`music/services/queue_retriever.py`, `music/services/recommender.py`):**
+     - Added `CollectiveMoodPrior.has_recommendation_signal` so newly saved `SongFeeling` records corroborated by a positive `ListeningEvent` (`meaningful_listen`, `completion`, `replay`) from User A immediately contribute anonymized mood recommendations (`<= +18`) to User B as community consensus grows, while $k \ge 2$ distinct-listener consensus (`has_consensus=True`) unlocks up to `+28`, User B's own `SongFeeling` (`+100`) always ranks first, and User B's personal `early_skip` (`-40`) suppresses positive crowd boosts.
+     - Updated cross-user recommendation reason copy to warm, optional-recommendation phrasing (`"Recommended for this mood"`, `"Often queued next"`, `"Suggested for you"`), keeping `"Matches your saved feeling"` first whenever personal data exists and guaranteeing zero leak of another user's `username`, `email`, `id`, or `SongFeeling.note`.
+  2. **Client-Facing UI Copy Cleanup (`static/js/player.js`, `static/js/mood_chat.js`, `static/js/sync_status.js`, `templates/dashboard/listener_dashboard.html`, `templates/music/listening_history.html`):**
+     - Removed developer/infrastructure wording across listener UI (`"No mood tags seeded yet."` -> `"No moods available yet."`, `"tracked event"` -> `"listening moment"`, `"Syncing to Supabase..."` / `"Synced to Supabase ✓"` -> `"Syncing your library..."` / `"All changes saved ✓"`, `"audio preview URL"` -> `"playable preview"`, `"Auto-refill paused..."` -> `"Autoplay paused..."`, `"Feeling queued locally for sync"` -> `"Meaning saved offline — will sync soon"`) while preserving all DOM IDs, `data-*` attributes, accessibility labels, and `Preview provided by Apple Music / iTunes` attribution.
+  3. **End-to-End Two-Way Integration & UI Copy Audit Test (`music/tests.py`):**
+     - Added `test_two_way_collective_learning_loop_with_privacy_and_clean_client_copy` verifying User A `SongFeeling` + `COMPLETION` -> User B immediate anonymized recommendation with zero privacy leak -> User B personal `SongFeeling` (`+100`) & `early_skip` (`-40`) override -> zero forbidden internal/dev phrases across listener HTML templates and JS files.
+- **Modified Files (Unstaged for 1 Single Manual Commit):**
+  - `music/services/queue_retriever.py`
+  - `music/services/recommender.py`
+  - `static/js/player.js`
+  - `static/js/mood_chat.js`
+  - `static/js/sync_status.js`
+  - `templates/dashboard/listener_dashboard.html`
+  - `templates/music/listening_history.html`
+  - `music/tests.py`
+  - `docs/ai-work-log.md`
+- **Secret-Free Verification Results:**
+  - `node --check static/js/player.js`, `static/js/mood_chat.js`, `static/js/sync_status.js`: Exited `0`.
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py check`: `System check identified no issues (0 silenced).`
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: `No changes detected` (`0` migrations modified).
+  - `$env:EMPATH_DB_MODE="local"; .\.venv\Scripts\python.exe manage.py test` (`Env:EMPATH_DB_MODE` and `db.sqlite3` removed afterward): **`Ran 89 tests in 72.158s — OK`** (`63` in `music.tests`, `21` in `config.tests`, `3` in `dashboard.tests`, `2` in `accounts.tests`; `db.sqlite3` absent).
+- **Explicit Manual Git Staging & Commit Commands:**
+  - `git add music/services/queue_retriever.py music/services/recommender.py static/js/player.js static/js/mood_chat.js static/js/sync_status.js templates/dashboard/listener_dashboard.html templates/music/listening_history.html music/tests.py docs/ai-work-log.md`
+  - `git commit -m "chore(ux): polish two-way collective learning loop and client-facing copy"`

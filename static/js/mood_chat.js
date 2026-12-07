@@ -385,7 +385,7 @@
             var playableCount = currentRecommendations.filter(isPlayableItem).length;
             if (countEl) {
                 countEl.textContent =
-                    "Ranked " +
+                    "Found " +
                     currentRecommendations.length +
                     " track" +
                     (currentRecommendations.length === 1 ? "" : "s") +
@@ -455,7 +455,7 @@
                     if (!res.ok || !res.data || res.data.status !== "ok") {
                         var errMsg =
                             (res.data && res.data.message) ||
-                            "Could not interpret your mood prompt right now.";
+                            "Could not tune your mood right now. Please try again.";
                         setStatusBanner(errMsg, "error");
                         return;
                     }
@@ -676,7 +676,7 @@
                 var playable = currentRecommendations.filter(isPlayableItem);
                 if (!playable.length) {
                     setStatusBanner(
-                        "None of these matched tracks have an audio preview URL yet.",
+                        "None of these matched tracks have a playable preview yet.",
                         "error"
                     );
                     return;
@@ -694,7 +694,7 @@
                     : currentRecommendations.filter(isPlayableItem);
                 if (!playable.length) {
                     setStatusBanner(
-                        "None of these matched tracks have an audio preview URL yet.",
+                        "None of these matched tracks have a playable preview yet.",
                         "error"
                     );
                     return;
@@ -733,7 +733,7 @@
                         playable.length +
                         " personalized preview" +
                         (playable.length === 1 ? "" : "s") +
-                        " into your player & Up Next queue (manual items preserved).",
+                        " into your player & Up Next queue (your queued songs stay first).",
                     "ok"
                 );
             });
