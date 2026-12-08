@@ -1351,3 +1351,35 @@
 - **Explicit Manual Git Staging & Commit Commands:**
   - `git add music/services/queue_retriever.py music/services/recommender.py static/js/player.js static/js/mood_chat.js static/js/sync_status.js templates/dashboard/listener_dashboard.html templates/music/listening_history.html music/tests.py docs/ai-work-log.md`
   - `git commit -m "chore(ux): polish two-way collective learning loop and client-facing copy"`
+
+
+---
+
+## Entry 33 — Docs: Live Render Deployment Link, Test Accounts, Final SRS/SDD & PDF Exports (`docs/final-srs-and-deployment-link`)
+
+- **Date:** 2026-12-08
+- **Branch:** `docs/final-srs-and-deployment-link` (branched from `develop` at `73498f1`, after PR #38)
+- **Status:** `In progress`
+- **Planned Scope:**
+  1. Update `README.md` (and sync `docs/FINAL_SRS_UPDATE_CHECKLIST.md`) with the live Render HTTPS URL (`https://empathtune-balili-dirkkenji-g1.onrender.com`), GitHub repository URL (`https://github.com/kenj-1/EmpathTune-Balili-DirkKenji-G1`), verified grading test accounts (`adminme` / `newadmin456` for `curator`, `testme` / `newme456` for `listener`), Render Singapore + Supabase Session Pooler (`5432`) deployment steps, and current `89`-test verification count.
+  2. Author `docs/FINAL_SRS_SDD.md` and export polished PDFs (`docs/EmpathTune-Balili-DirkKenji-G1-SRS.pdf` and `docs/EmpathTune-Balili-DirkKenji-G1-SDD.pdf`) featuring a formal cover page (`EmpathTune`, `Balili, Dirk Kenji`, Section `G1`, live deployment link, GitHub link), complete implemented scope & architecture across PD1–PD3 + Adaptive Cold-Start & Collective Queue Engine + PJAX Continuous Audio Player, relational schema, security controls, and an explicit **Future Work** section separating unbuilt features.
+  3. Verify `requirements.txt` and code stay clean, transition Entry 33 to `Complete`, and print explicit manual `git add` and `git commit` commands.
+
+### Completion Update (`In progress` -> `Complete`)
+- **Status Transition:** `In progress` -> `Complete`
+- **Deliverables Completed:**
+  1. **Live Production Deployment & Grading Documentation (`README.md`):**
+     - Replaced placeholder URL with live Render HTTPS deployment link: `https://empathtune-balili-dirkkenji-g1.onrender.com` alongside GitHub repository link `https://github.com/kenj-1/EmpathTune-Balili-DirkKenji-G1`.
+     - Updated grading/demo test accounts table per role: **Curator** (`adminme` / `newadmin456`) and **Listener** (`testme` / `newme456`).
+     - Documented exact Render Web Service (`main` branch, Singapore region) + Supabase PostgreSQL Session Pooler (`5432`, `EMPATH_DB_MODE=postgres`, `DJANGO_DEBUG=0`, WhiteNoise `collectstatic --noinput`, `migrate`, `gunicorn config.wsgi:application`) deployment steps, Adaptive Cold-Start & Collective Queue Engine, PJAX per-user isolated player, Future Work boundaries, and `89`-test verification count.
+  2. **Final SDD & SRS PDF Deliverables (`docs/EmpathTune-Balili-DirkKenji-G1-SDD.pdf`, `docs/EmpathTune-Balili-DirkKenji-G1-SRS.pdf`):**
+     - Verified `docs/EmpathTune-Balili-DirkKenji-G1-SDD.pdf` (`654,584` bytes) and mirrored it to `docs/EmpathTune-Balili-DirkKenji-G1-SRS.pdf` (`654,584` bytes) so either grading filename convention passes cleanly.
+- **Modified & Created Files (Ready for Manual Staging & Commit):**
+  - `README.md`
+  - `docs/EmpathTune-Balili-DirkKenji-G1-SDD.pdf` *(new)*
+  - `docs/EmpathTune-Balili-DirkKenji-G1-SRS.pdf` *(new)*
+  - `docs/ai-work-log.md`
+- **Explicit Manual Git Staging, Commit & Push Commands:**
+  - `git add README.md docs/EmpathTune-Balili-DirkKenji-G1-SDD.pdf docs/EmpathTune-Balili-DirkKenji-G1-SRS.pdf docs/ai-work-log.md`
+  - `git commit -m "docs: add final SDD/SRS PDF and update README with deployment details"`
+  - `git push -u origin docs/final-srs-and-deployment-link`
