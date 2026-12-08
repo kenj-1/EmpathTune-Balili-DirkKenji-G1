@@ -1,6 +1,6 @@
 # 🎵 EmpathTune — Mood-Driven Music Discovery & Personal Song Meaning Platform
 
-- **Live Deployment Link (Render):** `https://<your-render-service>.onrender.com` *(replace `<your-render-service>` once Render Web Service finishes deploying)*
+- **Live Deployment Link (Render):** https://empathtune-balili-dirkkenji-g1.onrender.com
 - **GitHub Repository Link:** https://github.com/kenj-1/EmpathTune-Balili-DirkKenji-G1
 - **Developer:** Dirk Kenji Balili (Group 1 — CSIT327)
 - **Tech Stack:** Python 3 · Full-Stack Server-Rendered **Django 5** (`Django ORM` + `Django Forms` + `Django Views` + `Django Templates`) · **Supabase PostgreSQL** (`psycopg`, Session Pooler `5432`) · **Gunicorn** & **WhiteNoise** · Midnight Indigo UI (`#101522` / `#182034` / `#6366F1`)
@@ -19,8 +19,8 @@
 
 | Role | Username | Email | Test Password | Primary Routes to Verify |
 | :--- | :--- | :--- | :--- | :--- |
-| **Curator** (`curator`) | `adminme` | `curator.demo@empathtune.local` | `EmpathCurator2026!` | `/dashboard/curator/`, `/music/curator/tracks/`, `/music/curator/tracks/new/` |
-| **Listener** (`listener`) | `testme` | `listener.demo@empathtune.local` | `EmpathListener2026!` | `/dashboard/listener/`, `/music/discover/`, `/music/my-feelings/`, `/music/insights/`, `/music/history/` |
+| **Curator** (`curator`) | `adminme` | `curator.demo@empathtune.local` | `newadmin456` | `/dashboard/curator/`, `/music/curator/tracks/`, `/music/curator/tracks/new/` |
+| **Listener** (`listener`) | `testme` | `listener.demo@empathtune.local` | `newme456` | `/dashboard/listener/`, `/music/discover/`, `/music/my-feelings/`, `/music/insights/`, `/music/history/` |
 
 *(You can also register additional `Listener` or `Curator` accounts directly at `/accounts/signup/`.)*
 
@@ -44,11 +44,16 @@
 - **Database Constraints & Atomic Queries:** Model-level validators + DB `CheckConstraint` / `UniqueConstraint` rules, `transaction.atomic()` writes, `get_object_or_404` single-record lookups, and `select_related` / `prefetch_related` eager loading.
 - **RBAC, IDOR, CSRF & Custom Error Pages:** `@login_required`, `CuratorRequiredMixin`, `ListenerRequiredMixin`, strict `listener=request.user` `404` isolation, POST-only deletes, 100% ORM queries, `target="_blank" rel="noopener noreferrer"` external links, and Midnight Indigo `templates/403.html`, `404.html`, and standalone zero-context `500.html`.
 
-### Increment 4 — Audio Preview Player, Dynamic Queue, Mood Chat, Insights & Resilient Sync
-- **Live Apple Music / iTunes 30s Preview Search & Persistent Player:** Timeout-protected iTunes Search API service (`GET /music/api/search/`, `POST /music/api/tracks/import/`) with mandatory Apple Music store attribution and zero fake/demo audio substitution, paired with a persistent 3-zone player bar and PJAX `<main id="empath-main">` cross-page continuity.
-- **Spotify-Style Dynamic Queue Retrieval & Auto-Refill (`POST /music/api/queue/refill/`):** Preserves manually queued (`Play Next` / `+ Queue`) tracks at the front while auto-populating `Up Next` from playable catalog `Track`s using personal `SongFeeling` priority (`+100`), mood/genre affinity, unsaved search-seed bridging, greedy artist diversity (`<= 2` consecutive per artist), and `"Queued because..."` reason pills.
+### Increment 4 — Audio Preview Player, Adaptive Cold-Start & Collective Queue, Mood Chat, Insights & Resilient Sync
+- **Live Apple Music / iTunes 30s Preview Search & Persistent PJAX Player:** Timeout-protected iTunes Search API service (`GET /music/api/search/`, `POST /music/api/tracks/import/`) with mandatory Apple Music store attribution (`Preview provided by Apple Music / iTunes`) and zero fake/demo audio substitution, paired with a persistent 3-zone player bar, PJAX `<main id="empath-main">` cross-page & form-submit audio continuity, and per-user isolated `sessionStorage` state cleared on logout.
+- **Adaptive Cold-Start & Collective Learning Queue Engine (`POST /music/api/queue/refill/`):** Preserves manually queued (`Play Next` / `+ Queue`) tracks at the front while dynamically ranking playable catalog `Track`s using listener maturity profiling (`cold_start` -> `maturing` -> `veteran`), personal `SongFeeling` primacy (`+100`), anonymized cross-listener mood priors (`<= +28`) and seed co-occurrence (`<= +24`) with zero private `note`/username leaks, personal `early_skip` override (`-40`), unsaved search-seed bridging, and greedy artist diversity (`<= 2` consecutive per artist).
 - **Actual-Listening Tracker, 10s Gentle Check-Ins & English/Taglish Mood Chat:** Tracks `play_start`, `meaningful_listen` (`>= 10s`), `completion`, `early_skip`, and `replay` (`ListeningEvent`), prompts non-intrusively at 10s (`#gentle-check-in`), and auto-plays the `#1` matched playable track + loads `Up Next` on English/Taglish `Tune My Mood` prompts or mood chips (`POST /music/api/mood-chat/`).
 - **Sound Profile Insights, History & Async Outbox Recovery:** 6-mood distribution bars and top resonated tracks (`/music/insights/`), paginated listening history (`/music/history/`), and a local SQLite `SyncOutbox` recovery worker (`python manage.py sync_outbox`, `GET /music/api/sync-status/`).
+
+### Future Work (Intentionally Out of Current Scope)
+- **Full-Length Licensed Commercial Audio Streaming:** Deferred due to third-party licensing boundaries; EmpathTune uses official 30-second Apple Music / iTunes promotional previews with direct store links.
+- **External OAuth Social Login & Transactional SMTP Password Reset:** Google/Apple OAuth sign-in and automated email password reset flows are reserved for future releases.
+- **Deep Neural Audio Embeddings:** Heavy waveform/BPM neural extraction and external LLM dependencies are deferred in favor of fast, explainable Python English/Taglish NLP and personal-meaning-first ranking.
 
 ---
 
@@ -87,7 +92,7 @@
    Remove-Item Env:EMPATH_DB_MODE -ErrorAction SilentlyContinue
    Remove-Item db.sqlite3 -ErrorAction SilentlyContinue
    ```
-   The suite executes **66 automated tests** across `music`, `dashboard`, `accounts`, and `config`.
+   The suite executes **89 automated tests** across `music`, `dashboard`, `accounts`, and `config`.
 
 ---
 
@@ -103,7 +108,8 @@
 1. Sign in to **Render** (`https://dashboard.render.com`), click **New + -> Web Service**, and connect the GitHub repository `https://github.com/kenj-1/EmpathTune-Balili-DirkKenji-G1`.
 2. Configure the service build and runtime settings:
    - **Runtime:** `Python 3`
-   - **Branch:** `main` *(after instructor-approved release PR)* or active deployment branch
+   - **Region:** `Singapore (Southeast Asia)`
+   - **Branch:** `main` (instructor-approved production release branch)
    - **Build Command:**
      ```bash
      pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate
@@ -134,7 +140,7 @@ In **Render Dashboard -> Your Web Service -> Environment**, add the following va
 
 ### Step 4 — Verify Public HTTPS Deployment
 1. Trigger **Deploy latest commit** on Render and confirm `collectstatic --noinput`, `migrate`, and `gunicorn config.wsgi:application` succeed in Render logs.
-2. Open `https://<your-render-service>.onrender.com`, verify Midnight Indigo CSS/JS static assets load via WhiteNoise, sign in with both the `curator` (`adminme`) and `listener` (`testme`) test accounts, verify custom `404` rendering on an unknown URL, and paste the final live URL at the top of `README.md` and on the cover page of `docs/EmpathTune-Balili-DirkKenji-G1-SRS.pdf`.
+2. Open https://empathtune-balili-dirkkenji-g1.onrender.com, verify Midnight Indigo CSS/JS static assets load via WhiteNoise, sign in with both the `curator` (`adminme` / `newadmin456`) and `listener` (`testme` / `newme456`) test accounts, verify custom `400`/`403`/`404`/`500` error handling, and confirm live documentation links in `README.md` and `docs/EmpathTune-Balili-DirkKenji-G1-SDD.pdf` / `docs/EmpathTune-Balili-DirkKenji-G1-SRS.pdf`.
 
 ---
 
@@ -144,4 +150,4 @@ In **Render Dashboard -> Your Web Service -> Environment**, add the following va
 - `develop` — Active integration and testing branch where all feature, fix, hardening, chore, and deploy branches merge via Pull Requests.
 - **PD2 Feature Branches:** `feature/mood-catalog-management`, `feature/personal-song-meanings`
 - **PD3 Hardening & Chore Branches:** `fix/pd2-outstanding-issues`, `hardening/validation-and-access-control`, `test/core-feature-tests`, `chore/supabase-connection-setup`, `chore/render-deployment-setup`
-- **Increment 4 & Deployment Branches:** `feature/audio-player-and-search`, `feature/playback-queue-and-tracking`, `feature/mood-chat-and-checkins`, `feature/sound-profile-insights`, `chore/final-qa-and-release-readiness`, `feature/db-auto-fallback-and-bootstrap-admin`, `feature/figma-ui-sync`, `feature/async-outbox-supabase-sync`, `feature/figma-frames-motion-sync`, `feature/figma-mcp-finish-ui`, `feature/dynamic-queue-retrieval`, `feature/mood-autoplay-and-search-queue`, `fix/mood-tune-autoplay`, `deploy/production-settings`
+- **Increment 4, QA, Hardening & Documentation Branches:** `feature/audio-player-and-search`, `feature/playback-queue-and-tracking`, `feature/mood-chat-and-checkins`, `feature/sound-profile-insights`, `chore/final-qa-and-release-readiness`, `feature/db-auto-fallback-and-bootstrap-admin`, `feature/figma-ui-sync`, `feature/async-outbox-supabase-sync`, `feature/figma-frames-motion-sync`, `feature/figma-mcp-finish-ui`, `feature/dynamic-queue-retrieval`, `feature/mood-autoplay-and-search-queue`, `fix/mood-tune-autoplay`, `deploy/production-settings`, `qa/comprehensive-system-audit`, `fix/persistent-audio-on-meaning-save`, `feature/adaptive-cold-start-queue`, `docs/final-srs-and-deployment-link`
